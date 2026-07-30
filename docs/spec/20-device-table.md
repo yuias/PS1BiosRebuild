@@ -16,15 +16,29 @@ needs `printf`. It stays on the unimplemented stub, as `strtok` does (`STR-9`).
 
 ## DEV-2: The table
 
-Base and count are ordinary kernel variables, not ABI-fixed low-memory pointers. Nothing
-outside the kernel walks this table, unlike the event and thread tables, so no address is
-forced on us.
+Base and count are ordinary kernel variables. The address is not forced on us — but see
+`DEV-2a`, which corrects the reason this paragraph originally gave.
 
 The reference sizes it at **10** entries of `0x50` bytes. The count is a stored word, so
 it is derived rather than assumed — the same shape as `EVT-2`, minus the byte/entry
 division.
 
 A slot is free when its `name` pointer is `0`, and the table starts zeroed.
+
+### DEV-2a: The base and size are published at `0x150`/`0x154`
+
+`DEV-2` originally said this table was unlike the event and thread tables in having no
+low-memory pointer. That is wrong: `C0(12h)` publishes the base at `0x00000150` and the
+size **in bytes** at `0x00000154`, in exactly the convention `0x110`/`0x114` and
+`0x120`/`0x124` use (`docs/analysis/24-table-publication.md`). Software walks this table
+the same way it walks the other two.
+
+The conclusion `DEV-2` drew survives — the address is still ours, because software reads
+the published pointer rather than a literal. What has to change is that the pointer must
+actually be published.
+
+The kernel itself never reads either word back; `findDevice` uses its own base and count.
+So this is a write at init and nothing more.
 
 ## DEV-3: The descriptor
 
@@ -132,6 +146,7 @@ is why `SYS-11b`'s vector route is the faithful fix rather than a workaround.
 | --- | --- |
 | DEV-1 | `B0(47h)` and `B0(48h)`; `B0(49h)` stays unimplemented pending `printf`. |
 | DEV-2 | Table of `0x50`-byte slots with a stored count; free means `name == 0`. |
+| DEV-2a | The base and byte size are published at `0x150`/`0x154`, write-only. |
 | DEV-3 | `0x50`-byte descriptor; `name` at `0`, `init` at `0x10`, `deinit` at `0x48`. |
 | DEV-4 | `AddDevice` copies the descriptor, flushes, then calls `init`. |
 | DEV-4a | The pointless `flushCache` is kept — it is observable, not undefined. |

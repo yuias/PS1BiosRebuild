@@ -27,11 +27,22 @@ Sixteen entries of `0x2C` bytes.
 
 Both numbers are properties of the design, not of a particular build: all three reference
 images use the same limit and the same stride, and only the base address moves between
-them. So the count and the entry size are fixed here and the address is not — an ordinary
-kernel variable, like the device table (`DEV-2`) and unlike the event and thread tables,
-whose bases are published in low memory.
+them. So the count and the entry size are fixed here and the address is not.
 
-The table starts zeroed.
+The table starts zeroed — `C0(12h)` `bzero`s it, rather than relying on BSS.
+
+### FD-2b: The base and size are published at `0x140`/`0x144`
+
+This paragraph originally said the base was an ordinary kernel variable "unlike the event
+and thread tables, whose bases are published in low memory". Wrong on the same premise
+`DEV-2a` corrects: `C0(12h)` publishes the base at `0x00000140` and the size **in bytes**
+(`0x2C0`) at `0x00000144`, in the same convention as `0x110`/`0x114` and `0x120`/`0x124`.
+
+The address stays ours, because software reads the published pointer. The publication is
+what was missing.
+
+The kernel never reads it back — `fileControlBlock` and `allocFileControlBlock` both use
+immediates — so this is a write at init and nothing else.
 
 ### FD-2a: Free means the flags word is zero
 
@@ -166,18 +177,23 @@ descriptor overwrites the very state a caller may have been about to read with
 
 Preserved deliberately. It is an observable result.
 
-## FD-9: Fully portable
+## FD-9: Portable apart from the publication
 
-No hardware register, no low-memory address, no indirect call through a target address.
-The table is an array, the helpers are a bounds check and a search, and `errno` is a
-variable — all of it builds and runs under `tests/`.
+No hardware register, no indirect call through a target address. The table is an array,
+the helpers are a bounds check and a search, and `errno` is a variable — all of it builds
+and runs under `tests/`.
 
-This is the first group since the string library with no target-only part, and it is
-worth saying explicitly: **no shim translation unit, and no `checkimage` decode beyond
-the two pinned slots.** The pattern `CHAIN-7`/`EVT-8`/`DLV-7` established does not apply
-because there is nothing to split off.
+The one exception is `FD-2b`'s publication, which stores to absolute low-memory
+addresses. It goes in its own translation unit for the usual reason
+(`CHAIN-7`/`EVT-8`/`DLV-7`), and because the device table needs the identical treatment
+(`DEV-2a`) the two share one.
 
-That changes with the next group. `read` and `write` call an entry point out of a device
+> This requirement originally claimed the group had **no** target-only part at all. That
+> was true of everything `docs/analysis/23` had read, and false of the group, because the
+> routine that publishes the table had not been read yet. See
+> `docs/analysis/24-table-publication.md`.
+
+More changes with the next group: `read` and `write` call an entry point out of a device
 descriptor, which is `DLV-7`'s problem again.
 
 ### FD-9a: The self-test step is about the wiring, not the logic
@@ -204,6 +220,7 @@ It checks both the rejection and the success path, so an implementation that ret
 | FD-1 | `B0(54h)` and `B0(55h)`; the other file slots stay unimplemented. |
 | FD-2 | 16 entries of `0x2C` bytes; base is an ordinary kernel variable. |
 | FD-2a | Free means the flags word is `0` — nothing narrower. |
+| FD-2b | The base and byte size are published at `0x140`/`0x144`, write-only. |
 | FD-3 | `0x2C`-byte control block; the named offsets are an interface. |
 | FD-3a | `+0x14` is a copy of the *device's* flag word, not more file flags. |
 | FD-4 | `fileControlBlock` bounds-checks only, and returns null out of range. |
@@ -214,6 +231,6 @@ It checks both the rejection and the success path, so an implementation that ret
 | FD-7 | `_get_errno` returns the word and does nothing else. |
 | FD-8 | `_get_error` validates with `flags == 0`, not `flags & 0x1000`. |
 | FD-8a | A failed `_get_error` overwrites `errno` with `EBADF`. |
-| FD-9 | Entirely portable — no shim, no target-only accessor. |
+| FD-9 | Portable apart from `FD-2b`'s publication, which needs a shim. |
 | FD-9a | The self-test step proves the vector wiring, not the behaviour. |
 | FD-10 | The six other file slots and three unknown words are out of scope. |
