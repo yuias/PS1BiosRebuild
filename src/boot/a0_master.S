@@ -45,8 +45,8 @@ kA0Master:
     .word psxAtoi                       /* A0(10h) */
     .word psxAtol                       /* A0(11h) */
     .word psxAtob                       /* A0(12h) */
-    /* A0(13h)/A0(14h) setjmp/longjmp: target-specific, need hand-written asm. */
-    Unimplemented 0x02                  /* A0(13h)-A0(14h) */
+    .word psxSetjmp                     /* A0(13h) */
+    .word psxLongjmp                    /* A0(14h) */
 
     /*
      * String functions. index/strchr and rindex/strrchr are aliases -- the

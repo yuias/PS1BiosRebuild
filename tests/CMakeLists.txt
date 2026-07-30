@@ -11,6 +11,10 @@
 #
 # Only sources that touch no hardware belong here. PSX_TARGET is deliberately not
 # defined, which turns PSX_ROM_TEXT into a no-op.
+#
+# src/lib/setjmp.S is absent on purpose: it is R3000A assembly, so the host cannot
+# build it. Its buffer layout and return values are verified statically instead --
+# see tools/checkimage.py and docs/spec/08-setjmp-longjmp.md, JMP-6.
 
 cmake_minimum_required(VERSION 3.28)
 

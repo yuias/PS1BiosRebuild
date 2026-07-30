@@ -22,6 +22,17 @@
 #define PSX_RAM_SIZE_BYTES 0x00200000 /* 2 MiB on retail hardware */
 #define PSX_BOOT_STACK_TOP 0x801FFF00 /* 0x100 bytes of headroom */
 
+/* ---- Non-local jumps ----------------------------------------------------- */
+
+/*
+ * jmp_buf size, in words: $ra, $sp, $fp, $s0..$s7, $gp.
+ *
+ * Lives here rather than in <psx/setjmp.hpp> because src/lib/setjmp.S asserts against
+ * it, and assembly cannot include a C++ header. The size is part of the interface --
+ * callers declare the buffer themselves.
+ */
+#define PSX_JMPBUF_WORDS 12
+
 /* ---- Boot status (POST) register ----------------------------------------- */
 
 /*

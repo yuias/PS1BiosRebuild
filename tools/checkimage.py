@@ -35,6 +35,25 @@ C0_RESERVED = (B0_TABLE - C0_TABLE) // 4
 KERNEL_BASE = 0x500
 TRAMPOLINE_SIZE = 0x10
 
+# From docs/spec/08-setjmp-longjmp.md, JMP-2. Register number -> buffer offset.
+# setjmp/longjmp are assembly, so tests/ cannot reach them; decoding the offsets out
+# of the image is what stands in for a runtime check (JMP-6).
+JMPBUF_LAYOUT = {
+    31: 0x00,  # $ra
+    29: 0x04,  # $sp
+    30: 0x08,  # $fp
+    16: 0x0C,  # $s0
+    17: 0x10,
+    18: 0x14,
+    19: 0x18,
+    20: 0x1C,
+    21: 0x20,
+    22: 0x24,
+    23: 0x28,  # $s7
+    28: 0x2C,  # $gp
+}
+JMPBUF_BYTES = 0x30
+
 # Slots whose occupant is pinned by spec, with the requirement each one comes from
 # so a failure names the right document. Wiring a function to the wrong number
 # produces an image that works until something calls it, so the mapping is worth
@@ -52,6 +71,9 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x12: ("psxAtob", "CVT-1"),
     0x25: ("psxToupper", "CVT-1"),
     0x26: ("psxTolower", "CVT-1"),
+    # docs/spec/08-setjmp-longjmp.md, JMP-1.
+    0x13: ("psxSetjmp", "JMP-1"),
+    0x14: ("psxLongjmp", "JMP-1"),
     # docs/spec/07-sort-and-search.md, SORT-1.
     0x31: ("psxQsort", "SORT-1"),
     0x35: ("psxLsearch", "SORT-1"),
@@ -267,6 +289,82 @@ def checkTables(rom: Rom) -> None:
               f"{name} at {want:#010x} is not ROM-resident")
 
 
+def decodeMemoryOps(rom: Rom, addr: int, count: int,
+                    opcode: int) -> dict[int, int]:
+    """Decode `count` consecutive sw/lw instructions into {register: offset}.
+
+    Stops at the first instruction that is not the expected opcode based at $a0, so a
+    reordered or missing store shows up as a short result rather than a wrong one.
+    """
+    found: dict[int, int] = {}
+    for i in range(count):
+        word = rom.romWord(addr + i * 4)
+        if (word >> 26) != opcode:
+            continue
+        base = (word >> 21) & 0x1F
+        if base != 4:            # $a0, the buffer pointer
+            continue
+        reg = (word >> 16) & 0x1F
+        found[reg] = word & 0xFFFF
+    return found
+
+
+def checkSetjmpLayout(rom: Rom) -> None:
+    """JMP-2/JMP-3: buffer offsets and return values, read out of the image."""
+    for name, opcode, label in (("psxSetjmp", 0x2B, "sw"),
+                                ("psxLongjmp", 0x23, "lw")):
+        addr = rom.symbols.get(name)
+        if addr is None:
+            check(False, "JMP-1", f"{name} is missing")
+            continue
+        check(rom.isRomAddr(addr), "JMP-1",
+              f"{name} at {addr:#010x} is not ROM-resident")
+
+        # A generous window: the bodies are 13-14 instructions.
+        got = decodeMemoryOps(rom, addr, 16, opcode)
+        for reg, offset in JMPBUF_LAYOUT.items():
+            actual = got.get(reg)
+            check(actual == offset, "JMP-2",
+                  f"{name}: ${reg} is at offset "
+                  f"{'absent' if actual is None else hex(actual)}, "
+                  f"expected {offset:#x} ({label})")
+        extra = set(got) - set(JMPBUF_LAYOUT)
+        check(not extra, "JMP-2",
+              f"{name} touches unexpected registers {sorted(extra)}")
+        for offset in got.values():
+            check(offset < JMPBUF_BYTES, "JMP-2",
+                  f"{name}: offset {offset:#x} is past the {JMPBUF_BYTES:#x}-byte buffer")
+
+    # JMP-3: setjmp returns $zero, longjmp returns $a1.
+    #
+    # Decoded rather than compared against a literal word, because `move` has no
+    # encoding of its own: the reference assembler picked `addu rd, rs, $zero` and
+    # clang picks `or rd, rs, $zero`. Both are accepted -- the choice is not
+    # observable, and pinning one would fail on a toolchain change for no reason.
+    def isMoveToV0(word: int, source_reg: int) -> bool:
+        if (word >> 26) != 0:                    # SPECIAL
+            return False
+        if (word & 0x3F) not in (0x21, 0x25):    # addu, or
+            return False
+        rs = (word >> 21) & 0x1F
+        rt = (word >> 16) & 0x1F
+        rd = (word >> 11) & 0x1F
+        return rs == source_reg and rt == 0 and rd == 2
+
+    setjmp = rom.symbols.get("psxSetjmp")
+    if setjmp is not None:
+        # The move sits in the delay slot of the final `jr`, i.e. last of 14.
+        word = rom.romWord(setjmp + 13 * 4)
+        check(isMoveToV0(word, 0), "JMP-3",
+              f"setjmp does not end by moving $zero into $v0 (got {word:#010x})")
+
+    longjmp = rom.symbols.get("psxLongjmp")
+    if longjmp is not None:
+        word = rom.romWord(longjmp)
+        check(isMoveToV0(word, 5), "JMP-3",
+              f"longjmp does not start by moving $a1 into $v0 (got {word:#010x})")
+
+
 def checkFlushCacheIsUncached(rom: Rom) -> None:
     # A cache-invalidating routine cannot run from a cached address. ROM is kseg1
     # and never cached, so requiring it to live there is the check.
@@ -291,6 +389,7 @@ def main() -> int:
     checkTrampolines(rom)
     checkDispatchers(rom)
     checkTables(rom)
+    checkSetjmpLayout(rom)
     checkFlushCacheIsUncached(rom)
 
     if failures:

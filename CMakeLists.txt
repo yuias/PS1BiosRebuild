@@ -44,7 +44,8 @@ add_executable(bios.elf
     src/lib/convert.cpp
     src/lib/heap.cpp
     src/lib/random.cpp
-    src/lib/sort.cpp)
+    src/lib/sort.cpp
+    src/lib/setjmp.S)
 
 target_include_directories(bios.elf PRIVATE include)
 
