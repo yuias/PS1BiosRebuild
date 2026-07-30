@@ -4,8 +4,11 @@ A reimplementation of the PlayStation (PSX) BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
-Status: **boot path and syscall dispatch implemented and verified; BIOS function
-bodies not written.**
+Status: **boot path and syscall dispatch working; 23 of 192 A0 functions
+implemented** (memory primitives and string functions). The kernel itself, the
+exception and event model, and the drivers are not started. Nothing has been run
+in an emulator yet — verification so far is static analysis plus host-native unit
+tests.
 
 ## Requirements
 
@@ -127,7 +130,9 @@ docs/clean-room-policy.md
 include/psx/            hardware definitions shared by C++ and assembly
 src/boot/               reset vector and early init (ROM-resident)
 src/kernel/             kernel, relocated to RAM at boot
+src/lib/                pure BIOS functions; also built by tests/
 src/link/bios.ld        ROM/RAM split, section placement, size assertions
+tests/                  host-native unit tests (separate CMake project)
 tools/                  host-side analysis tooling
 ```
 
@@ -158,13 +163,13 @@ objects.
 - [`docs/analysis/04-rom-init-sequence.md`](docs/analysis/04-rom-init-sequence.md) -
   the ordered ROM-side init, POST codes, and where ROM switches from calling the
   kernel by address to calling it through the ABI.
-- [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
-  requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/analysis/05-memory-primitives.md`](docs/analysis/05-memory-primitives.md) -
   `A0(27h)`-`A0(2Eh)`, including where they deviate from standard C.
 - [`docs/analysis/06-string-functions.md`](docs/analysis/06-string-functions.md) -
   `A0(15h)`-`A0(24h)`, the signed/unsigned comparison split, and three defects in
   the reference `strstr`.
+- [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
+  requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
   requirements, `SYS-1` through `SYS-10`.
 - [`docs/spec/03-memory-primitives.md`](docs/spec/03-memory-primitives.md) -
