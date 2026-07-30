@@ -15,9 +15,10 @@ stops being plumbing.
 | `C0(12h)` | the file system's init | `void (int32_t console)` |
 | `C0(1Bh)` | install the console | `void (int32_t console)` |
 
-`A0(98h)`, the serial console, is **not** here: it drives the SIO port and is the first
-thing in this area that needs hardware analysis. `C0(1Bh)`'s selector still accepts its
-value; what changes is that nothing answers (`CON-4a`).
+`A0(98h)`, the serial console, was **not** here when this was written, and now is:
+`docs/spec/27-serial-console.md` supersedes that deferral and `SIO-12` gives `C0(1Bh)`'s
+selector `1` its second case. (It drives an SCN2681 DUART at `0x1F802020`, not the SIO
+port -- the guess this paragraph used to record was wrong.)
 
 `A0(96h)` and `A0(97h)`, the CD-ROM and memory card installers, are not here either, for
 the same reason and more of it.
@@ -88,12 +89,14 @@ leave the column it advanced behind. Clearing afterwards would erase that.
 
 ### CON-4a: An unknown selector leaves no console at all
 
+Superseded in part by `SIO-12`: `1` is no longer unknown. Every value above `1` still is.
+
 It returns before the opener, so there is no `"tty"` device, no `stdin` and no `stdout`,
 and nothing reports it. Preserved.
 
-Selector `1` behaves this way here as well, because `A0(98h)` is out of scope
-(`CON-1`) — it is the one case where our behaviour differs, and it differs by leaving the
-machine in a state the reference can also reach.
+Selector `1` used to behave this way here as well, because `A0(98h)` was out of scope.
+That was the one case where our behaviour differed from the reference's, and `SIO-12`
+closes it.
 
 ## CON-5: `stdin` and `stdout`
 

@@ -30,6 +30,8 @@ extern "C" {
 // evidence about the reference's C library and not about this image. The numbers are
 // what is normative.
 enum PsxErrno : int32_t {
+  // SIO-5d: a unit the device does not have, and C0(14h)'s unsupported operation.
+  kPsxENxIo = 6,
   kPsxEBadF = 9,
   kPsxENoDev = 0x13,
   kPsxEInval = 0x16,
@@ -43,9 +45,10 @@ struct PsxFileControlBlock {
   // FD-2a: free when zero. Otherwise it is open's mode argument, verbatim -- so this is
   // not a field the kernel composes, and 0x1000 is not what "open" is tested against.
   uint32_t flags;  // 0x00
-  // open writes this from its name resolver. What it holds is unestablished; reserved
-  // here means "preserve it, do not repurpose it", not "never touched".
-  uint32_t reserved04;  // 0x04
+  // FILE-4a: the unit number the filename's device prefix carried, written by open's
+  // resolver. SIO-5a is its first reader -- it is which of the serial console's two
+  // channels the descriptor names.
+  uint32_t unit;  // 0x04
   // A target address, not a host pointer: a host pointer is 8 bytes and would silently
   // move every field after it. Same reasoning as PsxDevice::name and EVT-3.
   PsxTargetAddr buffer;  // 0x08

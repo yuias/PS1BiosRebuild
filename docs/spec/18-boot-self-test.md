@@ -31,8 +31,13 @@ the first thing that broke.
 | 11 | the boot's own console answers on `stdin` and `stdout` — `CON-5`, `CON-2a` | `0xEB` |
 | 12 | `putchar` expanded a tab, sent CRLF and tracked its column — `CHR-3` | `0xEC` |
 | 13 | `printf` formatted through the A0 vector — `PRN-6a`, `PRN-6b`, `PRN-2a` | `0xED` |
-| — | everything above passed | `0xEF` |
+| 14 | the serial console installed and opened both descriptors — `SIO-5`, `SIO-12` | `0xEF` |
+| — | everything above passed | `0xF0` |
 | — | a step failed | `0xEE` |
+
+Step 14 also emits the driver's own codes, three per `open` (`SIO-6c`): `0x0C`, `0x0A`,
+`0x0B` for `stdin` and again for `stdout`. They are the reference's numbers, not this
+project's, and `runimage.py` expects them in place.
 
 Step 6 is a test rather than a wait: the delivery already happened, on the same tick, and
 it fails only if the default node was not consulted (a timer node claimed the exception
@@ -87,8 +92,16 @@ ROM-resident while the self-test is kernel code, so it goes through the vector
 (`SELF-8`). It checks `printf`'s return value and the column, since the output itself
 goes into the dummy console and vanishes.
 
-The pass code moved to `0xEF` when this landed: the step block `0xE0`-`0xED` had reached
-`0xEE`, which is the failure code, and `SELF-1` requires the two never to be confusable.
+Step 14 is the first device driver to run on a CPU. It stops short of a `write` on
+purpose: `SIO-13a` records why — the emulator maps the DUART's window as memory, so the
+status register reads back the clock select and every poll takes the overrun path. What
+it does check is that `A0(98h)` was reached through the vector, that the descriptor
+installed is the serial one and not `CON-2`'s, that `isatty` now answers yes, and that
+the open bit on `stdout` came from the device (`SIO-5b`) rather than from `psxOpen`.
+
+The pass code moved to `0xEF` when step 13 landed and to `0xF0` when step 14 did: the
+step block `0xE0`-`0xEF` has to skip `0xEE`, which is the failure code, and `SELF-1`
+requires the two never to be confusable.
 
 Step 5 is the one that matters most: it is the only thing that exercises the exception
 entry, the chain walk, a verifier, `DeliverEvent` and `I_STAT = ~bit` together, and none
@@ -169,7 +182,7 @@ because the vector call lays the arguments out itself.
 
 | ID | Requirement |
 | --- | --- |
-| SELF-1 | Thirteen ordered steps, one POST code each, `0xEF` pass and `0xEE` fail. |
+| SELF-1 | Fourteen ordered steps, one POST code each, `0xF0` pass and `0xEE` fail. |
 | SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
 | SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
 | SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |

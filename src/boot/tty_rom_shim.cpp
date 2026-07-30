@@ -39,6 +39,10 @@ PsxTargetAddr psxDeviceOpAddr(int32_t (*op)()) {
   return reinterpret_cast<PsxTargetAddr>(op);
 }
 
+PsxTargetAddr psxDeviceEntryAddr(const void* entry) {
+  return reinterpret_cast<PsxTargetAddr>(entry);
+}
+
 void psxRomPutchar(int32_t c) {
   // PRN-11: printf is ROM-resident and psxPutchar is B0(3Dh) in the relocated kernel, so
   // a direct call cannot be encoded (SYS-11). The reference answers with a thunk at

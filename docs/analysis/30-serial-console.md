@@ -67,12 +67,13 @@ the driver writes — `0x10` "reset the mode pointer", `0x20` "reset receiver", 
 ### Every write is followed by a delay
 
 `0xBFC03990` is four uncached word stores to a scratch address, and it runs after every
-single register write and after every receive-holding read. It takes no arguments and
-does nothing else: it is bus recovery time for a slow peripheral, spent in a form the
-write buffer cannot collapse.
+single register write. It takes no arguments and does nothing else: it is bus recovery
+time for a slow peripheral, spent in a form the write buffer cannot collapse.
 
-The longer waits are separate — open-coded countdown loops of `0x1E`, `0x12C` or `0x7530`
-— and are called out where they occur.
+Reads are not delayed this way. Status is read back to back in every spin loop; the
+receive holding register is the one read that is followed by a wait, and that wait is one
+of the open-coded countdown loops of `0x1E`, `0x12C` or `0x7530`, called out where they
+occur.
 
 ## `A0(98h)` `AddConsoleDevice`
 

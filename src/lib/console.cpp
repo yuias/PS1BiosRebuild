@@ -10,6 +10,7 @@
 
 #include <psx/console_ring.hpp>
 #include <psx/file.hpp>
+#include <psx/serial.hpp>
 #include <psx/stdio.hpp>
 
 namespace {
@@ -56,10 +57,14 @@ void psxInitConsole(int32_t console) {
     case kPsxConsoleDummy:
       psxVectorAddDummyTty();
       break;
+    case kPsxConsoleSerial:
+      // SIO-12: the second case, which CON-4a used to fall through because there was
+      // nothing to install.
+      psxVectorAddSerialTty();
+      break;
     default:
-      // CON-4a: an unrecognised selector -- kPsxConsoleSerial included, since A0(98h) is
-      // out of scope (CON-1) -- leaves no console, no stdin and no stdout, and reports
-      // nothing. The reference reaches the same state for any value above 1.
+      // CON-4a: an unrecognised selector -- now every value above 1 -- leaves no
+      // console, no stdin and no stdout, and reports nothing.
       return;
   }
 

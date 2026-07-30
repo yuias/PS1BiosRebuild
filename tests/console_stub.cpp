@@ -14,8 +14,8 @@
 
 namespace {
 
-constexpr uint32_t kMaxOps = 8;
-int32_t (*g_ops[kMaxOps])() = {};
+constexpr uint32_t kMaxOps = 16;
+const void* g_ops[kMaxOps] = {};
 uint32_t g_opAddrCount = 0;
 
 }  // namespace
@@ -27,6 +27,12 @@ const char* testDeviceText(PsxTargetAddr address) {
 }
 
 int32_t (*testDeviceOp(PsxTargetAddr address))() {
+  return address == 0 ? nullptr
+                      : reinterpret_cast<int32_t (*)()>(
+                            const_cast<void*>(g_ops[address - 1]));
+}
+
+const void* testDeviceEntry(PsxTargetAddr address) {
   return address == 0 ? nullptr : g_ops[address - 1];
 }
 
@@ -44,12 +50,18 @@ extern "C" {
 PsxTargetAddr psxDeviceTextAddr(const char* text) { return testName(text); }
 
 PsxTargetAddr psxDeviceOpAddr(int32_t (*op)()) {
+  return psxDeviceEntryAddr(reinterpret_cast<const void*>(op));
+}
+
+PsxTargetAddr psxDeviceEntryAddr(const void* entry) {
+  // One registry for both, so an entry point registered through either accessor comes
+  // back as the same address -- the shared do-nothing stub reaches it both ways.
   for (uint32_t i = 0; i < g_opAddrCount; ++i) {
-    if (g_ops[i] == op) {
+    if (g_ops[i] == entry) {
       return i + 1;
     }
   }
-  g_ops[g_opAddrCount] = op;
+  g_ops[g_opAddrCount] = entry;
   return ++g_opAddrCount;
 }
 

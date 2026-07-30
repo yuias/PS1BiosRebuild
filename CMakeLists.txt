@@ -41,6 +41,8 @@ add_executable(bios.elf
     src/boot/tty_device.cpp
     src/boot/printf.cpp
     src/boot/tty_rom_shim.cpp
+    src/boot/serial_console.cpp
+    src/boot/serial_rom_shim.cpp
     src/kernel/vectors.S
     src/kernel/tables.S
     src/kernel/exception.S

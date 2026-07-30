@@ -364,7 +364,7 @@ void testOpenFillsTheBlockAndDispatches() {
 
   PsxFileControlBlock* f = psxFileTable();
   expectEq(static_cast<long>(f->flags), 0x1000, "FILE-5: mode goes in verbatim");
-  expectEq(static_cast<long>(f->reserved04), 15, "FILE-5: the unit, in hex");
+  expectEq(static_cast<long>(f->unit), 15, "FILE-5: the unit, in hex");
   expect(psxDeviceFromAddr(f->device) == bu, "FILE-5: the device");
   expectEq(static_cast<long>(f->device_flags), kPsxDeviceBlock,
            "FD-3a: the device's flags, copied");

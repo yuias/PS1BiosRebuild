@@ -19,6 +19,12 @@ constexpr uint32_t kMaxBuffers = 32;
 const void* g_buffers[kMaxBuffers];
 uint32_t g_bufferCount = 0;
 
+// A registered buffer is a base and an offset, not just an index, because a DEVICE walks
+// the control block's buffer field a byte at a time (SIO-7) and `address + 1` has to
+// resolve to the next byte. The stride bounds how far one buffer can be walked; nothing
+// in tests/ comes close.
+constexpr PsxTargetAddr kBufferStride = 0x10000;
+
 // Copy what a write is carrying while the caller's buffer is still in scope.
 void captureWrite(PsxFileControlBlock* file, const void* buffer, int32_t length) {
   g_lastWriteFd = file->descriptor;
@@ -50,15 +56,19 @@ PsxTargetAddr testBuffer(const void* pointer) {
   // already copied the bytes by then, so recycling the last slot loses nothing.
   if (g_bufferCount == kMaxBuffers) {
     g_buffers[kMaxBuffers - 1] = pointer;
-    return kMaxBuffers;
+    return kMaxBuffers * kBufferStride;
   }
   // 1-based, so 0 keeps meaning "none" -- psxIsatty's null check depends on it.
   g_buffers[g_bufferCount] = pointer;
-  return ++g_bufferCount;
+  return ++g_bufferCount * kBufferStride;
 }
 
 const void* testBufferPointer(PsxTargetAddr address) {
-  return (address == 0 || address > g_bufferCount) ? nullptr : g_buffers[address - 1];
+  const PsxTargetAddr index = address / kBufferStride;
+  if (index == 0 || index > g_bufferCount) {
+    return nullptr;
+  }
+  return static_cast<const char*>(g_buffers[index - 1]) + (address % kBufferStride);
 }
 
 void resetTestFileOps() {
@@ -91,7 +101,7 @@ PsxTargetAddr psxBufferAddr(const void* buffer) {
   }
   for (uint32_t i = 0; i < g_bufferCount; ++i) {
     if (g_buffers[i] == buffer) {
-      return i + 1;
+      return (i + 1) * kBufferStride;
     }
   }
   return testBuffer(buffer);

@@ -283,6 +283,26 @@ BIOS Trace1: 0xff      deliberate halt -- kernelInit ran to its end
 initialised, exception vectors installed, syscall and interrupt nodes registered, the A0
 table adjusted.
 
+## 5a. What the emulator does with peripherals it does not have
+
+Worth knowing before writing any driver against it, and measured rather than assumed:
+**the Expansion 2 window behaves as plain memory.** A byte written to `0x1F802021` reads
+back from `0x1F802021`.
+
+That is fine for `0x1F802041`, the POST register, which is write-only anyway. It is not
+fine for a device whose registers are a read/write pair at one address — which the
+SCN2681 the serial console drives is throughout. Once `setBaud` has written the clock
+select, the *status* register at the same address reads back `0xBB`, which has both the
+receiver-ready and the overrun bits set, and the driver takes its error paths on every
+poll (`SIO-13a`).
+
+Before any writes, the whole window reads as `0x00`. So a driver that only ever reads a
+status register would see "nothing is ready" and behave; one that configures first will
+see its own configuration coming back at it.
+
+The practical rule: a self-test step may **install and open** a device on hardware that
+is not there, and must not transfer through one.
+
 ## 6. The gate
 
 `tools/runimage.py` boots the image and checks the whole POST trace, including the

@@ -53,7 +53,17 @@ EXPECTED = [
     (0xEB, "the boot's own console answers on stdin and stdout"),
     (0xEC, "putchar expanded a tab, sent CRLF and tracked its column"),
     (0xED, "printf formatted through the A0 vector"),
-    (0xEF, "self-test passed"),
+    # SIO-6c: the serial driver's own codes, reproduced from the reference. Two opens --
+    # stdin then stdout -- each posting open, setBaud and ready. Unit 0's setBaud posts
+    # 0x0A; on unit 1 it would post 0x0B twice, which is the reference's own collision.
+    (0x0C, "the serial console's stdin open reached the device"),
+    (0x0A, "and configured unit 0's baud rate"),
+    (0x0B, "and finished the channel"),
+    (0x0C, "the same three for stdout"),
+    (0x0A, ""),
+    (0x0B, ""),
+    (0xEF, "the serial console installed and opened on both descriptors"),
+    (0xF0, "self-test passed"),
     (0xFF, "deliberate halt"),
 ]
 

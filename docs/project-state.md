@@ -12,7 +12,7 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 55 | 192 |
+| A0 | 56 | 192 |
 | B0 | 38 | 94 |
 | C0 | 19 | 30 |
 
@@ -73,6 +73,12 @@ is the front door for running. This is the working document.
   and the `_cdevinput` line discipline, plus `_ioabort` as a slot rather than a copy of
   its format string. The kernel calls none of them — they are the half of the serial
   console that lives in the kernel, and they are what the driver's `read` pops from.
+- **The serial console** (`docs/spec/27-serial-console.md`): `A0(98h)` and the driver
+  behind it — an **SCN2681 DUART at `0x1F802020`**, not the SIO port. Polled from end to
+  end: `open` configures a channel at 9600 baud, `read` drains the receiver through the
+  line discipline into a ring, `write` spins on the transmitter, and a BREAK steps the
+  baud rate down and says so. `C0(1Bh)`'s selector `1` installs it, which closes the one
+  place our `C0(1Bh)` used to differ from the reference.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -84,9 +90,9 @@ is the front door for running. This is the working document.
 - **Drivers for the non-timer sources.** `C0(0Ch)` reports CD-ROM, controller and the
   rest as events, but nothing configures that hardware or reads it, so no event can
   actually arrive yet.
-- **Any device that does something.** The console exists but every operation returns 0
-  and writes nothing. A real console (`A0(98h)`, over SIO), the memory card (`A0(97h)`)
-  and the CD-ROM (`A0(96h)`) are all unwritten.
+- **The memory card (`A0(97h)`) and the CD-ROM (`A0(96h)`).** Both are unwritten, and
+  both need their own hardware analysis. The serial console is done; the boot still
+  installs the dummy one, because the machines this runs on have no DUART.
 - **Most A-functions are still unexecuted.** `printf` now runs on a CPU (`SELF-8`), but
   the string, memory and conversion library, the heap and sorting have never been called
   there — only host-tested.
@@ -309,6 +315,17 @@ Do not "fix" these; the tests assert them.
 - An XOFF discards everything typed until the XON, not just what is being printed — the
   same bit gates input and output. Both are matched on seven bits, so `0x93` stops the
   console too.
+- The serial console's `write` needs `mode` bit `0x02` and diagnoses "bad function"
+  without it, so `write(0, …)` to `stdin` is an abort rather than an error. Bit `0x01`,
+  which `stdin` uses, is tested by nothing anywhere.
+- A BREAK on the serial line steps the baud rate **down** — 19200, 9600, 4800, 2400,
+  1200, 300, 110, then back to 19200 — and prints that it has, through the console it
+  has just reconfigured. A `write` polls the receiver, so this can happen in the middle
+  of the string being printed.
+- The serial `write` leaves the control block's length at `-1`, including for a
+  zero-length write, because the decrement is in the loop test's branch delay slot.
+- A serial `transmit` gives up after 999 polls and loses the character with no report;
+  an XOFF, by contrast, blocks it forever.
 
 ---
 
@@ -321,7 +338,7 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, and a file opened, written and closed through a device on both dispatch paths | anything the self-test does not exercise — every A-function, and every B/C function outside that chain |
+| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, and a file opened, written and closed through a device on both dispatch paths, and the serial console installed and opened on both standard descriptors | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
 
 ### Known gaps
 
@@ -342,6 +359,13 @@ Four layers, none of which is complete:
   cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
   verifier delivers before it acknowledges" and "a callback is actually reachable" are
   both unverified until something runs the image.
+- **The serial console's data paths** (`SIO-13a`). The self-test installs it and opens
+  both descriptors on a CPU, so `A0(98h)`, the descriptor, `SIO-5`'s and `SIO-6`'s whole
+  register sequence and `FILE-8`'s dispatch into a real entry point are all exercised.
+  `read`, `write`, `receive` and `transmit` are not, and cannot be: the emulator maps the
+  DUART's window as plain memory (`docs/emulator-harness.md` §5a), so the status register
+  reads back the clock select and every poll takes the overrun path. Those four are
+  verified against `tests/`'s fake part alone.
 - ~~**Region-crossing jumps.**~~ Closed: `SYS-11c` decodes every `j`/`jal` and requires it
   to stay in its region. Worth remembering as the shape of the problem, though — fifteen
   broken calls passed the link script, `checkimage` and the host tests, and an emulator
@@ -357,17 +381,16 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **A real device.** The console exists but does nothing (`CON-2`). The three that would
-   make the file functions mean something are `A0(98h)` (the serial console), `A0(97h)`
-   (memory card, `0x80`-byte blocks) and `A0(96h)` (CD-ROM, `0x800`).
-   `docs/analysis/25` records the entry points each has to supply and
-   `docs/analysis/26` the descriptor's shape. All three need hardware analysis, which
-   nothing in the project has needed since the root counters.
+1. **The remaining two devices.** `A0(97h)` (memory card, `0x80`-byte blocks) and
+   `A0(96h)` (CD-ROM, `0x800`). `docs/analysis/25` records the entry points each has to
+   supply and `docs/analysis/26` the descriptor's shape; both need hardware analysis of
+   their own, as the serial console did.
 
-   `A0(98h)` is next and its kernel half is done: `docs/spec/26-console-ring.md` is
-   what its `read` pops from. What is left is the driver — an **SCN2681 DUART at
-   `0x1F802020`**, not the SIO port at `0x1F801050`, which is worth knowing before
-   reading any of it.
+   The serial console (`A0(98h)`) is done, and it is the template: analyse the part,
+   put every register access behind one accessor, and let `tests/` substitute a fake so
+   the register sequences are checked somewhere. Neither of these two is emulated here
+   either — see `docs/emulator-harness.md` §5a before deciding what a self-test step can
+   do with one.
 
 2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
@@ -407,20 +430,23 @@ Each is recorded at its site too.
   the event group is now read, and none addresses either word (`DLV-6`). Why the
   descriptor is `0x1C` bytes rather than `0x14` is unestablished.
 - Event class `0xF0000010`'s name.
-- File control block words `+0x20` and `+0x24`. `+0x04` is closed — it is the unit
-  number the filename's device prefix carried.
+- File control block words `+0x20` and `+0x24`. `+0x04` is closed twice over: it is the
+  unit number the filename's device prefix carried, and `SIO-5a` is the first thing to
+  read it back.
 - Device flag bit `0x01`, set on both tty descriptors and on neither of `cdrom`/`bu`.
 - Device entry points `+0x2C` through `+0x44`, and `+0x4C` — the directory API.
-- What `ioctl`'s `0x6601` control-block flag bit is for, and what `0x6602` asks a device
-  to do that every `read` and `write` has to ask of every open descriptor.
+- What `ioctl`'s `0x6601` control-block flag bit is for. `0x6602` is closed: it asks a
+  polled driver to service its hardware (`SIO-8a`), which is what keeps one channel
+  drained while a reader blocks on another.
 - The kernel variables at `0x7480` and `0x8644`. `0x8910` is `putchar`'s column
   (`CHR-2`) and `0x890C` is the flow-control kill switch (`RING-7`).
 - Device flag bit `0x01` — set on both tty descriptors, clear on `cdrom` and `bu`.
   "Character device" is the obvious guess and stays one; nothing reads it.
 - `A0(B2h)`, the tail of `ioabort`. It runs after the message `FD-5a` defers, so that
   deferral is an abort path and not just a missing print.
-- What `open`'s `mode` values mean. `stdin` uses `1` and `stdout` `2`, which is
-  suggestive and is all the evidence there is.
+- What `open`'s `mode` bit `0x01` means. Bit `0x02` is closed — the serial console's
+  `write` requires it (`SIO-7c`) — and bit `0x04` is its non-blocking flag (`SIO-7b`).
+  Nothing anywhere tests `0x01`, which is what `stdin` is opened with.
 - `ctype` flag bit `0x80`. `putchar` tests it and no table entry sets it, so it is inert
   wherever it is read.
 - `0xBFC02CC0` and `0xBFC03494`, taken to be `memchr` and `strlen` from `printf`'s use of

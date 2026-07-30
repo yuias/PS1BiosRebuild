@@ -62,7 +62,7 @@ undefined behaviour, so `HEAP-0` applies.
 | Offset | Field | Meaning |
 | --- | --- | --- |
 | `0x00` | `flags` | `0` = free; otherwise `open`'s `mode` argument |
-| `0x04` | reserved | written by `open` from its name resolver; meaning unestablished |
+| `0x04` | `unit` | the unit number `open`'s resolver parsed out of the filename |
 | `0x08` | `buffer` | the caller's buffer, stored by `read`/`write` |
 | `0x0C` | `length` | the caller's length, rewritten in device blocks |
 | `0x10` | `position` | file position |
@@ -77,8 +77,9 @@ direction: the kernel owns the table, but it hands a control block to a device-s
 entry point as an argument, so a third-party driver reads these offsets. The struct must
 be `0x2C` bytes and every named field must land where the table says.
 
-`0x04` is reserved but **not** unused — `open` writes it. Reserved here means "must be
-preserved and must not be repurposed", not "never touched".
+`0x04` was recorded as reserved here, because nothing in this group or the next reads it.
+`SIO-5a` is its first reader: it is which of a multi-unit device's units the descriptor
+names, and the serial console indexes its two channels with it.
 
 ### FD-3a: `device_flags` is the device's word, not the file's
 
@@ -210,7 +211,7 @@ It checks both the rejection and the success path, so an implementation that ret
 
 - The six other `fd`-taking slots, per `FD-1`.
 - Any interpretation of `mode`'s bits beyond "zero means free".
-- Control block words `0x20` and `0x24`, and the meaning of `0x04`.
+- Control block words `0x20` and `0x24`. `0x04` is the unit (`SIO-5a`).
 - The full-table diagnostic, per `FD-5a`.
 
 ## Requirements summary

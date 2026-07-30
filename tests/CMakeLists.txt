@@ -49,6 +49,7 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/console_ring.cpp"
     "${PSX_ROOT}/src/lib/stdio.cpp"
     "${PSX_ROOT}/src/boot/tty_device.cpp"
+    "${PSX_ROOT}/src/boot/serial_console.cpp"
     "${PSX_ROOT}/src/boot/printf.cpp")
 target_include_directories(psx_lib PUBLIC "${PSX_ROOT}/include")
 target_compile_options(psx_lib PRIVATE -Wall -Wextra)
@@ -63,7 +64,8 @@ add_library(psx_io_stubs OBJECT
     device_stub.cpp
     file_stub.cpp
     console_stub.cpp
-    printf_stub.cpp)
+    printf_stub.cpp
+    serial_stub.cpp)
 target_include_directories(psx_io_stubs PRIVATE "${PSX_ROOT}/include")
 target_compile_options(psx_io_stubs PRIVATE -Wall -Wextra)
 
@@ -127,6 +129,10 @@ add_executable(test_console_ring test_console_ring.cpp $<TARGET_OBJECTS:psx_io_s
 target_link_libraries(test_console_ring PRIVATE psx_lib)
 target_compile_options(test_console_ring PRIVATE -Wall -Wextra)
 
+add_executable(test_serial test_serial.cpp $<TARGET_OBJECTS:psx_io_stubs>)
+target_link_libraries(test_serial PRIVATE psx_lib)
+target_compile_options(test_serial PRIVATE -Wall -Wextra)
+
 add_executable(test_stdio test_stdio.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_stdio PRIVATE psx_lib)
 target_compile_options(test_stdio PRIVATE -Wall -Wextra)
@@ -159,5 +165,6 @@ add_test(NAME device COMMAND test_device)
 add_test(NAME file COMMAND test_file)
 add_test(NAME console COMMAND test_console)
 add_test(NAME console_ring COMMAND test_console_ring)
+add_test(NAME serial COMMAND test_serial)
 add_test(NAME stdio COMMAND test_stdio)
 add_test(NAME printf COMMAND test_printf)

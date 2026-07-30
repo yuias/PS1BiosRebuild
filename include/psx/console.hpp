@@ -25,8 +25,8 @@ extern "C" {
 // CON-4: which console C0(12h) and C0(1Bh) install.
 enum PsxConsole : int32_t {
   kPsxConsoleDummy = 0,
-  // CON-1: the serial console is out of scope, so this selector installs nothing and
-  // leaves the machine without standard descriptors (CON-4a).
+  // SIO-12: A0(98h), the SCN2681 at 0x1F802020. Every value above 1 still installs
+  // nothing and leaves the machine without standard descriptors (CON-4a).
   kPsxConsoleSerial = 1,
 };
 
@@ -45,6 +45,13 @@ void psxInitConsole(int32_t console);
 // C0(12h). Publishes the file and device tables, clears the file table, then installs
 // the console. Called from kernelInit (CON-7).
 void psxInitFileSystem(int32_t console);
+
+// The same round trip for an entry point whose signature is not the do-nothing stub's.
+// A device's sixteen slots hold four different shapes (FILE-2a), and casting each one
+// through `int32_t (*)()` to reach psxDeviceOpAddr is a function-type mismatch the
+// compiler is right to warn about. Only the address is ever used: FILE-13's dispatches
+// cast back to the real signature before calling.
+PsxTargetAddr psxDeviceEntryAddr(const void* entry);
 
 // CON-2: the routine every one of the dummy console's sixteen entry points holds.
 // Returns 0 and does nothing. Exported so tests/ can recognise it in the descriptor.

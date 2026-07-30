@@ -113,6 +113,8 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x2E: ("psxMemchr", "MEM-1"),
     # docs/spec/23-console-and-init.md, CON-1.
     0x99: ("psxAddDummyTtyDevice", "CON-1"),
+    # docs/spec/27-serial-console.md, SIO-1.
+    0x98: ("psxAddConsoleDevice", "SIO-1"),
     # docs/spec/25-printf.md, PRN-1.
     0x3F: ("psxPrintf", "PRN-1"),
     0x44: ("flushCache", "SYS-9"),

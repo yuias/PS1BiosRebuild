@@ -42,11 +42,15 @@ status, `0x50` reset break change.
 
 ### SIO-2a: Every register write is followed by a bus delay
 
-The reference spends four uncached word stores after every register write and after every
-receive-holding read. Reproduced: it is recovery time for a slow peripheral, and a
-peripheral that needs it does not stop needing it because the code looks tidier without.
+The reference spends four uncached word stores after every register **write**. Reproduced:
+it is recovery time for a slow peripheral, and a peripheral that needs it does not stop
+needing it because the code looks tidier without.
 
-The longer waits — countdowns of `0x1E`, `0x12C`, `0x7530` — are separate and are stated
+Reads are not delayed — status is read back to back in every spin loop here. The receive
+holding register is the exception, and what follows it is one of the counted waits below
+rather than the four stores.
+
+The counted waits — countdowns of `0x1E`, `0x12C`, `0x7530` — are separate and are stated
 where they occur.
 
 ### SIO-2b: The base pointers are computed, not cached
@@ -278,8 +282,20 @@ ioabort("tty(s2681) bad function", direction)
 ```
 
 The second argument is the direction formatted as `%s`, which in the reference reads a
-string from address `3`. `HEAP-0`: ours passes `""`, as `RING-5c` does. The return value
-is `ioabort`'s, which is `printf`'s character count.
+string from address `3`. `HEAP-0`: ours passes `""`, as `RING-5c` does.
+
+The **return value is unestablished**. `ioabort` ends in `A0(B2h)` (`RING-8a`) and returns
+whatever that left behind, so what `read` or `write` reports for a bad direction depends
+on an unread function. Ours returns `0`, recorded here rather than presented as
+reproduced.
+
+### SIO-7f: The unit is not bounds-checked
+
+`transfer` and `ioctl` both index the two-channel state with `fcb->unit` and neither
+checks it, as the reference does not. Only `SIO-5` produces a control block that reaches
+either, and it rejects every unit above `1`, so the path is unreachable from `FILE-8`.
+Left unchecked: adding one would mean inventing a result for a case the reference does
+not have.
 
 ## SIO-8: `ioctl(fcb, cmd, arg)`
 
@@ -426,16 +442,29 @@ Two accessors sit behind that (`SYS-11b`):
 
 `printf` needs no thunk — it is `A0(3Fh)` and ROM-resident, so `SIO-9b` calls it directly.
 
-### SIO-13a: The self-test does not install it
+### SIO-13a: The self-test installs it and opens it, and cannot write
 
-`SELF-1`'s chain runs on an emulator with no DUART at `0x1F802020`. Reads of an absent
-peripheral are not specified by anything, and `SIO-9a`'s drain loop would run to its
-`0x270F` bound on every poll if they came back as `0xFF`.
+`SELF-1`'s chain runs on an emulator with no DUART at `0x1F802020`, and the emulator maps
+that window as **plain memory** — measured, not assumed. Writes stick and reads return
+them, so once `SIO-6` has written the clock select, the status register at the same
+address reads back that value: `0xBB` at 9600 baud, which has both the receiver-ready and
+the overrun bits set.
 
-So the boot keeps `kPsxConsoleDummy` and the self-test gains no step. This is a **known
-gap**, recorded in `docs/project-state.md`: the register sequences are verified against a
-fake and the wiring is pinned by `checkimage`, but nothing has run this driver against a
-part.
+What that allows and what it does not:
+
+- **Installing and opening work**, and are a step. `C0(1Bh)` selector `1` reaches
+  `A0(98h)` through the vector, both `open`s run the whole channel setup on a CPU, and
+  `FILE-8` dispatches into a real entry point with a real signature. `SIO-6`'s flush loop
+  runs to its `0x3E7` bound each time, which is bounded and fast.
+- **Writing does not.** Every poll of `SIO-10b`'s 999 reaches `SIO-9a`'s drain through
+  `_cdevscan`, and that runs to its own `0x270F` bound. The step deliberately stops
+  short of a write, and says why.
+- **Reading cannot**, on any machine without a terminal: `SIO-7b`'s blocking path spins
+  until a character arrives, which is the behaviour and not a defect.
+
+So `SIO-4`'s register sequence, `SIO-9`, `SIO-10` and `SIO-7`'s data paths are verified
+against `tests/`'s fake part and by nothing else. That is a **known gap**, recorded in
+`docs/project-state.md`.
 
 ## Requirements summary
 
@@ -468,7 +497,8 @@ part.
 | SIO-7b | `mode` bit `0x04` is non-blocking. |
 | SIO-7c | `mode` bit `0x02` is writable; bit `0x01` is still unread. |
 | SIO-7d | A write leaves the length at `-1`. |
-| SIO-7e | Any other direction aborts through `ioabort`. |
+| SIO-7e | Any other direction aborts; the result is unestablished. |
+| SIO-7f | The unit is not bounds-checked, and cannot be reached out of range. |
 | SIO-8 | Four `ioctl` commands and an `EINVAL` default. |
 | SIO-8a | `0x6602` is "service your hardware". |
 | SIO-8b | `0x7401` is the ring's flag, not the control block's. |
@@ -483,4 +513,4 @@ part.
 | SIO-11 | `opened` is written and never read. |
 | SIO-12 | `C0(1Bh)` selector `1` installs this console. |
 | SIO-13 | ROM-resident, with the DUART and the `C0` calls behind accessors. |
-| SIO-13a | The self-test does not install it; that is a recorded gap. |
+| SIO-13a | The self-test installs and opens it; writing and reading need a part. |

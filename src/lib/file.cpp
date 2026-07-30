@@ -176,7 +176,7 @@ int32_t psxOpen(const char* name, int32_t mode) {
   // FILE-5: mode goes in verbatim. open(name, 0) therefore yields a block the allocator
   // hands straight back out -- FD-2a, kept.
   file->flags = static_cast<uint32_t>(mode);
-  file->reserved04 = static_cast<uint32_t>(unit);
+  file->unit = static_cast<uint32_t>(unit);
   file->device = psxDeviceAddr(device);
   // FD-3a: the copy, so the read/write hot path does not chase the device pointer.
   file->device_flags = device->flags;

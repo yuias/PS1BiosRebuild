@@ -86,7 +86,7 @@ void testInitConsoleOpensStandardDescriptors() {
   expectEq(static_cast<long>(psxFileTable()[1].flags), kPsxStdoutMode,
            "CON-5: stdout is descriptor 1, mode 2");
   // CON-5b: "tty00:" is device "tty" and unit 0, by FILE-4a's hexadecimal rule.
-  expectEq(static_cast<long>(psxFileTable()[0].reserved04), 0, "CON-5b: unit 0");
+  expectEq(static_cast<long>(psxFileTable()[0].unit), 0, "CON-5b: unit 0");
 }
 
 void testInitConsoleIsIdempotent() {
@@ -118,10 +118,11 @@ void testUnknownSelectorLeavesNothing() {
   expectEq(static_cast<long>(psxFileTable()[0].flags), 0, "CON-4a: no stdin");
   expectEq(static_cast<long>(psxFileTable()[1].flags), 0, "CON-4a: no stdout");
 
-  // CON-1: the serial selector reaches the same state, because A0(98h) is out of scope.
+  // SIO-12: the serial selector used to reach the same state and no longer does. Every
+  // value above 1 still does -- test_serial.cpp owns the positive case.
   reset();
-  psxInitConsole(kPsxConsoleSerial);
-  expect(psxFindDevice("tty") == nullptr, "CON-4a: the serial selector installs nothing");
+  psxInitConsole(2);
+  expect(psxFindDevice("tty") == nullptr, "CON-4a: still nothing above 1");
 }
 
 void testStdinFailureSkipsStdout() {

@@ -12,4 +12,8 @@ extern uint32_t g_addDummyTtyCalls;
 const char* testDeviceText(PsxTargetAddr address);
 int32_t (*testDeviceOp(PsxTargetAddr address))();
 
+// The same registry, for an entry point whose signature is not the stub's -- a test
+// compares the address it gets back, never calls through it.
+const void* testDeviceEntry(PsxTargetAddr address);
+
 void resetTestConsole();

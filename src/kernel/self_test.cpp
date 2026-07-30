@@ -494,6 +494,46 @@ void runSelfTest() {
       }
       postCode(PSX_POST_SELFTEST_PRINTF);
 
+      // 14. The serial console, as far as a machine without the part allows (SIO-13a).
+      //
+      // C0(1Bh)'s other selector reaches A0(98h) through the vector, and its two opens
+      // run the whole channel setup on a CPU: every register write SIO-5 and SIO-6
+      // specify, and FILE-8 dispatching into a real device entry point with a real
+      // signature rather than into CON-2's do-nothing routine.
+      //
+      // What this step deliberately does NOT do is write. There is no SCN2681 here, and
+      // the emulator maps the window as plain memory, so the status register reads back
+      // the last clock-select value setBaud wrote to the same address -- which has both
+      // the receiver-ready and the overrun bits set. SIO-9a's drain then runs to its
+      // 0x270F bound on every poll of SIO-10b's 999, and the write takes hours rather
+      // than failing. Neither path is the driver being wrong; both need a part.
+      psxInitConsole(kPsxConsoleSerial);
+      {
+        const PsxDevice* tty = psxFindDevice("tty");
+        // SIO-3a: 0x03, where CON-2a's console is 0x01.
+        if (tty == nullptr || tty->flags != 0x03) {
+          fail();
+        }
+      }
+      // SIO-3a again, from the other side: this "tty" is one, and CON-2a's is not.
+      if (psxIsatty(1) != 1) {
+        fail();
+      }
+      // CON-5a's numbering held, and SIO-5b's open bit came from the device rather than
+      // from psxOpen -- which is only true if psxSerialOpen actually ran.
+      if ((psxFileTable()[1].flags & 0x1000) == 0) {
+        fail();
+      }
+      // SIO-8: an unknown command reaches the device and is refused. Safe where a write
+      // is not -- FILE-11 does not broadcast, so nothing polls the absent part.
+      if (psxIoctl(1, 0x1234, 0) != 0 || psxGetErrno() != kPsxEInval) {
+        fail();
+      }
+      // Back to the console that needs no hardware, so nothing after this depends on a
+      // part that is not there.
+      psxInitConsole(kPsxConsoleDummy);
+      postCode(PSX_POST_SELFTEST_SERIAL);
+
       postCode(PSX_POST_SELFTEST_PASSED);
       return;
     }

@@ -140,6 +140,16 @@
 #define PSX_POST_REGISTER 0x1F802041
 
 /*
+ * The serial console's own codes, reproduced from the reference rather than chosen
+ * (docs/spec/27-serial-console.md, SIO-6c). They sit between the boot block and the
+ * self-test block, so nothing of ours collides. Unit 1's setBaud posts SERIAL_BAUD + 1,
+ * which is SERIAL_READY -- the collision is the reference's and is kept.
+ */
+#define PSX_POST_SERIAL_BAUD 0x0A
+#define PSX_POST_SERIAL_READY 0x0B
+#define PSX_POST_SERIAL_OPEN 0x0C
+
+/*
  * Our own stage numbering. The reference ROMs use two unrelated schemes in the
  * same boot (0x0F/0x0E then 0x01..0x06); one monotonic sequence is easier to read
  * off a stalled console.
@@ -169,13 +179,14 @@
 #define PSX_POST_SELFTEST_CONSOLE 0xEB
 #define PSX_POST_SELFTEST_STDIO 0xEC
 #define PSX_POST_SELFTEST_PRINTF 0xED
+#define PSX_POST_SELFTEST_SERIAL 0xEF
 /*
- * The step block is 0xE0..0xED and is nearly full. PASSED moved to 0xEF when step 13
- * landed, because 0xEE is FAILED and SELF-1 requires a pass never to be mistakable for
- * one -- a new step takes the next free step code, not 0xEE.
+ * The step block is 0xE0..0xEF with 0xEE excluded. PASSED moved to 0xEF when step 13
+ * landed and to 0xF0 when step 14 did, because 0xEE is FAILED and SELF-1 requires a pass
+ * never to be mistakable for one -- a new step takes the next free step code, not 0xEE.
  */
 #define PSX_POST_SELFTEST_FAILED 0xEE
-#define PSX_POST_SELFTEST_PASSED 0xEF
+#define PSX_POST_SELFTEST_PASSED 0xF0
 
 /* Distinct high codes so a stall is immediately distinguishable from progress. */
 #define PSX_POST_UNHANDLED_EXCEPTION 0xFE
@@ -276,6 +287,16 @@
 #define PSX_COP0_EPC 14
 
 #define PSX_SR_ISC 0x00010000 /* isolate cache from memory */
+
+/* ---- Serial console DUART (0x1F802020) ----------------------------------- */
+
+/*
+ * An SCN2681 in the Expansion 2 window, not the SIO port at 0x1F801050 -- the image
+ * names the part itself, in "tty(s2681) bad function". Two channels, byte-wide
+ * registers. See docs/spec/27-serial-console.md, SIO-2.
+ */
+#define PSX_DUART_BASE 0x1F802020
+#define PSX_DUART_CHANNEL_STRIDE 0x08
 
 /* ---- SPU ----------------------------------------------------------------- */
 
