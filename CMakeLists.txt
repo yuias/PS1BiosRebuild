@@ -1,0 +1,77 @@
+cmake_minimum_required(VERSION 3.28)
+
+project(PS1BiosRebuild
+        VERSION 0.1.0
+        DESCRIPTION "Clean-room reimplementation of the PlayStation BIOS"
+        LANGUAGES CXX ASM)
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Generic")
+  message(FATAL_ERROR
+      "This project only builds for the PSX target. Configure with:\n"
+      "  cmake -B build -G Ninja "
+      "-DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mipsel-psx.cmake")
+endif()
+
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE MinSizeRel CACHE STRING "" FORCE)
+endif()
+
+find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
+
+set(PSX_ROM_SIZE 524288)
+set(PSX_ROM_BASE 0xBFC00000)
+set(PSX_LINK_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/src/link/bios.ld")
+
+add_executable(bios.elf
+    src/boot/reset.S
+    src/boot/rom_version.S
+    src/boot/cache.S
+    src/boot/syscall_install.S
+    src/boot/a0_master.S
+    src/kernel/vectors.S
+    src/kernel/tables.S
+    src/kernel/exception.S
+    src/kernel/a0_adjust.S
+    src/kernel/kernel_init.cpp)
+
+target_include_directories(bios.elf PRIVATE include)
+
+target_compile_options(bios.elf PRIVATE
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall>
+    $<$<COMPILE_LANGUAGE:CXX>:-Wextra>)
+
+# Plain ld flags: the toolchain file invokes ld.lld directly, not via the driver.
+#
+# --nmagic disables page-alignment between output sections. Without it lld pads
+# segments to the MIPS default page size and the raw image blows past 512 KiB.
+target_link_options(bios.elf PRIVATE
+    -T "${PSX_LINK_SCRIPT}"
+    --nmagic
+    -Map=$<TARGET_FILE:bios.elf>.map)
+
+set_target_properties(bios.elf PROPERTIES LINK_DEPENDS "${PSX_LINK_SCRIPT}")
+
+# Flatten the ELF to the raw 512 KiB image an emulator or a flash tool expects.
+# --pad-to takes a load address, hence ROM base plus size.
+math(EXPR PSX_ROM_END "${PSX_ROM_BASE} + ${PSX_ROM_SIZE}" OUTPUT_FORMAT HEXADECIMAL)
+
+add_custom_command(TARGET bios.elf POST_BUILD
+    COMMAND "${PSX_OBJCOPY}" -O binary
+            --pad-to=${PSX_ROM_END} --gap-fill=0
+            $<TARGET_FILE:bios.elf> "${CMAKE_BINARY_DIR}/bios.bin"
+    COMMAND "${CMAKE_COMMAND}"
+            -DIMAGE=${CMAKE_BINARY_DIR}/bios.bin
+            -DEXPECTED_SIZE=${PSX_ROM_SIZE}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-image-size.cmake"
+    # Enforce the docs/spec requirements the link script cannot see -- table
+    # contents, dispatcher encodings, ROM-residency of flushCache.
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/checkimage.py"
+            $<TARGET_FILE:bios.elf> "${CMAKE_BINARY_DIR}/bios.bin"
+    BYPRODUCTS "${CMAKE_BINARY_DIR}/bios.bin"
+    COMMENT "Producing bios.bin (${PSX_ROM_SIZE} bytes)"
+    VERBATIM)

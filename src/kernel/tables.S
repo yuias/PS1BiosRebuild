@@ -1,0 +1,68 @@
+/*
+ * The B0 and C0 jump tables.
+ *
+ * Implements docs/spec/02-syscall-layer.md, SYS-3, SYS-6 and SYS-7.
+ *
+ * Both tables are part of the kernel image and are pinned by the link script to
+ * the addresses the platform ABI fixes. They need no installation step -- the
+ * relocator puts them where the dispatchers already look.
+ *
+ * Slots for functions we have not written yet hold `syscallUnimplemented` rather
+ * than zero. The reference ROMs leave zeros here, which turns a call to a
+ * missing function into a jump to address 0; there is nothing to gain from
+ * reproducing that.
+ */
+
+#include <psx/hardware.inc>
+
+    /* Fill \n consecutive slots with the unimplemented stub. */
+    .macro Unimplemented n
+    .rept \n
+    .word syscallUnimplemented
+    .endr
+    .endm
+
+/* -------------------------------------------------------------------------- */
+/* C0 table -- 0x1E defined entries in a 0x80-entry region.                   */
+/* -------------------------------------------------------------------------- */
+
+    .section .kernel.c0table, "a", @progbits
+    .align 2
+    .globl kC0Table
+kC0Table:
+    Unimplemented 0x06                  /* C0(00h)-C0(05h) */
+    .word kernelExceptionHandler        /* C0(06h) */
+    .word installExceptionVectors       /* C0(07h) */
+    Unimplemented 0x14                  /* C0(08h)-C0(1Bh) */
+    .word adjustA0Table                 /* C0(1Ch) */
+    Unimplemented 0x01                  /* C0(1Dh) */
+
+    .set kC0TableDefined, (. - kC0Table) / 4
+    .ifne kC0TableDefined - PSX_C0_COUNT
+    .error "C0 table entry count does not match PSX_C0_COUNT"
+    .endif
+
+    /*
+     * Reserved remainder. The B0 table sits at a fixed address 0x200 bytes after
+     * this one, and the kernel image has to stay contiguous for the relocator's
+     * flat copy, so the gap is filled here rather than left as a hole.
+     */
+    Unimplemented (PSX_C0_RESERVED - PSX_C0_COUNT)
+
+/* -------------------------------------------------------------------------- */
+/* B0 table -- 0x5E entries.                                                  */
+/* -------------------------------------------------------------------------- */
+
+    .section .kernel.b0table, "a", @progbits
+    .align 2
+    .globl kB0Table
+kB0Table:
+    Unimplemented 0x56                  /* B0(00h)-B0(55h) */
+    .word getC0TableAddr                /* B0(56h) */
+    .word getB0TableAddr                /* B0(57h) */
+    Unimplemented 0x06                  /* B0(58h)-B0(5Dh) */
+
+    .set kB0TableEntries, (. - kB0Table) / 4
+    .ifne kB0TableEntries - PSX_B0_COUNT
+    .error "B0 table entry count does not match PSX_B0_COUNT"
+    .endif
