@@ -37,9 +37,14 @@ add_executable(bios.elf
     src/kernel/tables.S
     src/kernel/exception.S
     src/kernel/a0_adjust.S
-    src/kernel/kernel_init.cpp)
+    src/kernel/kernel_init.cpp
+    src/lib/mem.cpp)
 
 target_include_directories(bios.elf PRIVATE include)
+
+# Selects the ROM-placement attribute in <psx/rom_section.hpp>. tests/ leaves it
+# undefined so the same sources build natively.
+target_compile_definitions(bios.elf PRIVATE PSX_TARGET=1)
 
 target_compile_options(bios.elf PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall>

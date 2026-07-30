@@ -31,7 +31,22 @@ kA0Master:
      */
     Unimplemented 0x0A
 
-    Unimplemented 0x31                  /* A0(0Ah)-A0(3Ah) */
+    Unimplemented 0x1D                  /* A0(0Ah)-A0(26h) */
+
+    /*
+     * Memory primitives. Note the argument orders differ between the two copy
+     * functions -- see docs/spec/03-memory-primitives.md.
+     */
+    .word psxBcopy                      /* A0(27h)  (src, dst, n) */
+    .word psxBzero                      /* A0(28h) */
+    .word psxBcmp                       /* A0(29h) */
+    .word psxMemcpy                     /* A0(2Ah)  (dst, src, n) */
+    .word psxMemset                     /* A0(2Bh) */
+    .word psxMemmove                    /* A0(2Ch) */
+    .word psxMemcmp                     /* A0(2Dh) */
+    .word psxMemchr                     /* A0(2Eh) */
+
+    Unimplemented 0x0C                  /* A0(2Fh)-A0(3Ah) */
 
     /* A0(3Bh)-A0(3Eh): character I/O. Aliases of B0(3Ch)-B0(3Fh). */
     Unimplemented 0x04

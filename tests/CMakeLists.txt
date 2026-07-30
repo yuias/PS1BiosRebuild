@@ -1,0 +1,35 @@
+# Host-native tests for the target-independent parts of the BIOS.
+#
+# A separate CMake project rather than a target in the main one: the main project
+# is configured with a toolchain file that forces CMAKE_SYSTEM_NAME=Generic and
+# cross-compiles for mipsel. A test binary has to run on the host, and one
+# configure cannot hold both.
+#
+#   cmake -B build-tests tests
+#   cmake --build build-tests
+#   ctest --test-dir build-tests --output-on-failure
+#
+# Only sources that touch no hardware belong here. PSX_TARGET is deliberately not
+# defined, which turns PSX_ROM_TEXT into a no-op.
+
+cmake_minimum_required(VERSION 3.28)
+
+project(PS1BiosRebuildTests LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+enable_testing()
+
+set(PSX_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+add_library(psx_lib STATIC "${PSX_ROOT}/src/lib/mem.cpp")
+target_include_directories(psx_lib PUBLIC "${PSX_ROOT}/include")
+target_compile_options(psx_lib PRIVATE -Wall -Wextra)
+
+add_executable(test_mem test_mem.cpp)
+target_link_libraries(test_mem PRIVATE psx_lib)
+target_compile_options(test_mem PRIVATE -Wall -Wextra)
+
+add_test(NAME mem COMMAND test_mem)

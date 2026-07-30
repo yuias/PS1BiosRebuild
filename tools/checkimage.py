@@ -35,6 +35,24 @@ C0_RESERVED = (B0_TABLE - C0_TABLE) // 4
 KERNEL_BASE = 0x500
 TRAMPOLINE_SIZE = 0x10
 
+# Slots whose occupant is pinned by spec. Wiring a function to the wrong number
+# produces an image that works until something calls it, so the mapping is worth
+# asserting rather than eyeballing.
+#
+# From docs/spec/03-memory-primitives.md, MEM-1.
+PINNED_A0_SLOTS = {
+    0x27: "psxBcopy",
+    0x28: "psxBzero",
+    0x29: "psxBcmp",
+    0x2A: "psxMemcpy",
+    0x2B: "psxMemset",
+    0x2C: "psxMemmove",
+    0x2D: "psxMemcmp",
+    0x2E: "psxMemchr",
+    0x44: "flushCache",
+    0x45: "installSyscallVectors",
+}
+
 failures: list[str] = []
 
 
@@ -193,6 +211,19 @@ def checkTables(rom: Rom) -> None:
     # off-by-one the reference v4.x ROMs have.
     check(A0_TABLE + A0_COUNT * 4 == KERNEL_BASE, "SYS-5",
           "A0 table does not end exactly at the kernel base")
+
+    # MEM-1 and MEM-7: the pinned slots hold the right function, and the memory
+    # primitives are ROM-resident.
+    for slot, name in PINNED_A0_SLOTS.items():
+        want = rom.symbols.get(name)
+        if want is None:
+            check(False, "MEM-1", f"{name} is missing")
+            continue
+        got = rom.romWord(master + slot * 4)
+        check(got == want, "MEM-1",
+              f"A0({slot:02X}h) = {got:#010x}, expected {name} at {want:#010x}")
+        check(rom.isRomAddr(want), "MEM-7",
+              f"{name} at {want:#010x} is not ROM-resident")
 
 
 def checkFlushCacheIsUncached(rom: Rom) -> None:
