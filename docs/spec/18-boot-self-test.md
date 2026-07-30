@@ -1,0 +1,97 @@
+# Specification: The Boot Self-Test
+
+Unlike every other document here this one is not derived from an analysis: the reference
+ROMs have nothing like it. It specifies a diagnostic of our own, so it states intent and
+constraints rather than reproducing behaviour.
+
+Its purpose is to close the gap `docs/project-state.md` §4 names. The boot path now runs
+in an emulator (`docs/emulator-harness.md`), but that only proves initialisation. Threads,
+the syscall round trip, interrupts and event delivery are still verified by host tests
+alone, and the host tests cannot see a `syscall`, an `rfe`, a hardware register or an
+interrupt.
+
+## SELF-1: What it proves, in order
+
+Each step depends on every step before it, so the last progress code reached identifies
+the first thing that broke.
+
+| Step | Proves | POST |
+| --- | --- | --- |
+| — | the self-test was reached at all | `0xE0` |
+| 1 | `OpenTh` allocates and `CloseTh` releases — `THR-6`'s `0x1000` free value is right | `0xE1` |
+| 2 | a `syscall` is taken, dispatched, and returns through `rfe` — `SYSC-5`, `EXC-8` | `0xE2` |
+| 3 | an event descriptor can be opened and armed | `0xE3` |
+| 4 | a root counter can be configured and unmasked — `RCNT-4`, `RCNT-6` | `0xE4` |
+| 5 | a timer interrupt fires, is claimed, delivers its event and is acknowledged | `0xE5` |
+| — | everything above passed | `0xE6` |
+| — | a step failed | `0xEE` |
+
+Step 5 is the one that matters most: it is the only thing that exercises the exception
+entry, the chain walk, a verifier, `DeliverEvent` and `I_STAT = ~bit` together, and none
+of those is reachable from `tests/`.
+
+`0xEE` is distinct from `0xFE` (`BOOT-12`'s unhandled exception) so a self-test failure is
+never confused with a fault, and from `0xFF` (the deliberate halt) so a pass is never
+confused with a hang.
+
+## SELF-2: Interrupts are enabled the way the platform does it
+
+Step 2 is not only a check. `ExitCriticalSection` (`syscall` 2) sets `IEp | Im[2]` in the
+**saved** `Status` and returns through `ReturnFromException`, whose `rfe` pops `IEp` into
+`IEc` (`SYSC-6`). That is what turns interrupts on for step 5.
+
+Writing `Status` directly instead would work and would prove nothing. Going through the
+syscall is the point: it is the same path a game uses.
+
+The ordering is safe because `C0(00h)` masks all four sources and never re-enables them
+(`IRQ-4`), so nothing can fire between step 2 and step 4.
+
+## SELF-3: The timer configuration
+
+`SetRCnt(0, 0x100, 0x1001)`, then `ResetRCnt(0)`, then `StartRCnt(0)`.
+
+`mode = 0x1001` maps to counter mode word `0x58` by `RCNT-4a`: `0x0010` is clear so the
+base stays `0x48`, `0x0001` is set so `0x100` is not added, and `0x1000` adds `0x010`.
+A target of `0x100` fires quickly at any plausible clock.
+
+## SELF-4: The delivery is polled with a bound, not waited on
+
+Step 5 spins on `TestEvent` for a bounded number of iterations and fails if the count runs
+out.
+
+**`WaitEvent` is deliberately not used here**, even though it is the natural expression of
+this. It has no bounded form (`WAIT-4`), so a regression anywhere upstream of the delivery
+would hang the gate instead of failing it, and a gate that hangs reports nothing. The
+bound turns the same regression into `0xEE` plus a POST trace that says exactly how far it
+got.
+
+`WAIT-3a` already covers the part of `WaitEvent` that cannot be host-tested.
+
+## SELF-5: Excluded from a release build
+
+The self-test compiles only when `PSX_SELF_TEST` is defined. The CMake option of the same
+name defaults to **ON**, because there is no release path yet and a diagnostic that only
+runs when someone remembers to ask for it decays.
+
+Configure with `-DPSX_SELF_TEST=OFF` to build the image without it. Nothing else changes:
+no ABI-visible address moves, and `checkimage.py` passes either way.
+
+## SELF-6: It runs last, and it does not return
+
+The self-test is the final thing `kernelInit` does before its deliberate halt, so a
+failure cannot affect anything that came before it, and the kernel's own initialisation
+order is unchanged.
+
+It leaves the timer running and interrupts enabled. Nothing follows it, so that costs
+nothing today; if a boot path is ever added after it, it must stop the timer first.
+
+## Requirements summary
+
+| ID | Requirement |
+| --- | --- |
+| SELF-1 | Five ordered steps, one POST code each, `0xE6` pass and `0xEE` fail. |
+| SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
+| SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
+| SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |
+| SELF-5 | Compiled only under `PSX_SELF_TEST`; the CMake option defaults to ON. |
+| SELF-6 | Runs last, immediately before the halt. |
