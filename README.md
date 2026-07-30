@@ -149,6 +149,7 @@ compared against the reference.
 ```
 assets/                 reference ROM images (not committed)
 cmake/                  toolchain file, build-time checks
+docs/project-state.md   start here: status, method, verification gaps, next steps
 docs/analysis/          observations from the reference images, with repro commands
 docs/spec/              behavioural specifications - the input to src/
 docs/clean-room-policy.md
@@ -178,6 +179,10 @@ Linking goes through `ld.lld` directly rather than the clang driver: for
 objects.
 
 ## Documentation index
+
+Start with [`docs/project-state.md`](docs/project-state.md) — where the implementation
+stands, how the work is done, what verification covers, and what is next.
+
 
 - [`docs/analysis/01-rom-layout.md`](docs/analysis/01-rom-layout.md) - 512 KiB
   map of the three reference images, per-model differences.

@@ -1,0 +1,256 @@
+# Project State and Working Method
+
+Read this first when picking the project up. It records where the implementation stands,
+how the work is done, what the verification does and does not cover, and what is next.
+
+`README.md` is the front door for building and running things. This is the working
+document.
+
+---
+
+## 1. Where it stands
+
+| Table | Implemented | Total |
+| --- | --- | --- |
+| A0 | 47 | 192 |
+| B0 | 13 | 94 |
+| C0 | 9 | 30 |
+
+`tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
+
+### Working
+
+- **Boot**: reset stub, memory controller, cache init, kernel relocation, POST codes.
+- **Syscall dispatch**: the A0/B0/C0 trampolines, tables and the ABI-fixed addresses.
+- **Library functions**: memory primitives, string functions, character classes, numeric
+  conversion, the heap allocator, `rand`, sorting/searching, `setjmp`/`longjmp`.
+- **Exceptions**: entry saves the interrupted thread into its TCB, walks the four handler
+  chains, and returns through `ReturnFromException`. Chain nodes can be registered and
+  removed.
+- **Syscalls**: `syscall` works. Critical sections, thread switching and `ChangeTh`. An
+  unrecognised exception stops with POST `0xFE` rather than looping.
+- **Interrupts**: the timer and VBLANK nodes acknowledge their sources, so a machine with a
+  timer running keeps executing.
+- **Events and threads**: descriptors and TCBs can be allocated, released and have their
+  state changed.
+
+### Not working
+
+- **`DeliverEvent` (`B0(07h)`)** — the single thing blocking notification everywhere. The
+  syscall fault path and all four interrupt nodes already select an event spec and then
+  drop it. Nothing can observe a timer tick.
+- **`WaitEvent` (`B0(0Ah)`)**.
+- **Interrupt sources other than the timers and VBLANK** — controller, CD-ROM, memory card
+  have no nodes at all.
+- **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The largest
+  remaining block.
+- **Drivers**.
+- **Nothing has ever run in an emulator.** Verification is static analysis plus host-native
+  unit tests. See §4.
+
+---
+
+## 2. How the work is done
+
+One group of related functions at a time, in five steps. Every group so far has followed
+this and it is worth keeping.
+
+1. **Analyse from the ROM.** Disassemble with `tools/romdis.py`, work out what the code
+   does, and write it up in `docs/analysis/NN-*.md`. Every claim names the command that
+   reproduces it. Record what is *not* established rather than guessing.
+2. **Specify.** Write `docs/spec/NN-*.md` with numbered requirements (`MEM-1`, `STR-8`,
+   `EXC-3`, …). State behaviour and rationale, not code. Deviations from the reference get
+   their own requirement saying what and why.
+3. **Implement** from the spec, citing requirement IDs in comments where the reason is not
+   obvious from the code.
+4. **Test.** Host-native tests in `tests/` for anything portable; a static check in
+   `tools/checkimage.py` for anything that is not.
+5. **Pin the slot** in `checkimage.py`'s `PINNED_A0_SLOTS` / `PINNED_B0_SLOTS` /
+   `PINNED_C0_SLOTS`, so wiring a function to the wrong number fails the build.
+
+Commits are split: one `docs:` commit for the analysis and spec, one `feat:` for the
+implementation and tests.
+
+### Established conventions
+
+| ID | Convention |
+| --- | --- |
+| `HEAP-0` | Reproduce defects whose effect is an **observable result**; do not reproduce defects whose effect is **undefined behaviour**. Stated in `docs/spec/06-heap-and-random.md` and used everywhere since. |
+| `JMP-6`, `EXC-9` | Assembly groups cannot be host-tested, so `checkimage.py` decodes the built image instead — register save offsets, `rfe` placement, `jmp_buf` layout. |
+| `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
+
+### Layout
+
+```
+src/boot/     ROM-resident: reset path, and A-functions (ROM-resident, uncached)
+src/kernel/   relocated kernel: B/C-functions, exception entry, the target-only shims
+src/lib/      portable logic, built by both the target and tests/
+tests/        host-native tests, plus stubs for the target-only accessors
+```
+
+`PSX_ROM_TEXT` (`include/psx/rom_section.hpp`) places a function in ROM. **A-functions get
+it; B- and C-functions must not** — they belong in the relocated kernel. `checkimage`
+enforces both directions, and has caught the mistake more than once.
+
+---
+
+## 3. Facts worth knowing before touching anything
+
+These took the longest to establish and are easy to get wrong from first principles.
+
+### The ABI is addresses, not just signatures
+
+Shipped software calls the vectors directly and patches the tables in place, so the
+locations are fixed as firmly as the calling convention:
+
+| Address | Contents |
+| --- | --- |
+| `0x00000000`, `0x00000080` | exception vectors |
+| `0x000000A0`/`B0`/`C0` | syscall trampolines, 16 bytes each |
+| `0x00000100` | exception chain table pointer (4 chains, 8 bytes each) |
+| `0x00000108` | process control block pointer; its first word is the running TCB |
+| `0x00000110`/`0x114` | TCB table base / size **in bytes** |
+| `0x00000120`/`0x124` | event descriptor table base / size **in bytes** |
+| `0x00000200`-`0x4FF` | A0 jump table, 192 entries |
+| `0x00000500` | kernel image base |
+| `0x00000674` | C0 table, 30 entries |
+| `0x00000874` | B0 table, 94 entries |
+
+Calling convention: `$t1` = function number, `jal` to the vector. `$t0` and `$t1` are
+destroyed. The dispatcher ends in `jr`, so `$ra` is the original caller's.
+
+### The kernel is linked for kuseg
+
+Base `0x00000500`, not `0x80000500`. Table entries are absolute addresses software reads
+back, and the reference publishes them as bare `0x0000xxxx`. The R3000A here has no TLB, so
+kuseg is direct-mapped and cached.
+
+### A TCB *contains* the exception save area
+
+`$k0 = TCB + 8`, register `N` at `N * 4` from there, then EPC/`$hi`/`$lo`/`Status`/`Cause`.
+A TCB is a saved thread. That is what makes a switch one pointer store: `ChangeTh` raises a
+`syscall`, the verifier repoints the process control block, and `ReturnFromException`
+restores from a different TCB.
+
+`$k1` is saved but `$k0` is not — `$k0` is the base register the save sequence is built on.
+
+### Free is not zero everywhere
+
+- Event descriptor free = `0x0000`
+- **TCB free = `0x1000`**
+
+A zeroed TCB table has no free entries and `OpenTh` fails forever. This is the trap that
+`THR-6` exists for.
+
+### `IEp`, not `IEc`
+
+`ReturnFromException` ends with `rfe`, which pops `IEp` into `IEc`. So the bit that decides
+whether a resumed thread has interrupts enabled is `IEp` (`Status` bit 2). The critical
+section syscalls use mask `0x404` = `IEp | Im[2]`.
+
+### `I_STAT = ~bit` to acknowledge
+
+`I_STAT` bits clear on a written `0` and are preserved by a written `1`. Writing the bit
+itself clears every source **except** the one being acknowledged.
+
+### Both the syscall and interrupt paths bypass the chain walk
+
+They call `ReturnFromException` directly. Later nodes are not consulted and the exit buffer
+is not used. For interrupts this is correct because only the acknowledged bit is cleared, so
+the next exception picks up the next source.
+
+### Reference quirks that are reproduced on purpose
+
+Do not "fix" these; the tests assert them.
+
+- `bcopy(src, dst, n)` vs `memcpy(dst, src, n)` — opposite argument orders.
+- `strcmp` compares signed char; `memcmp` compares unsigned byte.
+- `bzero`/`memset` return `nullptr` for `n <= 0`, not `dst`.
+- `strpbrk` returns `s` when nothing matches; `nullptr` only for an empty subject.
+- `strstr` does not backtrack, mis-reports single-character needles, and returns `nullptr`
+  for an empty needle.
+- `strtol` accepts a run of `'-'` (each toggling the sign), forces an out-of-range base to
+  10, and lets `0b`/`0x`/`o` prefixes override the base argument.
+- `atoi` is not `strtol` with base 10 — it has no `'o'` octal form.
+- `bsearch` probes the low bound instead of the midpoint, so it misses most keys.
+- `qsort` silently does nothing when its scratch allocation fails.
+- `calloc` lets `n * size` wrap.
+- `OpenEvent` leaves the event **disabled**.
+- `longjmp(buf, 0)` returns 0, not 1.
+
+---
+
+## 4. What verification covers, and what it misses
+
+Three layers, none of which is complete:
+
+| Layer | Covers | Blind to |
+| --- | --- | --- |
+| `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
+| `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
+| `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
+
+### Known gaps
+
+- **`THR-6`** — the TCB table's init value. Setting every status to `0` instead of `0x1000`
+  leaves both the host tests and `checkimage` passing, confirmed by trying it. A wrong
+  value here makes `OpenTh` silently always fail.
+- **Everything in `src/kernel/*_table.cpp` and `*_shim.cpp`** — these write absolute
+  low-memory addresses or touch hardware, so `tests/` does not build them.
+- **No emulator has ever run the image.** The first run should assert, in order: the POST
+  register reaches `0x06`, `OpenTh` succeeds, a `syscall` returns, and a timer tick is
+  acknowledged.
+
+---
+
+## 5. Next steps, in order
+
+1. **`DeliverEvent` (`B0(07h)`)** — the bottleneck. Needs the event descriptor's reserved
+   words at `+0x14`/`+0x18` characterised, and the `mode` field's callback / interrupt /
+   exception distinction. Once it lands, the specs already select the right event
+   everywhere; connecting it is one call per site (`SYSC-8`, `SYSC-10`, `IRQ-7`).
+2. **`WaitEvent` (`B0(0Ah)`)**.
+3. **The remaining interrupt sources** — controller, CD-ROM, memory card.
+4. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. Note
+   `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes first.
+5. **The emulator harness** — PCSX-Redux first, for its GDB server. `README.md` has the
+   Windows notes.
+
+### Deferred by choice
+
+- `strtod` / `atof` (`A0(32h)`, `A0(0Bh)`) — needs software floating point, a group of its
+  own.
+- `strtok` (`A0(23h)`) — the reference copies its input into a fixed kernel buffer instead
+  of tokenising in place; the buffer's size and overflow behaviour are unestablished, so a
+  standard implementation would be observably wrong.
+
+### Open questions
+
+Each is recorded at its site too.
+
+- The character classification table's `0x80`-`0xFE` half. Identical across all three
+  reference images, but the flag combinations are self-contradictory. We classify them as
+  zero (`CVT-2a`).
+- `malloc`'s helper at `0xBFC01B80` — its return convention contradicts itself between call
+  sites.
+- `realloc`'s in-place helper at `0xBFC01C8C` — not read.
+- Why the GTE `EPC` fixup exists (`EXC-4`). The behaviour is certain; the stated reason is
+  an inference.
+- `TCB + 0x04`. `OpenTh` writes `0x1000`; nothing analysed reads it.
+- Event descriptor reserved words `+0x14`/`+0x18` — presumably `DeliverEvent`/`WaitEvent`
+  state, which step 1 will settle.
+- Event class `0xF0000010`'s name.
+- The interrupt enable flags' intended purpose (`IRQ-6c`) — they gate the handler but not
+  the verifier, so a disabled source has its event delivered and then goes unacknowledged.
+
+---
+
+## 6. Clean-room status
+
+`docs/clean-room-policy.md` is the authority, and it says plainly that the
+analyst/implementer separation is **not** enforced: the same contributor reads the
+disassembly and writes the code. So this is specification-driven reverse engineering, not a
+clean room, and must not be described as one until the roles are split.
+
+Reference images live in `assets/`, which is gitignored. No original strings, artwork or
+branding are reproduced.
