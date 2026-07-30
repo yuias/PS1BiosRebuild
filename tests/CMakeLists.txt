@@ -26,7 +26,9 @@ set(PSX_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/mem.cpp"
-    "${PSX_ROOT}/src/lib/string.cpp")
+    "${PSX_ROOT}/src/lib/string.cpp"
+    "${PSX_ROOT}/src/lib/ctype.cpp"
+    "${PSX_ROOT}/src/lib/convert.cpp")
 target_include_directories(psx_lib PUBLIC "${PSX_ROOT}/include")
 target_compile_options(psx_lib PRIVATE -Wall -Wextra)
 
@@ -38,5 +40,10 @@ add_executable(test_string test_string.cpp)
 target_link_libraries(test_string PRIVATE psx_lib)
 target_compile_options(test_string PRIVATE -Wall -Wextra)
 
+add_executable(test_convert test_convert.cpp)
+target_link_libraries(test_convert PRIVATE psx_lib)
+target_compile_options(test_convert PRIVATE -Wall -Wextra)
+
 add_test(NAME mem COMMAND test_mem)
 add_test(NAME string COMMAND test_string)
+add_test(NAME convert COMMAND test_convert)

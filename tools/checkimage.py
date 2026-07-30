@@ -35,39 +35,50 @@ C0_RESERVED = (B0_TABLE - C0_TABLE) // 4
 KERNEL_BASE = 0x500
 TRAMPOLINE_SIZE = 0x10
 
-# Slots whose occupant is pinned by spec. Wiring a function to the wrong number
+# Slots whose occupant is pinned by spec, with the requirement each one comes from
+# so a failure names the right document. Wiring a function to the wrong number
 # produces an image that works until something calls it, so the mapping is worth
 # asserting rather than eyeballing.
-#
-# From docs/spec/03-memory-primitives.md, MEM-1.
-PINNED_A0_SLOTS = {
+PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
+    # docs/spec/05-numeric-conversion.md, CVT-1. 0x0B (atof) and 0x13/0x14
+    # (setjmp/longjmp) are absent: still on the stub.
+    0x0A: ("psxTodigit", "CVT-1"),
+    0x0C: ("psxStrtoul", "CVT-1"),
+    0x0D: ("psxStrtol", "CVT-1"),
+    0x0E: ("psxAbs", "CVT-1"),
+    0x0F: ("psxLabs", "CVT-1"),
+    0x10: ("psxAtoi", "CVT-1"),
+    0x11: ("psxAtol", "CVT-1"),
+    0x12: ("psxAtob", "CVT-1"),
+    0x25: ("psxToupper", "CVT-1"),
+    0x26: ("psxTolower", "CVT-1"),
     # docs/spec/04-string-functions.md, STR-1. 0x23 (strtok) is intentionally
     # absent: it stays on the unimplemented stub, see STR-9.
-    0x15: "psxStrcat",
-    0x16: "psxStrncat",
-    0x17: "psxStrcmp",
-    0x18: "psxStrncmp",
-    0x19: "psxStrcpy",
-    0x1A: "psxStrncpy",
-    0x1B: "psxStrlen",
-    0x1C: "psxIndex",
-    0x1D: "psxRindex",
-    0x1E: "psxStrchr",
-    0x1F: "psxStrrchr",
-    0x20: "psxStrpbrk",
-    0x21: "psxStrspn",
-    0x22: "psxStrcspn",
-    0x24: "psxStrstr",
-    0x27: "psxBcopy",
-    0x28: "psxBzero",
-    0x29: "psxBcmp",
-    0x2A: "psxMemcpy",
-    0x2B: "psxMemset",
-    0x2C: "psxMemmove",
-    0x2D: "psxMemcmp",
-    0x2E: "psxMemchr",
-    0x44: "flushCache",
-    0x45: "installSyscallVectors",
+    0x15: ("psxStrcat", "STR-1"),
+    0x16: ("psxStrncat", "STR-1"),
+    0x17: ("psxStrcmp", "STR-1"),
+    0x18: ("psxStrncmp", "STR-1"),
+    0x19: ("psxStrcpy", "STR-1"),
+    0x1A: ("psxStrncpy", "STR-1"),
+    0x1B: ("psxStrlen", "STR-1"),
+    0x1C: ("psxIndex", "STR-1"),
+    0x1D: ("psxRindex", "STR-1"),
+    0x1E: ("psxStrchr", "STR-1"),
+    0x1F: ("psxStrrchr", "STR-1"),
+    0x20: ("psxStrpbrk", "STR-1"),
+    0x21: ("psxStrspn", "STR-1"),
+    0x22: ("psxStrcspn", "STR-1"),
+    0x24: ("psxStrstr", "STR-1"),
+    0x27: ("psxBcopy", "MEM-1"),
+    0x28: ("psxBzero", "MEM-1"),
+    0x29: ("psxBcmp", "MEM-1"),
+    0x2A: ("psxMemcpy", "MEM-1"),
+    0x2B: ("psxMemset", "MEM-1"),
+    0x2C: ("psxMemmove", "MEM-1"),
+    0x2D: ("psxMemcmp", "MEM-1"),
+    0x2E: ("psxMemchr", "MEM-1"),
+    0x44: ("flushCache", "SYS-9"),
+    0x45: ("installSyscallVectors", "SYS-9"),
 }
 
 failures: list[str] = []
@@ -229,17 +240,18 @@ def checkTables(rom: Rom) -> None:
     check(A0_TABLE + A0_COUNT * 4 == KERNEL_BASE, "SYS-5",
           "A0 table does not end exactly at the kernel base")
 
-    # MEM-1 and MEM-7: the pinned slots hold the right function, and the memory
-    # primitives are ROM-resident.
-    for slot, name in PINNED_A0_SLOTS.items():
+    # The pinned slots hold the right function, and A-functions are ROM-resident.
+    for slot, (name, requirement) in PINNED_A0_SLOTS.items():
         want = rom.symbols.get(name)
         if want is None:
-            check(False, "MEM-1", f"{name} is missing")
+            check(False, requirement, f"{name} is missing")
             continue
         got = rom.romWord(master + slot * 4)
-        check(got == want, "MEM-1",
+        check(got == want, requirement,
               f"A0({slot:02X}h) = {got:#010x}, expected {name} at {want:#010x}")
-        check(rom.isRomAddr(want), "MEM-7",
+        # A-functions execute in place from ROM; a slot pointing into the relocated
+        # kernel would mean the function landed in the wrong section.
+        check(rom.isRomAddr(want), requirement,
               f"{name} at {want:#010x} is not ROM-resident")
 
 

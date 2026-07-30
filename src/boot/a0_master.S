@@ -31,7 +31,22 @@ kA0Master:
      */
     Unimplemented 0x0A
 
-    Unimplemented 0x0B                  /* A0(0Ah)-A0(14h) */
+    /* Character classification and numeric conversion. */
+    .word psxTodigit                    /* A0(0Ah) */
+    /*
+     * A0(0Bh) atof: forwards to A0(32h) strtod in the reference, which needs
+     * software floating point. Out of scope until that group exists.
+     */
+    Unimplemented 0x01                  /* A0(0Bh) */
+    .word psxStrtoul                    /* A0(0Ch) */
+    .word psxStrtol                     /* A0(0Dh) */
+    .word psxAbs                        /* A0(0Eh) */
+    .word psxLabs                       /* A0(0Fh) */
+    .word psxAtoi                       /* A0(10h) */
+    .word psxAtol                       /* A0(11h) */
+    .word psxAtob                       /* A0(12h) */
+    /* A0(13h)/A0(14h) setjmp/longjmp: target-specific, need hand-written asm. */
+    Unimplemented 0x02                  /* A0(13h)-A0(14h) */
 
     /*
      * String functions. index/strchr and rindex/strrchr are aliases -- the
@@ -60,7 +75,8 @@ kA0Master:
     Unimplemented 0x01                  /* A0(23h) */
     .word psxStrstr                     /* A0(24h) */
 
-    Unimplemented 0x02                  /* A0(25h)-A0(26h) */
+    .word psxToupper                    /* A0(25h) */
+    .word psxTolower                    /* A0(26h) */
 
     /*
      * Memory primitives. Note the argument orders differ between the two copy

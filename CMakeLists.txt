@@ -39,7 +39,9 @@ add_executable(bios.elf
     src/kernel/a0_adjust.S
     src/kernel/kernel_init.cpp
     src/lib/mem.cpp
-    src/lib/string.cpp)
+    src/lib/string.cpp
+    src/lib/ctype.cpp
+    src/lib/convert.cpp)
 
 target_include_directories(bios.elf PRIVATE include)
 
