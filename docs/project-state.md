@@ -49,10 +49,12 @@ is the front door for running. This is the working document.
 - **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The largest
   remaining block.
 - **Drivers**.
-- **Boot stops at POST `0x04`.** The first emulator run (2026-07-30) found that every
-  `jal` from the relocated kernel into ROM is silently retargeted by the linker —
-  `j`/`jal` take their top four address bits from the PC, and the kernel does not run in
-  ROM's region. Eight sites. Full diagnosis and the reproduce command are in
+- **Boot stops at POST `0x04`.** The first emulator run (2026-07-30) found that `j`/`jal`
+  between the relocated kernel and ROM is silently retargeted by the linker — both take
+  their top four address bits from the PC, and the two live in different regions. **Fifteen
+  sites, in both directions.** Eleven of them are one root cause: `PSX_ROM_TEXT` is applied
+  per function, so the `namespace {}` helpers of ROM-resident groups were never marked and
+  landed in the kernel. Full diagnosis, the reproduce command and the chosen fix are in
   [`docs/emulator-harness.md`](emulator-harness.md) §4. **This blocks everything below
   it**: nothing past `kernelInit`'s second POST write has ever executed.
 
@@ -133,19 +135,21 @@ Base `0x00000500`, not `0x80000500`. Table entries are absolute addresses softwa
 back, and the reference publishes them as bare `0x0000xxxx`. The R3000A here has no TLB, so
 kuseg is direct-mapped and cached.
 
-### …so kernel code cannot `jal` into ROM
+### …so kernel and ROM code cannot `j`/`jal` at each other
 
 `j`/`jal` encode a 26-bit word target and take the top four address bits from the current
 PC. The kernel runs at `0x00000500`, and is entered during boot through its uncached alias
 at `0xA0000500`; ROM is at `0xBFC00000`. No direct jump can cross that.
 
-**The linker does not complain — it wraps the target and carries on.** That is how eight
+**The linker does not complain — it wraps the target and carries on.** That is how fifteen
 of them shipped undetected through the link script, `checkimage` and the host tests. The
 reference has the same constraint and answers it with cross-vector thunks
 (`docs/analysis/15-syscall-handler.md`, `0x6A80`); `trampolineA0` already does the right
 thing with `lui`/`addiu`/`jr`.
 
-Anything in `src/kernel/` or `src/lib/` that calls something in `src/boot/` hits this. See
+It bites in both directions, and `PSX_ROM_TEXT`'s per-function granularity is why: a
+`namespace {}` helper in a ROM-resident file is not marked, so it lands in the kernel and
+every call to or from it crosses the boundary. See
 [`docs/emulator-harness.md`](emulator-harness.md) §4.
 
 ### A TCB *contains* the exception save area
@@ -239,12 +243,11 @@ Four layers, none of which is complete:
   cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
   verifier delivers before it acknowledges" and "a callback is actually reachable" are
   both unverified until something runs the image.
-- **Region-crossing jumps.** Neither the link script nor `checkimage` noticed eight
-  `jal`s from the kernel to ROM that the linker had silently wrapped, and the host tests
-  cannot see call targets at all. An emulator found it in four seconds. The check is a
-  ten-line scan of the built image and is described in
-  [`docs/emulator-harness.md`](emulator-harness.md) §4 — write it before fixing the
-  sites, so the failure has a name.
+- **Region-crossing jumps.** Neither the link script nor `checkimage` noticed fifteen
+  `j`/`jal`s the linker had silently wrapped, and the host tests cannot see call targets at
+  all. An emulator found it in four seconds. The check is a ten-line scan of the built
+  image, described in [`docs/emulator-harness.md`](emulator-harness.md) §4 — write it
+  before fixing the sites, so the failure has a name.
 - **Everything past POST `0x04`.** The image now runs, but only that far, so every
   requirement below the boot path is still verified by static analysis and host tests
   alone. The intended first milestone remains: POST reaches `0x06`, `OpenTh` succeeds, a
@@ -256,10 +259,12 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **Fix the region-crossing `jal`s**, and add the static check that catches them.
-   [`docs/emulator-harness.md`](emulator-harness.md) §4 lists all eight sites, three
-   candidate fixes and the scan to turn into a `checkimage` requirement. Nothing else is
-   worth starting first — the image stops at POST `0x04` until this is done.
+1. **Fix the region-crossing jumps**, and add the static check that catches them.
+   [`docs/emulator-harness.md`](emulator-harness.md) §4 lists all fifteen sites, the scan
+   to turn into a `checkimage` requirement, and the fix: per-TU ROM residency for the
+   eleven misplaced helpers, `A0(44h)` for `flushCache`, a kernel-side copy of `postCode`.
+   Nothing else is worth starting first — the image stops at POST `0x04` until this is
+   done.
 2. **Get the first milestone green** — the sequence in §4 above, as a `-dofile` Lua script
    ending in `PCSX.quit(0)`/`PCSX.quit(1)`, so the emulator joins `checkimage` and `ctest`
    as a third gate.

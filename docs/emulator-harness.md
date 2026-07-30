@@ -152,40 +152,63 @@ during boot is entered through its uncached alias at `0xA0000500`. Either way th
 nibble is not `0xB`, so every `jal` from kernel code to a ROM address is silently
 retargeted into a region that holds nothing.
 
-The linker did not object; it wrapped the target and carried on. Decoding the built image
-finds **eight** such sites:
+The linker did not object; it wrapped the target and carried on.
 
-| Caller | Site | Emitted | Intended | Callee |
+**And it goes both ways.** `PSX_ROM_TEXT` is applied per *function*, so the
+anonymous-namespace helpers of ROM-resident groups were never marked and landed in
+`.kernel` alongside the B/C code. Their ROM-resident callers then `jal` at them across the
+same boundary. Decoding the built image finds **fifteen** broken calls, eight out of the
+kernel and seven into it:
+
+| Direction | Caller | Sites | Callee | Lands on |
 | --- | --- | --- | --- | --- |
-| `installExceptionVectors` | `0x000A48` | `0x0FC004B4` | `0xBFC004B4` | `flushCache` |
-| `psx::kernelInit` | `0x001538` | `0x0FC004A0` | `0xBFC004A0` | `postCode` |
-| `psx::kernelInit` | `0x001560` | `0x0FC004A0` | `0xBFC004A0` | `postCode` |
-| `psx::halt` | `0x001590` | `0x0FC004A0` | `0xBFC004A0` | `postCode` |
-| `scan` (`convert.cpp`) | `0x001730` | `0x0FC00E5C` | `0xBFC00E5C` | `psxTodigit` |
-| `swapElements` (`sort.cpp`) | `0x0019B4` | `0x0FC0067C` | `0xBFC0067C` | `psxMemcpy` |
-| `swapElements` | `0x0019D0` | `0x0FC0067C` | `0xBFC0067C` | `psxMemcpy` |
-| `swapElements` | `0x0019E0` | `0x0FC0067C` | `0xBFC0067C` | `psxMemcpy` |
+| kernel → ROM | `installExceptionVectors` | 1 | `flushCache` | `0x0FC004B4` |
+| kernel → ROM | `kernelInit`, `halt` | 3 | `postCode` | `0x0FC004A0` |
+| kernel → ROM | `scan` (`convert.cpp`) | 1 | `psxTodigit` | `0x0FC00E5C` |
+| kernel → ROM | `swapElements` (`sort.cpp`) | 3 | `psxMemcpy` | `0x0FC0067C` |
+| ROM → kernel | `psxStrtol`, `psxStrtoul`, `psxAtoi`, `psxAtob` | 4 | `scan` | `0xB00015E0` |
+| ROM → kernel | `psxMalloc`, `psxRealloc` | 2 | `coalesceForward` | `0xB0001780` |
+| ROM → kernel | `psxQsort` | 1 | `sortRange` | `0xB00017E0` |
 
-Reproduce with:
+**Eleven of the fifteen are one root cause**: `scan`, `coalesceForward`, `sortRange` and
+`swapElements` are `namespace {}` helpers of A-functions, sitting in the wrong section.
+Move them to ROM with the functions they belong to and eleven sites resolve themselves —
+including the four kernel→ROM ones, because those helpers are the callers.
+
+The remaining four are genuine kernel→ROM calls and need an answer of their own.
+
+Reproduce by decoding the instruction words — **do not trust `llvm-objdump`'s printed
+target**, which does not apply the PC's high nibble and so shows these as plausible
+addresses:
 
 ```sh
 python3 - <<'EOF'
-import sys, subprocess, re, pathlib, bisect
+import sys, subprocess, re, pathlib, bisect, struct
 sys.path.insert(0, 'tools'); import checkimage as ci
 syms = ci.readSymbols(pathlib.Path('build/bios.elf'))
 items = sorted((v, k) for k, v in syms.items()); addrs = [a for a, _ in items]
 owner = lambda a: items[bisect.bisect_right(addrs, a) - 1][1]
+ROMTEXT = (0xbfc00150, 0xbfc01788); KERNEL = (0x500, 0x24f8)     # from --section-headers
+inCode = lambda a: ROMTEXT[0] <= a < ROMTEXT[1] or KERNEL[0] <= a < KERNEL[1]
 out = subprocess.run([ci.toolPath("llvm-objdump"), '-d', 'build/bios.elf'],
                      capture_output=True, text=True).stdout
+pat = re.compile(r'^\s*([0-9a-f]+):\s*((?:[0-9a-f]{2} ){4})')
 for line in out.splitlines():
-    m = re.match(r'\s+([0-9a-f]+): [0-9a-f ]+\t(jal|j)\t0x([0-9a-f]+)', line)
+    m = pat.match(line)
     if not m: continue
-    src, tgt = int(m.group(1), 16), int(m.group(3), 16)
-    if src < 0x10000 and tgt >= 0x0F000000:
-        print(f"{owner(src):<40} {src:#08x} -> {tgt:#010x} (meant {tgt|0xB0000000:#010x} "
-              f"{owner(tgt|0xB0000000)})")
+    pc = int(m.group(1), 16)
+    if not inCode(pc): continue
+    w = struct.unpack('<I', bytes(int(b, 16) for b in m.group(2).split()))[0]
+    if (w >> 26) not in (2, 3): continue                          # j, jal
+    tgt = (pc & 0xF0000000) | ((w & 0x03FFFFFF) << 2)
+    if not inCode(tgt):
+        print(f"{pc:#010x} -> {tgt:#010x}   {owner(pc)}")
 EOF
 ```
+
+One false positive to handle when this becomes a real check: `.kernel` mixes code and
+data, so the character classification table decodes as a bogus `j`. Skip symbols whose
+ELF type is `OBJECT`.
 
 ### This is architectural, not a typo
 
@@ -194,21 +217,33 @@ reference obeys it — `docs/analysis/15-syscall-handler.md` records the cross-v
 at `0x6A80` (`addiu $t2, $zero, 0xa0` / `jr $t2` / `addiu $t1, $zero, 0x40`), which exists
 precisely because the kernel cannot reach `A0(40h)` any other way.
 
-Three plausible fixes, not yet chosen:
+### The chosen approach
 
-1. **Route through the syscall vectors**, as the reference does. Most faithful; costs a
-   vector round trip and only works for functions that have a slot. `postCode` and
-   `flushCache` are ROM-internal helpers, so this does not cover them by itself.
-2. **A register-jump thunk** — `lui`/`ori`/`jalr` — for kernel→ROM calls. Cheap and
-   general, and mirrors what `trampolineA0` already does correctly.
-3. **Move the callee into the kernel.** Right for `psxMemcpy` and `psxTodigit` if the
-   duplication is acceptable; wrong for `flushCache`, which must run uncached from ROM
-   (`SYS-10`).
+No general thunk is needed. The fifteen sites fall into three groups, each with its own
+right answer:
 
-Whichever is chosen, the check belongs in `tools/checkimage.py`: **no `j`/`jal` in the
-kernel region may have a target outside it.** The scan above is already the check; it just
-needs a requirement ID and a home. That would have caught this before the emulator existed,
-which is the point of §4 of `docs/project-state.md`.
+1. **The eleven misplaced-helper sites — fix the section, not the call.** The per-function
+   `PSX_ROM_TEXT` marker cannot cover `namespace {}` helpers or compiler-generated code,
+   and forgetting one is silent. Declare ROM residency **per translation unit** instead,
+   with a guarded `#pragma clang section text=".text.rom"`. The split is already clean per
+   file: `convert`, `ctype`, `heap`, `mem`, `random`, `sort`, `string` export only
+   A-functions; `event`, `exception_chain`, `interrupt`, `rcnt`, `syscall`, `thread`
+   export only B/C-functions. No file mixes the two.
+2. **`flushCache` — call it through `A0(44h)`.** It must stay in ROM and run uncached
+   (`SYS-10`), so it cannot move. But the A0 vector at `0x000000A0` is in kuseg, a `jal`
+   reaches it from the kernel, and `trampolineA0` already crosses into ROM correctly with
+   `lui`/`addiu`/`jr`. This is what the ABI is for, and what the reference does.
+3. **`postCode` — duplicate it into the kernel.** Four instructions storing a byte to
+   `0x1F802041`, with no residency requirement and no table slot. A kernel-side copy is
+   cheaper and clearer than routing it anywhere.
+
+Do the check first, before any of the three, so the failure has a name and a regression
+test: **no `j`/`jal` in a code section may have a target outside its own region.** The
+scan above is the check; it needs a requirement ID and a home in `tools/checkimage.py`.
+
+Expect the section move to shift `.kernel`'s contents. The B0/C0 tables are at ABI-fixed
+addresses inside it and `src/link/bios.ld` asserts on sizes, so re-run `checkimage` and
+watch for the link script's own assertions rather than assuming the move is neutral.
 
 ---
 
