@@ -8,6 +8,7 @@
 
 #include <psx/device.hpp>
 
+#include <psx/console_ring.hpp>
 #include <psx/printf.hpp>
 
 namespace {
@@ -74,6 +75,9 @@ PsxDevice* psxFindDevice(const char* name) {
       return &slot;
     }
   }
+  // RING-7: the reference's second clear of the flow-control switch, on this path and
+  // no other. Why a failed lookup should re-enable flow control is not established.
+  psxSetIgnoreFlowControl(0);
   psxKernelPrintf("%s is not known device\n", name);
   psxKernelPrintf("Known devices are:\n");
   psxPrintInstalledDevices();

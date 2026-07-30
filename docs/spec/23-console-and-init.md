@@ -69,6 +69,7 @@ Third independent confirmation of `SYS-11` in the reference, after `DEV-8`.
 ## CON-4: `C0(1Bh)`
 
 ```
+clear the column and the flow-control switch       # CHR-2, RING-7
 RemoveDevice("tty")
 switch (console):
     0:  AddDummyTtyDevice()
@@ -77,9 +78,13 @@ switch (console):
 openStandardDescriptors()
 ```
 
-The `RemoveDevice` first is what makes this idempotent — both consoles register under
-`"tty"`, so installing one implies deinitialising the other. It also means the two are
-mutually exclusive by construction rather than by a check.
+The `RemoveDevice` before the install is what makes this idempotent — both consoles
+register under `"tty"`, so installing one implies deinitialising the other. It also means
+the two are mutually exclusive by construction rather than by a check.
+
+The two variables are cleared **before** the removal, which is not merely tidier:
+`RemoveDevice` calls the outgoing device's `deinit`, and a `deinit` that printed would
+leave the column it advanced behind. Clearing afterwards would erase that.
 
 ### CON-4a: An unknown selector leaves no console at all
 

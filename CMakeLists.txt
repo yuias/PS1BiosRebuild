@@ -78,6 +78,7 @@ add_executable(bios.elf
     src/lib/device.cpp
     src/lib/file.cpp
     src/lib/console.cpp
+    src/lib/console_ring.cpp
     src/lib/stdio.cpp
     src/lib/setjmp.S)
 

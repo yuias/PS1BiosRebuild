@@ -189,6 +189,11 @@ PINNED_C0_SLOTS: dict[int, tuple[str, str]] = {
     # docs/spec/23-console-and-init.md, CON-1.
     0x12: ("psxInitFileSystem", "CON-1"),
     0x1B: ("psxInitConsole", "CON-1"),
+    # docs/spec/26-console-ring.md, RING-1.
+    0x15: ("psxCdevInput", "RING-1"),
+    0x17: ("psxCircGetc", "RING-1"),
+    0x18: ("psxCircPutc", "RING-1"),
+    0x19: ("psxIoAbort", "RING-1"),
     # docs/spec/12-threads.md, THR-1.
     0x05: ("psxFindFreeThread", "THR-1"),
     # docs/spec/11-event-descriptors.md, EVT-1.

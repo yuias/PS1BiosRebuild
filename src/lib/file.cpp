@@ -11,6 +11,7 @@
 
 #include <psx/file.hpp>
 
+#include <psx/console_ring.hpp>
 #include <psx/printf.hpp>
 
 namespace {
@@ -80,10 +81,9 @@ PsxFileControlBlock* psxAllocFileControlBlock() {
     // psxCloseEvent (EVT-6) and psxRemoveDevice (DEV-5): releasing clears one word.
     return &slot;
   }
-  // FD-5a: the reference reaches this through ioabort, which formats two strings and
-  // then calls A0(B2h) -- unread, so only the message is reproduced. The return value is
-  // unaffected either way.
-  psxKernelPrintf("ioabort exit:%s %s\n", "out of file descriptors", "");
+  // FD-5a, RING-8: through ioabort, which is now C0(19h) rather than a copy of the
+  // format string here. It returns, so the null below still reaches the caller.
+  psxIoAbort("out of file descriptors", "");
   return nullptr;
 }
 

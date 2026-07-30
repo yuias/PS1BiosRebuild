@@ -8,6 +8,7 @@
 
 #include <psx/console.hpp>
 
+#include <psx/console_ring.hpp>
 #include <psx/file.hpp>
 #include <psx/stdio.hpp>
 
@@ -38,12 +39,18 @@ extern "C" {
 int32_t psxStoredConsole() { return g_console; }
 
 void psxInitConsole(int32_t console) {
-  // CON-4: first, so the call is idempotent. Both consoles register under "tty", so
-  // installing one implies deinitialising the other -- which is also what makes them
-  // mutually exclusive without a check.
-  psxRemoveDevice("tty");
-  // CHR-2: the reference clears the column here too, next to the console it belongs to.
+  // CHR-2 and RING-7: the column and the flow-control kill switch, both cleared here
+  // because both belong to the console being replaced.
+  //
+  // Before the removal, as the reference has it, and not merely tidier: RemoveDevice
+  // calls the outgoing device's deinit, and a deinit that printed would leave the column
+  // it advanced behind. Clearing afterwards would erase that.
   psxResetTerminalColumn();
+  psxSetIgnoreFlowControl(0);
+  // CON-4: before the install, so the call is idempotent. Both consoles register under
+  // "tty", so installing one implies deinitialising the other -- which is also what
+  // makes them mutually exclusive without a check.
+  psxRemoveDevice("tty");
 
   switch (console) {
     case kPsxConsoleDummy:

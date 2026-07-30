@@ -14,7 +14,7 @@ is the front door for running. This is the working document.
 | --- | --- | --- |
 | A0 | 55 | 192 |
 | B0 | 38 | 94 |
-| C0 | 15 | 30 |
+| C0 | 19 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
 
@@ -69,6 +69,10 @@ is the front door for running. This is the working document.
   tables are advertised at `0x140`/`0x144` and `0x150`/`0x154`, the same way low memory
   already advertises the TCB and event tables. Write-only — the kernel's own lookups use
   their own base, so repointing either word moves nothing.
+- **The console ring buffer** (`docs/spec/26-console-ring.md`): `_circputc`, `_circgetc`
+  and the `_cdevinput` line discipline, plus `_ioabort` as a slot rather than a copy of
+  its format string. The kernel calls none of them — they are the half of the serial
+  console that lives in the kernel, and they are what the driver's `read` pops from.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -299,6 +303,12 @@ Do not "fix" these; the tests assert them.
   the caller was probably about to read with `_get_errno`.
 - `errno` is never cleared on success, so it only means something after a call that
   already reported failure by its return value.
+- A full console ring drops the character silently; an empty one prints a diagnostic and
+  then pops anyway, leaving the read pointer *past* the write pointer and the ring
+  reading as 255 characters full.
+- An XOFF discards everything typed until the XON, not just what is being printed — the
+  same bit gates input and output. Both are matched on seven bits, so `0x93` stops the
+  console too.
 
 ---
 
@@ -348,11 +358,16 @@ Four layers, none of which is complete:
 ## 5. Next steps, in order
 
 1. **A real device.** The console exists but does nothing (`CON-2`). The three that would
-   make the file functions mean something are `A0(98h)` (the serial console, over SIO),
-   `A0(97h)` (memory card, `0x80`-byte blocks) and `A0(96h)` (CD-ROM, `0x800`).
+   make the file functions mean something are `A0(98h)` (the serial console), `A0(97h)`
+   (memory card, `0x80`-byte blocks) and `A0(96h)` (CD-ROM, `0x800`).
    `docs/analysis/25` records the entry points each has to supply and
    `docs/analysis/26` the descriptor's shape. All three need hardware analysis, which
    nothing in the project has needed since the root counters.
+
+   `A0(98h)` is next and its kernel half is done: `docs/spec/26-console-ring.md` is
+   what its `read` pops from. What is left is the driver — an **SCN2681 DUART at
+   `0x1F802020`**, not the SIO port at `0x1F801050`, which is worth knowing before
+   reading any of it.
 
 2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
@@ -398,7 +413,8 @@ Each is recorded at its site too.
 - Device entry points `+0x2C` through `+0x44`, and `+0x4C` — the directory API.
 - What `ioctl`'s `0x6601` control-block flag bit is for, and what `0x6602` asks a device
   to do that every `read` and `write` has to ask of every open descriptor.
-- The kernel variables at `0x7480`, `0x8644`, `0x890C` and `0x8910`.
+- The kernel variables at `0x7480` and `0x8644`. `0x8910` is `putchar`'s column
+  (`CHR-2`) and `0x890C` is the flow-control kill switch (`RING-7`).
 - Device flag bit `0x01` — set on both tty descriptors, clear on `cdrom` and `bu`.
   "Character device" is the obvious guess and stays one; nothing reads it.
 - `A0(B2h)`, the tail of `ioabort`. It runs after the message `FD-5a` defers, so that
