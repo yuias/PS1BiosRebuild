@@ -54,10 +54,15 @@ number.
 | `0x18` | this file's error code, what `_get_error` returns | `_get_error` |
 | `0x1C` | pointer to the owning device descriptor | `read` |
 
-The remaining six words are not accounted for. Bit `0x10` of the flags selects a
-different path in `read` — a device-supplied entry point at device`+0x24` is called
-directly instead of the buffered path — but what the bit *means* is not established, and
-neither is the device descriptor's operation layout beyond that one offset.
+The remaining six words are not accounted for. A bit `0x10` selects a different path in
+`read` — a device-supplied entry point at device`+0x24` is called directly instead of the
+buffered path — but what the bit *means* is not established, and neither is the device
+descriptor's operation layout beyond that one offset.
+
+> **Amended by [`23-file-descriptor-table.md`](23-file-descriptor-table.md).** That bit is
+> tested on `+0x14`, not on the flags word at `+0x00`, and `+0x14` holds a copy of the
+> owning device's flag word taken at `open`. So it describes the device, not the file.
+> Three more words are accounted for there as well.
 
 ## `B0(54h)` `_get_errno`
 
