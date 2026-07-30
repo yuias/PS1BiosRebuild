@@ -40,7 +40,8 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/event.cpp"
     "${PSX_ROOT}/src/lib/thread.cpp"
     "${PSX_ROOT}/src/lib/syscall.cpp"
-    "${PSX_ROOT}/src/lib/interrupt.cpp")
+    "${PSX_ROOT}/src/lib/interrupt.cpp"
+    "${PSX_ROOT}/src/lib/rcnt.cpp")
 target_include_directories(psx_lib PUBLIC "${PSX_ROOT}/include")
 target_compile_options(psx_lib PRIVATE -Wall -Wextra)
 
@@ -88,6 +89,10 @@ add_executable(test_interrupt test_interrupt.cpp)
 target_link_libraries(test_interrupt PRIVATE psx_lib)
 target_compile_options(test_interrupt PRIVATE -Wall -Wextra)
 
+add_executable(test_rcnt test_rcnt.cpp)
+target_link_libraries(test_rcnt PRIVATE psx_lib)
+target_compile_options(test_rcnt PRIVATE -Wall -Wextra)
+
 add_test(NAME mem COMMAND test_mem)
 add_test(NAME string COMMAND test_string)
 add_test(NAME convert COMMAND test_convert)
@@ -98,3 +103,4 @@ add_test(NAME event COMMAND test_event)
 add_test(NAME thread COMMAND test_thread)
 add_test(NAME syscall COMMAND test_syscall)
 add_test(NAME interrupt COMMAND test_interrupt)
+add_test(NAME rcnt COMMAND test_rcnt)

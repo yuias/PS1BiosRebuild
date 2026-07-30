@@ -13,8 +13,8 @@ document.
 | Table | Implemented | Total |
 | --- | --- | --- |
 | A0 | 47 | 192 |
-| B0 | 14 | 94 |
-| C0 | 9 | 30 |
+| B0 | 19 | 94 |
+| C0 | 10 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
 
@@ -31,6 +31,9 @@ document.
   unrecognised exception stops with POST `0xFE` rather than looping.
 - **Interrupts**: the timer and VBLANK nodes acknowledge their sources, so a machine with a
   timer running keeps executing.
+- **Root counters**: the three counters can be configured, read, reset, started and
+  stopped, and `ChangeClearRCnt` sets whether the handler acknowledges a source. This is
+  what makes a timer startable at all — `C0(00h)` masks everything and never re-enables it.
 - **Events and threads**: descriptors and TCBs can be allocated, released and have their
   state changed.
 - **Event delivery**: `DeliverEvent` broadcasts to every matching enabled descriptor,
@@ -79,7 +82,7 @@ implementation and tests.
 | --- | --- |
 | `HEAP-0` | Reproduce defects whose effect is an **observable result**; do not reproduce defects whose effect is **undefined behaviour**. Stated in `docs/spec/06-heap-and-random.md` and used everywhere since. |
 | `JMP-6`, `EXC-9` | Assembly groups cannot be host-tested, so `checkimage.py` decodes the built image instead — register save offsets, `rfe` placement, `jmp_buf` layout. |
-| `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
+| `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8`, `DLV-7`, `RCNT-10` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
 
 ### Layout
 
@@ -182,6 +185,10 @@ Do not "fix" these; the tests assert them.
   five timer ticks and one are indistinguishable.
 - `DeliverEvent` silently ignores any `mode` other than `0x1000` and `0x2000`, after
   matching the descriptor.
+- `StartRCnt(3)` unmasks VBLANK **and returns 0** — the I_MASK store sits in the range
+  check's branch delay slot, so it happens before the check that decides the result.
+- `StopRCnt` has no range check and always returns 1, so it is not `StartRCnt`'s mirror.
+- `SetRCnt`'s `mode` bit `0x0001` acts when **clear**, so `mode = 0` is not "no options".
 - `longjmp(buf, 0)` returns 0, not 1.
 
 ---
@@ -203,6 +210,9 @@ Three layers, none of which is complete:
   value here makes `OpenTh` silently always fail.
 - **Everything in `src/kernel/*_table.cpp` and `*_shim.cpp`** — these write absolute
   low-memory addresses or touch hardware, so `tests/` does not build them.
+- **`src/kernel/rcnt_shim.cpp`** (`RCNT-10`). Every decision the five `B0` entry points
+  make is host-tested, but the counter and I_MASK accesses are not — including the field
+  offsets and the three-write order `SetRCnt` depends on.
 - **The delivery wiring itself** (`DLV-8`). `psxDeliverEvent`'s walk is host-tested and
   `checkimage` pins its slot, but the three calls into it live in the two shims, and the
   cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
@@ -225,7 +235,8 @@ Three layers, none of which is complete:
 3. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. Note
    `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes first.
 4. **The emulator harness** — PCSX-Redux first, for its GDB server. `README.md` has the
-   Windows notes.
+   Windows notes. Worth pulling forward: with the root counters in, the timer →
+   interrupt → event chain is complete, so there is finally an end-to-end thing to watch.
 
 ### Deferred by choice
 
@@ -253,8 +264,9 @@ Each is recorded at its site too.
   earlier guess that they held delivery state is wrong (`DLV-6`). Why the descriptor is
   `0x1C` bytes rather than `0x14` is unestablished.
 - Event class `0xF0000010`'s name.
-- The interrupt enable flags' intended purpose (`IRQ-6c`) — they gate the handler but not
-  the verifier, so a disabled source has its event delivered and then goes unacknowledged.
+- What `SetRCnt`'s three `mode` argument bits mean. The mapping onto the counter's mode
+  register is exact and tested (`RCNT-4a`); what the resulting hardware bits do is not
+  established here.
 
 ---
 

@@ -38,7 +38,9 @@ kC0Table:
     .word psxFindFreeThread             /* C0(05h) */
     .word kernelExceptionHandler        /* C0(06h) */
     .word installExceptionVectors       /* C0(07h) */
-    Unimplemented 0x14                  /* C0(08h)-C0(1Bh) */
+    Unimplemented 0x02                  /* C0(08h)-C0(09h) */
+    .word psxChangeClearRCnt            /* C0(0Ah) */
+    Unimplemented 0x11                  /* C0(0Bh)-C0(1Bh) */
     .word adjustA0Table                 /* C0(1Ch) */
     Unimplemented 0x01                  /* C0(1Dh) */
 
@@ -62,7 +64,12 @@ kC0Table:
     .align 2
     .globl kB0Table
 kB0Table:
-    Unimplemented 0x07                  /* B0(00h)-B0(06h) */
+    Unimplemented 0x02                  /* B0(00h)-B0(01h) */
+    .word psxSetRCnt                    /* B0(02h) */
+    .word psxGetRCnt                    /* B0(03h) */
+    .word psxStartRCnt                  /* B0(04h) */
+    .word psxStopRCnt                   /* B0(05h) */
+    .word psxResetRCnt                  /* B0(06h) */
     .word psxDeliverEvent               /* B0(07h) */
     .word psxOpenEvent                  /* B0(08h) */
     .word psxCloseEvent                 /* B0(09h) */

@@ -1,10 +1,12 @@
 // The interrupt chain nodes and their register access.
 //
-// Implements docs/spec/14-interrupt-nodes.md, IRQ-1, IRQ-4, IRQ-6 and IRQ-8.
+// Implements docs/spec/14-interrupt-nodes.md, IRQ-1, IRQ-4, IRQ-6 and IRQ-8. The
+// per-source clear flags this reads belong to docs/spec/16-root-counters.md, RCNT-9.
 
 #include <psx/event.hpp>
 #include <psx/exception_chain.hpp>
 #include <psx/interrupt.hpp>
+#include <psx/rcnt.hpp>
 
 #include <psx/hardware.inc>
 
@@ -18,11 +20,6 @@ namespace {
 volatile uint32_t* interruptRegister(uint32_t offset) {
   return reinterpret_cast<volatile uint32_t*>(PSX_IRQ_BASE + offset);
 }
-
-// IRQ-6c: checked by the handlers only, so a disabled source still has its event delivered
-// and then goes unacknowledged. Copied from the reference rather than rationalised -- it
-// reads like a hook for a caller that wants to acknowledge a source itself.
-uint32_t g_enabled[kPsxIrqSourceCount];
 
 // One node per source. Four words each in the reference, of which the fourth is padding;
 // the padding is not part of the interface, so a plain array of nodes is fine.
@@ -40,7 +37,10 @@ int32_t verify(PsxIrqSource source) {
 }
 
 void handle(PsxIrqSource source) {
-  if (g_enabled[source] == 0) {
+  // IRQ-6c: checked by the handlers only, so a disabled source still has its event
+  // delivered and then goes unacknowledged. RCNT-9: the flag's public setter is
+  // ChangeClearRCnt, so 0 means the caller acknowledges I_STAT itself.
+  if (!psxRcntClearEnabled(source)) {
     // Returns to the chain walk without acknowledging, leaving the interrupt asserted.
     return;
   }
@@ -79,7 +79,8 @@ extern "C" void psxEnqueueTimerAndVblankIrqs(int32_t priority) {
   *interruptRegister(PSX_IRQ_MASK_OFF) &= ~all_bits;
 
   for (int i = 0; i < kPsxIrqSourceCount; ++i) {
-    g_enabled[i] = 1;
+    // RCNT-9: the same store the reference makes, said through the flag's public setter.
+    psxChangeClearRCnt(i, 1);
     g_nodes[i].next = nullptr;
     g_nodes[i].handler = kHandlers[i];
     g_nodes[i].verifier = kVerifiers[i];
