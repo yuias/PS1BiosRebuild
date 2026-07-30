@@ -275,13 +275,27 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The
-   largest remaining block and the next real subsystem. Note `C0(1Ch)` aliases the A0
-   entries onto the B0 implementations, so the B0 side comes first.
-2. **Drivers for the sources `C0(0Ch)` now reports** — CD-ROM, controller, memory card.
+1. **The device table** — `B0(47h)`/`B0(48h)`. Analysed and specified
+   (`docs/spec/20-device-table.md`); **not implemented**. It is the first self-contained
+   piece of the file abstraction and everything else in that subsystem builds on it.
+
+   One wrinkle to settle first: `DEV-7` calls it "entirely portable", and the table walk
+   is, but the reference reaches `memcpy`, `strcmp` and `flushCache` through the A0 vector
+   because kernel code cannot `jal` into ROM (`SYS-11`, `DEV-8`). So the implementation
+   needs a small target-only unit that makes those three calls through `0xA0` — the shape
+   `src/kernel/exception.S` already uses for `flushCache` — plus the usual accessor for
+   the descriptor's `init`/`deinit` hooks. `checkimage`'s `SYS-11` check will catch it if
+   this is got wrong, which is the point.
+
+2. **The rest of the file abstraction** — the file descriptor table (16 entries of `0x2C`
+   bytes, in the reference at `0x8648` with `errno` at `0x8640`), then
+   `open`/`read`/`write`/`close`, then the character functions `A0(3Bh)`-`A0(3Fh)`. Note
+   `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes
+   first. Reconnaissance only so far — none of this is analysed.
+3. **Drivers for the sources `C0(0Ch)` now reports** — CD-ROM, controller, memory card.
    The interrupt plumbing is done; what is missing is the hardware setup that makes an
    event arrive at all.
-3. **Consider exercising the A-functions from the self-test.** None of them has ever run
+4. **Consider exercising the A-functions from the self-test.** None of them has ever run
    on a CPU; the host tests cover their logic but not their ROM residency, their calling
    convention or their table wiring. A step that calls a handful through the A0 vector
    would close that cheaply.
