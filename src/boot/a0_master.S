@@ -31,7 +31,36 @@ kA0Master:
      */
     Unimplemented 0x0A
 
-    Unimplemented 0x1D                  /* A0(0Ah)-A0(26h) */
+    Unimplemented 0x0B                  /* A0(0Ah)-A0(14h) */
+
+    /*
+     * String functions. index/strchr and rindex/strrchr are aliases -- the
+     * reference has byte-identical bodies at both slots, so both point at one
+     * implementation here.
+     */
+    .word psxStrcat                     /* A0(15h) */
+    .word psxStrncat                    /* A0(16h) */
+    .word psxStrcmp                     /* A0(17h) */
+    .word psxStrncmp                    /* A0(18h) */
+    .word psxStrcpy                     /* A0(19h) */
+    .word psxStrncpy                    /* A0(1Ah) */
+    .word psxStrlen                     /* A0(1Bh) */
+    .word psxIndex                      /* A0(1Ch) */
+    .word psxRindex                     /* A0(1Dh) */
+    .word psxStrchr                     /* A0(1Eh) */
+    .word psxStrrchr                    /* A0(1Fh) */
+    .word psxStrpbrk                    /* A0(20h) */
+    .word psxStrspn                     /* A0(21h) */
+    .word psxStrcspn                    /* A0(22h) */
+    /*
+     * A0(23h) strtok: left unimplemented on purpose. The reference copies its
+     * input into a fixed kernel buffer instead of tokenising in place, and that
+     * behaviour is not yet established -- see STR-9.
+     */
+    Unimplemented 0x01                  /* A0(23h) */
+    .word psxStrstr                     /* A0(24h) */
+
+    Unimplemented 0x02                  /* A0(25h)-A0(26h) */
 
     /*
      * Memory primitives. Note the argument orders differ between the two copy

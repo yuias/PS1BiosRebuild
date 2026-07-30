@@ -41,6 +41,23 @@ TRAMPOLINE_SIZE = 0x10
 #
 # From docs/spec/03-memory-primitives.md, MEM-1.
 PINNED_A0_SLOTS = {
+    # docs/spec/04-string-functions.md, STR-1. 0x23 (strtok) is intentionally
+    # absent: it stays on the unimplemented stub, see STR-9.
+    0x15: "psxStrcat",
+    0x16: "psxStrncat",
+    0x17: "psxStrcmp",
+    0x18: "psxStrncmp",
+    0x19: "psxStrcpy",
+    0x1A: "psxStrncpy",
+    0x1B: "psxStrlen",
+    0x1C: "psxIndex",
+    0x1D: "psxRindex",
+    0x1E: "psxStrchr",
+    0x1F: "psxStrrchr",
+    0x20: "psxStrpbrk",
+    0x21: "psxStrspn",
+    0x22: "psxStrcspn",
+    0x24: "psxStrstr",
     0x27: "psxBcopy",
     0x28: "psxBzero",
     0x29: "psxBcmp",

@@ -38,7 +38,8 @@ add_executable(bios.elf
     src/kernel/exception.S
     src/kernel/a0_adjust.S
     src/kernel/kernel_init.cpp
-    src/lib/mem.cpp)
+    src/lib/mem.cpp
+    src/lib/string.cpp)
 
 target_include_directories(bios.elf PRIVATE include)
 
