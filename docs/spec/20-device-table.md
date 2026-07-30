@@ -97,11 +97,11 @@ reason a stale slot must never be treated as meaningful.
 `1` on success, `0` when the table is full (`AddDevice`) or the name is not registered
 (`RemoveDevice`). There is no other error signal and no `errno` write.
 
-## DEV-7: Host-testable in full
+## DEV-7: Host-testable apart from three calls
 
-Nothing here touches a hardware register or a low-memory address: it is a table of
-structs, a string compare and two indirect calls. The whole group is portable and
-host-tested — the first group in a while with no target-only half.
+The table itself touches no hardware register and no low-memory address: it is an array of
+structs, a search and a string compare, all portable and host-tested. Three calls are not:
+the cache flush, and the descriptor's two hooks.
 
 ### DEV-7a: `memcpy` and `strcmp` are done locally
 
