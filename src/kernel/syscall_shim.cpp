@@ -6,6 +6,7 @@
 // assembly (ReturnFromException) and a hardware register, neither of which tests/ can
 // reach (SYSC-12).
 
+#include <psx/event.hpp>
 #include <psx/exception_chain.hpp>
 #include <psx/syscall.hpp>
 #include <psx/thread.hpp>
@@ -42,11 +43,15 @@ int32_t syscallVerifier() {
   int32_t event_spec = 0;
   const PsxExceptionAction action = psxDispatchException(tcb, pcb, &event_spec);
 
-  // SYSC-8/SYSC-10 want an event delivered here with class kPsxEventClassException.
-  // DeliverEvent is B0(07h), which is not implemented yet, so the spec the core selected
-  // is currently dropped. The core still computes it and the tests still assert it, so
-  // wiring this up is one call once that group lands.
-  (void)event_spec;
+  // SYSC-8/SYSC-10, DLV-8: delivered before the action, as the reference does -- so a
+  // callback runs before ReturnFromException, and before systemError() stops the machine.
+  //
+  // DLV-8a: the core reports 0 on the paths that deliver nothing. The reference has no
+  // such value; it simply does not reach a DeliverEvent call there. Passing 0 through
+  // would notify anything opened on this class with spec 0, on every syscall.
+  if (event_spec != 0) {
+    psxDeliverEvent(kPsxEventClassException, event_spec);
+  }
 
   switch (action) {
     case kPsxExcNotMine:

@@ -1,10 +1,10 @@
-// Event descriptors: C0(04h), B0(08h), B0(09h), B0(0Bh), B0(0Ch), B0(0Dh).
+// Event descriptors: C0(04h), B0(07h), B0(08h), B0(09h), B0(0Bh), B0(0Ch), B0(0Dh).
 //
-// Implements docs/spec/11-event-descriptors.md.
+// Implements docs/spec/11-event-descriptors.md and docs/spec/15-deliver-event.md.
 //
-// Portable: the low-memory table reads live in src/kernel/event_table.cpp so tests/ can
-// substitute its own table (EVT-8). These are B/C-functions, so they belong in the
-// relocated kernel -- no PSX_ROM_TEXT.
+// Portable: the low-memory table reads and the callback call live in
+// src/kernel/event_table.cpp so tests/ can substitute its own (EVT-8, DLV-7). These are
+// B/C-functions, so they belong in the relocated kernel -- no PSX_ROM_TEXT.
 
 #include <psx/event.hpp>
 
@@ -16,15 +16,19 @@ PsxEventDescriptor* descriptorFor(int32_t handle) {
   return &psxEventTable()[handle & 0xFFFF];
 }
 
+// EVT-2: the size is in bytes, so the count is divided out. A size that is not a whole
+// multiple of the descriptor size truncates -- the trailing partial descriptor is
+// unreachable rather than rounded up into existence.
+uint32_t descriptorCount() {
+  return psxEventTableBytes() / sizeof(PsxEventDescriptor);
+}
+
 }  // namespace
 
 extern "C" {
 
 int32_t psxFindFreeEvent() {
-  // EVT-2: the size is in bytes, so the count is divided out. A size that is not a whole
-  // multiple of the descriptor size truncates -- the trailing partial descriptor is
-  // unreachable rather than rounded up into existence.
-  const uint32_t count = psxEventTableBytes() / sizeof(PsxEventDescriptor);
+  const uint32_t count = descriptorCount();
   PsxEventDescriptor* table = psxEventTable();
   for (uint32_t i = 0; i < count; ++i) {
     if (table[i].status == kPsxEventFree) {
@@ -32,6 +36,36 @@ int32_t psxFindFreeEvent() {
     }
   }
   return -1;
+}
+
+void psxDeliverEvent(int32_t class_, int32_t spec) {
+  const uint32_t count = descriptorCount();
+  // Resolved once, as the reference does: a callback that reopens the table is not
+  // noticed by the walk it interrupted.
+  PsxEventDescriptor* table = psxEventTable();
+
+  // DLV-5: a broadcast. No early exit, so every matching descriptor fires and two
+  // descriptors on the same class/spec both receive it.
+  for (uint32_t i = 0; i < count; ++i) {
+    PsxEventDescriptor* d = &table[i];
+
+    // DLV-2: status first, which is what makes free, disabled and already-delivered
+    // descriptors invisible. DLV-2a: skipping kPsxEventDelivered is why deliveries do
+    // not queue -- psxTestEvent is the only way back to deliverable.
+    if (d->status != kPsxEventEnabled || d->class_ != class_ || d->spec != spec) {
+      continue;
+    }
+
+    // DLV-3: two modes and deliberately no default case. A descriptor with any other
+    // mode has matched and is then left exactly as it was, with nothing reported.
+    if (d->mode == kPsxEventModeNoCallback) {
+      d->status = kPsxEventDelivered;
+    } else if (d->mode == kPsxEventModeCallback && d->func != 0) {
+      // DLV-4: no arguments, return value discarded, and status stays enabled -- so a
+      // callback-mode descriptor is never visible to psxTestEvent.
+      psxInvokeEventCallback(d->func);
+    }
+  }
 }
 
 int32_t psxOpenEvent(int32_t class_, int32_t spec, int32_t mode,

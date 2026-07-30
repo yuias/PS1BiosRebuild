@@ -62,7 +62,8 @@ kC0Table:
     .align 2
     .globl kB0Table
 kB0Table:
-    Unimplemented 0x08                  /* B0(00h)-B0(07h) */
+    Unimplemented 0x07                  /* B0(00h)-B0(06h) */
+    .word psxDeliverEvent               /* B0(07h) */
     .word psxOpenEvent                  /* B0(08h) */
     .word psxCloseEvent                 /* B0(09h) */
     Unimplemented 0x01                  /* B0(0Ah) WaitEvent: needs the thread layer */

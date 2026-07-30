@@ -1,17 +1,18 @@
 #pragma once
 
-// Event descriptors: C0(04h), B0(08h), B0(09h), B0(0Bh), B0(0Ch), B0(0Dh).
+// Event descriptors: C0(04h), B0(07h), B0(08h), B0(09h), B0(0Bh), B0(0Ch), B0(0Dh).
 //
-// Implements docs/spec/11-event-descriptors.md.
+// Implements docs/spec/11-event-descriptors.md and docs/spec/15-deliver-event.md.
 //
-// DeliverEvent and WaitEvent are not here -- they depend on the thread layer and are
-// specified with it.
+// WaitEvent is not here -- it blocks, so it is specified with the thread layer.
 //
-// Two things that catch callers out:
+// Three things that catch callers out:
 //
 //   * OpenEvent leaves the event DISABLED. Nothing fires until psxEnableEvent.
 //   * psxEnableEvent on a delivered event discards the undelivered notification,
 //     because it assigns the enabled state unconditionally.
+//   * Deliveries do not queue. A descriptor already at kPsxEventDelivered is skipped,
+//     so five ticks and one tick are indistinguishable.
 
 #include <stdint.h>
 
@@ -32,6 +33,16 @@ enum PsxEventStatus : uint32_t {
   kPsxEventDelivered = 0x4000,
 };
 
+// Descriptor mode -- what DeliverEvent does with a match (DLV-3). Only these two values
+// mean anything; a descriptor holding any other one matches and is then ignored.
+//
+// The values collide numerically with kPsxEventDisabled and kPsxEventEnabled. The
+// meanings are unrelated, so the constants are kept separate on purpose.
+enum PsxEventMode : int32_t {
+  kPsxEventModeCallback = 0x1000,
+  kPsxEventModeNoCallback = 0x2000,
+};
+
 // 0x1C bytes. Layout is observable -- software indexes the table itself.
 struct PsxEventDescriptor {
   int32_t class_;
@@ -39,9 +50,9 @@ struct PsxEventDescriptor {
   int32_t spec;
   int32_t mode;
   PsxTargetAddr func;
-  // Reserved for DeliverEvent/WaitEvent. Nothing in this group reads or writes them,
-  // and OpenEvent does not clear them, so a reused descriptor inherits the previous
-  // owner's values.
+  // Reserved. DLV-6: nothing in the reference's event group -- DeliverEvent included --
+  // reads or writes these, and OpenEvent does not clear them, so a reused descriptor
+  // inherits the previous owner's values.
   uint32_t reserved[2];
 };
 
@@ -68,9 +79,19 @@ int32_t psxTestEvent(int32_t handle);
 int32_t psxEnableEvent(int32_t handle);
 int32_t psxDisableEvent(int32_t handle);
 
+// B0(07h). Notifies every ENABLED descriptor matching both class_ and spec: a
+// kPsxEventModeNoCallback one is marked delivered, a kPsxEventModeCallback one has its
+// func called. A broadcast, not a lookup -- there is no early exit and no return value.
+void psxDeliverEvent(int32_t class_, int32_t spec);
+
 // Resolves the table out of low memory. Defined per-configuration, as with
 // psxExcChainTable -- see EVT-8.
 PsxEventDescriptor* psxEventTable();
 uint32_t psxEventTableBytes();
+
+// Calls a descriptor's func. Per-configuration for the same reason as the two accessors
+// above (DLV-7): func is a bare target address, so making a call out of it is a cast the
+// target can perform and a 64-bit host cannot. No arguments, no return value.
+void psxInvokeEventCallback(PsxTargetAddr func);
 
 }  // extern "C"

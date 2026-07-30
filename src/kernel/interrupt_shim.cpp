@@ -2,6 +2,7 @@
 //
 // Implements docs/spec/14-interrupt-nodes.md, IRQ-1, IRQ-4, IRQ-6 and IRQ-8.
 
+#include <psx/event.hpp>
 #include <psx/exception_chain.hpp>
 #include <psx/interrupt.hpp>
 
@@ -32,9 +33,9 @@ int32_t verify(PsxIrqSource source) {
                      *interruptRegister(PSX_IRQ_MASK_OFF))) {
     return 0;
   }
-  // IRQ-7: DeliverEvent is B0(07h) and not implemented, so the notification is dropped.
-  // The acknowledge below is the part that matters for now -- without it an enabled
-  // interrupt re-fires immediately and the machine wedges.
+  // IRQ-5/IRQ-7: delivered from the verifier, so before the handler acknowledges I_STAT
+  // and regardless of g_enabled -- IRQ-6c gates the handler only.
+  psxDeliverEvent(psxIrqEventClass(source), kPsxIrqEventSpec);
   return 1;
 }
 

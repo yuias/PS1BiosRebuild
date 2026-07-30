@@ -122,6 +122,8 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     0x0E: ("psxOpenTh", "THR-1"),
     0x0F: ("psxCloseTh", "THR-1"),
     0x10: ("psxChangeTh", "THR-1"),
+    # docs/spec/15-deliver-event.md, DLV-1.
+    0x07: ("psxDeliverEvent", "DLV-1"),
     # docs/spec/11-event-descriptors.md, EVT-1.
     0x08: ("psxOpenEvent", "EVT-1"),
     0x09: ("psxCloseEvent", "EVT-1"),

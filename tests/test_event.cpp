@@ -1,4 +1,4 @@
-// Tests for docs/spec/11-event-descriptors.md.
+// Tests for docs/spec/11-event-descriptors.md and docs/spec/15-deliver-event.md.
 
 #include "event_table_stub.hpp"
 
@@ -26,8 +26,16 @@ void expectEq(long actual, long expected, std::string_view what) {
   }
 }
 
-// A stand-in address. Never called -- the descriptor only stores it.
+// Stand-in addresses. The stub records them rather than calling them (DLV-7).
 constexpr PsxTargetAddr kCallback = 0x80010000;
+constexpr PsxTargetAddr kOtherCallback = 0x80020000;
+
+// Opens a descriptor and arms it, which OpenEvent alone does not do (EVT-4).
+int32_t openEnabled(int32_t class_, int32_t spec, int32_t mode, PsxTargetAddr func) {
+  const int32_t handle = psxOpenEvent(class_, spec, mode, func);
+  psxEnableEvent(handle);
+  return handle;
+}
 
 // -- EVT-3: descriptor size ---------------------------------------------------
 
@@ -150,7 +158,8 @@ void testTestEvent() {
   expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
            "...and leaves the state alone");
 
-  // Simulate a delivery, since DeliverEvent belongs to the next group.
+  // Set the state directly rather than going through psxDeliverEvent, so this stays a
+  // test of TestEvent alone.
   g_testEvents[0].status = kPsxEventDelivered;
   expectEq(psxTestEvent(handle), 1, "TestEvent consumes a delivered event");
   expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
@@ -212,6 +221,179 @@ void testEmptyTable() {
   expectEq(psxOpenEvent(1, 0, 0, kCallback), -1, "OpenEvent fails on an empty table");
 }
 
+// -- DLV-3: the two modes -------------------------------------------------------
+
+void testDeliverNoCallbackMode() {
+  resetTestEvents();
+
+  const int32_t handle = openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);
+  psxDeliverEvent(7, 3);
+
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventDelivered,
+           "DLV-3: mode 0x2000 marks the descriptor delivered");
+  expectEq(static_cast<long>(g_invokedCallbackCount), 0,
+           "DLV-3: ...and calls nothing, even though func is set");
+  expectEq(psxTestEvent(handle), 1, "the delivery is visible to TestEvent");
+}
+
+void testDeliverCallbackMode() {
+  resetTestEvents();
+
+  const int32_t handle = openEnabled(7, 3, kPsxEventModeCallback, kCallback);
+  psxDeliverEvent(7, 3);
+
+  expectEq(static_cast<long>(g_invokedCallbackCount), 1,
+           "DLV-3: mode 0x1000 calls func");
+  expect(g_invokedCallbacks[0] == kCallback, "DLV-4: with the descriptor's own func");
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
+           "DLV-4: status stays enabled, so the callback event never latches");
+  expectEq(psxTestEvent(handle), 0,
+           "DLV-4: ...and TestEvent never reports a callback-mode event");
+}
+
+void testDeliverSkipsNullCallback() {
+  resetTestEvents();
+
+  openEnabled(7, 3, kPsxEventModeCallback, 0);
+  psxDeliverEvent(7, 3);
+
+  expectEq(static_cast<long>(g_invokedCallbackCount), 0,
+           "DLV-4: a null func is skipped, not jumped to");
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
+           "DLV-4: ...and the descriptor is left alone");
+}
+
+void testDeliverIgnoresUnknownMode() {
+  resetTestEvents();
+
+  openEnabled(7, 3, 0, kCallback);
+  openEnabled(7, 3, 0x3000, kCallback);
+  psxDeliverEvent(7, 3);
+
+  // DLV-3: matched on status, class and spec, then silently dropped. No status change,
+  // no call, nothing to notice.
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
+           "DLV-3: mode 0 matches and is then ignored");
+  expectEq(static_cast<long>(g_testEvents[1].status), kPsxEventEnabled,
+           "DLV-3: so is any other unrecognised mode");
+  expectEq(static_cast<long>(g_invokedCallbackCount), 0,
+           "DLV-3: an unrecognised mode calls nothing");
+}
+
+// -- DLV-2: what counts as a match -----------------------------------------------
+
+void testDeliverNeedsClassAndSpec() {
+  resetTestEvents();
+
+  openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);
+
+  psxDeliverEvent(7, 4);
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
+           "DLV-2: a matching class with the wrong spec does not deliver");
+
+  psxDeliverEvent(8, 3);
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
+           "DLV-2: nor a matching spec with the wrong class");
+}
+
+void testDeliverNeedsEnabled() {
+  resetTestEvents();
+
+  // Index 0 disabled, index 1 free but still carrying a matching class and spec.
+  psxOpenEvent(7, 3, kPsxEventModeNoCallback, kCallback);
+  const int32_t closed = openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);
+  psxCloseEvent(closed);
+
+  psxDeliverEvent(7, 3);
+
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventDisabled,
+           "DLV-2: a disabled descriptor is not delivered to");
+  expectEq(static_cast<long>(g_testEvents[1].status), kPsxEventFree,
+           "DLV-2: nor a free one whose class and spec still match");
+}
+
+void testDeliverDoesNotQueue() {
+  resetTestEvents();
+
+  // A callback-mode descriptor makes the status gate observable: if 0x4000 did not block
+  // the match, this would fire.
+  openEnabled(7, 3, kPsxEventModeCallback, kCallback);
+  g_testEvents[0].status = kPsxEventDelivered;
+
+  psxDeliverEvent(7, 3);
+  expectEq(static_cast<long>(g_invokedCallbackCount), 0,
+           "DLV-2a: an already-delivered descriptor is skipped entirely");
+
+  // TestEvent is the only way back to deliverable.
+  expectEq(psxTestEvent(0), 1, "TestEvent consumes it");
+  psxDeliverEvent(7, 3);
+  expectEq(static_cast<long>(g_invokedCallbackCount), 1,
+           "DLV-2a: ...and only then does the next delivery land");
+}
+
+// -- DLV-5: broadcast --------------------------------------------------------------
+
+void testDeliverIsBroadcast() {
+  resetTestEvents();
+
+  openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);
+  openEnabled(7, 3, kPsxEventModeCallback, kOtherCallback);
+  openEnabled(7, 9, kPsxEventModeCallback, kCallback);   // wrong spec
+
+  psxDeliverEvent(7, 3);
+
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventDelivered,
+           "DLV-5: every match fires, whatever its mode");
+  expectEq(static_cast<long>(g_invokedCallbackCount), 1,
+           "DLV-5: there is no early exit after the first match");
+  expect(g_invokedCallbacks[0] == kOtherCallback,
+         "DLV-5: the second descriptor's callback is the one that ran");
+  expectEq(static_cast<long>(g_testEvents[2].status), kPsxEventEnabled,
+           "DLV-5: a non-matching descriptor is untouched");
+}
+
+// -- DLV-6: the reserved words -----------------------------------------------------
+
+void testDeliverLeavesReservedWords() {
+  resetTestEvents();
+
+  openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);
+  g_testEvents[0].reserved[0] = 0xDEADBEEF;
+  g_testEvents[0].reserved[1] = 0xCAFEBABE;
+
+  psxDeliverEvent(7, 3);
+
+  expect(g_testEvents[0].reserved[0] == 0xDEADBEEF &&
+             g_testEvents[0].reserved[1] == 0xCAFEBABE,
+         "DLV-6: DeliverEvent does not use the reserved words");
+}
+
+// -- DLV-2: the walk uses EVT-2's sizing -------------------------------------------
+
+void testDeliverRespectsTableSize() {
+  resetTestEvents(/*count=*/3, /*extra_bytes=*/sizeof(PsxEventDescriptor) / 2);
+
+  // Configure the truncated-away descriptor by hand -- OpenEvent cannot reach it.
+  g_testEvents[3].class_ = 7;
+  g_testEvents[3].spec = 3;
+  g_testEvents[3].mode = kPsxEventModeNoCallback;
+  g_testEvents[3].status = kPsxEventEnabled;
+
+  psxDeliverEvent(7, 3);
+  expectEq(static_cast<long>(g_testEvents[3].status), kPsxEventEnabled,
+           "DLV-2: a descriptor past the reported size is not delivered to");
+
+  resetTestEvents(/*count=*/0);
+  g_testEvents[0].class_ = 7;
+  g_testEvents[0].spec = 3;
+  g_testEvents[0].mode = kPsxEventModeCallback;
+  g_testEvents[0].status = kPsxEventEnabled;
+
+  psxDeliverEvent(7, 3);
+  expectEq(static_cast<long>(g_invokedCallbackCount), 0,
+           "DLV-2: an empty table delivers nothing");
+}
+
 }  // namespace
 
 int main() {
@@ -228,10 +410,21 @@ int main() {
   testRaggedTableSize();
   testEmptyTable();
 
+  testDeliverNoCallbackMode();
+  testDeliverCallbackMode();
+  testDeliverSkipsNullCallback();
+  testDeliverIgnoresUnknownMode();
+  testDeliverNeedsClassAndSpec();
+  testDeliverNeedsEnabled();
+  testDeliverDoesNotQueue();
+  testDeliverIsBroadcast();
+  testDeliverLeavesReservedWords();
+  testDeliverRespectsTableSize();
+
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);
     return 1;
   }
-  std::printf("all event descriptor checks passed\n");
+  std::printf("all event descriptor and delivery checks passed\n");
   return 0;
 }

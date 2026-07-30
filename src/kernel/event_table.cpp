@@ -1,9 +1,10 @@
-// The event descriptor table, for the target build.
+// The event descriptor table and the callback call, for the target build.
 //
-// Implements docs/spec/11-event-descriptors.md, EVT-2, EVT-7 and EVT-8.
+// Implements docs/spec/11-event-descriptors.md, EVT-2, EVT-7 and EVT-8, and
+// docs/spec/15-deliver-event.md, DLV-7.
 //
 // Separated from the descriptor logic in src/lib/event.cpp so that file stays portable;
-// tests/ links its own definitions of the two accessors.
+// tests/ links its own definitions of these three.
 
 #include <psx/event.hpp>
 
@@ -49,6 +50,13 @@ PsxEventDescriptor* psxEventTable() {
 uint32_t psxEventTableBytes() {
   return *reinterpret_cast<volatile uint32_t*>(PSX_KSEG1_BASE +
                                               PSX_EVENT_TABLE_BYTES_PTR);
+}
+
+void psxInvokeEventCallback(PsxTargetAddr func) {
+  // DLV-4: no arguments and no return value. The reference sets neither up -- $a0/$a1
+  // still hold class and spec at the first call only because nothing overwrote them,
+  // which a callback must not rely on.
+  reinterpret_cast<void (*)()>(func)();
 }
 
 }  // extern "C"

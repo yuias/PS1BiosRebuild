@@ -13,7 +13,7 @@ document.
 | Table | Implemented | Total |
 | --- | --- | --- |
 | A0 | 47 | 192 |
-| B0 | 13 | 94 |
+| B0 | 14 | 94 |
 | C0 | 9 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
@@ -33,13 +33,15 @@ document.
   timer running keeps executing.
 - **Events and threads**: descriptors and TCBs can be allocated, released and have their
   state changed.
+- **Event delivery**: `DeliverEvent` broadcasts to every matching enabled descriptor,
+  either marking it or calling its callback. The syscall fault path and all four interrupt
+  nodes now notify for real, so a timer tick is observable — by callback immediately, or
+  by polling `TestEvent`.
 
 ### Not working
 
-- **`DeliverEvent` (`B0(07h)`)** — the single thing blocking notification everywhere. The
-  syscall fault path and all four interrupt nodes already select an event spec and then
-  drop it. Nothing can observe a timer tick.
-- **`WaitEvent` (`B0(0Ah)`)**.
+- **`WaitEvent` (`B0(0Ah)`)** — the last piece needed before a caller can block on a
+  delivery instead of polling for one.
 - **Interrupt sources other than the timers and VBLANK** — controller, CD-ROM, memory card
   have no nodes at all.
 - **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The largest
@@ -176,6 +178,10 @@ Do not "fix" these; the tests assert them.
 - `qsort` silently does nothing when its scratch allocation fails.
 - `calloc` lets `n * size` wrap.
 - `OpenEvent` leaves the event **disabled**.
+- `DeliverEvent` skips an already-delivered descriptor, so **deliveries do not queue** —
+  five timer ticks and one are indistinguishable.
+- `DeliverEvent` silently ignores any `mode` other than `0x1000` and `0x2000`, after
+  matching the descriptor.
 - `longjmp(buf, 0)` returns 0, not 1.
 
 ---
@@ -197,23 +203,28 @@ Three layers, none of which is complete:
   value here makes `OpenTh` silently always fail.
 - **Everything in `src/kernel/*_table.cpp` and `*_shim.cpp`** — these write absolute
   low-memory addresses or touch hardware, so `tests/` does not build them.
+- **The delivery wiring itself** (`DLV-8`). `psxDeliverEvent`'s walk is host-tested and
+  `checkimage` pins its slot, but the three calls into it live in the two shims, and the
+  cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
+  verifier delivers before it acknowledges" and "a callback is actually reachable" are
+  both unverified until something runs the image.
 - **No emulator has ever run the image.** The first run should assert, in order: the POST
-  register reaches `0x06`, `OpenTh` succeeds, a `syscall` returns, and a timer tick is
-  acknowledged.
+  register reaches `0x06`, `OpenTh` succeeds, a `syscall` returns, a timer tick is
+  acknowledged, and an event opened on `0xF2000000`/spec `2` sees that tick.
 
 ---
 
 ## 5. Next steps, in order
 
-1. **`DeliverEvent` (`B0(07h)`)** — the bottleneck. Needs the event descriptor's reserved
-   words at `+0x14`/`+0x18` characterised, and the `mode` field's callback / interrupt /
-   exception distinction. Once it lands, the specs already select the right event
-   everywhere; connecting it is one call per site (`SYSC-8`, `SYSC-10`, `IRQ-7`).
-2. **`WaitEvent` (`B0(0Ah)`)**.
-3. **The remaining interrupt sources** — controller, CD-ROM, memory card.
-4. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. Note
+1. **`WaitEvent` (`B0(0Ah)`, kernel `0x1E44`)** — a spin on the descriptor's status rather
+   than a scheduler interaction, so it is smaller than its placement with the thread layer
+   suggests. Take `UnDeliverEvent` (`B0(20h)`, `0x1C5C`) with it: it is `DeliverEvent`'s
+   walk with the status test and store inverted, so the two share everything but four
+   instructions.
+2. **The remaining interrupt sources** — controller, CD-ROM, memory card.
+3. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. Note
    `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes first.
-5. **The emulator harness** — PCSX-Redux first, for its GDB server. `README.md` has the
+4. **The emulator harness** — PCSX-Redux first, for its GDB server. `README.md` has the
    Windows notes.
 
 ### Deferred by choice
@@ -237,8 +248,10 @@ Each is recorded at its site too.
 - Why the GTE `EPC` fixup exists (`EXC-4`). The behaviour is certain; the stated reason is
   an inference.
 - `TCB + 0x04`. `OpenTh` writes `0x1000`; nothing analysed reads it.
-- Event descriptor reserved words `+0x14`/`+0x18` — presumably `DeliverEvent`/`WaitEvent`
-  state, which step 1 will settle.
+- Event descriptor reserved words `+0x14`/`+0x18`. Narrowed, not closed: no function in
+  the event group addresses either word — `DeliverEvent` and `WaitEvent` included — so the
+  earlier guess that they held delivery state is wrong (`DLV-6`). Why the descriptor is
+  `0x1C` bytes rather than `0x14` is unestablished.
 - Event class `0xF0000010`'s name.
 - The interrupt enable flags' intended purpose (`IRQ-6c`) — they gate the handler but not
   the verifier, so a disabled source has its event delivered and then goes unacknowledged.
