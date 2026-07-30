@@ -67,6 +67,15 @@
  */
 #define PSX_COP2_OP_TAG 0x4A
 
+/* ---- Event descriptors --------------------------------------------------- */
+
+/*
+ * ABI: software reads both to walk the descriptor table itself. The second is a byte
+ * count, not a descriptor count -- see docs/spec/11-event-descriptors.md, EVT-2.
+ */
+#define PSX_EVENT_TABLE_PTR 0x00000120
+#define PSX_EVENT_TABLE_BYTES_PTR 0x00000124
+
 /* ---- Non-local jumps ----------------------------------------------------- */
 
 /*

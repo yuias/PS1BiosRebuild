@@ -29,6 +29,9 @@ namespace psx {
 // src/kernel/exception_state.cpp
 void initExceptionEntry();
 
+// src/kernel/event_table.cpp
+void initEventTable();
+
 namespace {
 
 // Halt with a distinguishable POST code. Spinning leaves a stable PC for a
@@ -49,6 +52,10 @@ namespace {
   // 0x100 and 0x108 on entry, and reads its exit buffer pointer on the way out.
   // EXC-7a in particular -- an exception with a null exit pointer is unrecoverable.
   initExceptionEntry();
+
+  // The event table's pointers are ABI-visible too, and a handler installed in a chain
+  // may deliver an event, so the table has to exist before the vectors go live.
+  initEventTable();
 
   // Exception vectors next. Until they are installed, any exception -- an
   // unaligned access, a reserved instruction, an interrupt that slipped through

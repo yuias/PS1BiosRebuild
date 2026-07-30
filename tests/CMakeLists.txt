@@ -36,7 +36,8 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/heap.cpp"
     "${PSX_ROOT}/src/lib/random.cpp"
     "${PSX_ROOT}/src/lib/sort.cpp"
-    "${PSX_ROOT}/src/lib/exception_chain.cpp")
+    "${PSX_ROOT}/src/lib/exception_chain.cpp"
+    "${PSX_ROOT}/src/lib/event.cpp")
 target_include_directories(psx_lib PUBLIC "${PSX_ROOT}/include")
 target_compile_options(psx_lib PRIVATE -Wall -Wextra)
 
@@ -66,9 +67,16 @@ add_executable(test_chain test_chain.cpp chain_table_stub.cpp)
 target_link_libraries(test_chain PRIVATE psx_lib)
 target_compile_options(test_chain PRIVATE -Wall -Wextra)
 
+# event_table_stub.cpp stands in for src/kernel/event_table.cpp. Same reasoning as the
+# chain stub: see EVT-8.
+add_executable(test_event test_event.cpp event_table_stub.cpp)
+target_link_libraries(test_event PRIVATE psx_lib)
+target_compile_options(test_event PRIVATE -Wall -Wextra)
+
 add_test(NAME mem COMMAND test_mem)
 add_test(NAME string COMMAND test_string)
 add_test(NAME convert COMMAND test_convert)
 add_test(NAME heap COMMAND test_heap)
 add_test(NAME sort COMMAND test_sort)
 add_test(NAME chain COMMAND test_chain)
+add_test(NAME event COMMAND test_event)

@@ -33,7 +33,8 @@ kC0Table:
     Unimplemented 0x02                  /* C0(00h)-C0(01h) */
     .word psxSysEnqIntRP                /* C0(02h) */
     .word psxSysDeqIntRP                /* C0(03h) */
-    Unimplemented 0x02                  /* C0(04h)-C0(05h) */
+    .word psxFindFreeEvent              /* C0(04h) */
+    Unimplemented 0x01                  /* C0(05h) */
     .word kernelExceptionHandler        /* C0(06h) */
     .word installExceptionVectors       /* C0(07h) */
     Unimplemented 0x14                  /* C0(08h)-C0(1Bh) */
@@ -60,7 +61,14 @@ kC0Table:
     .align 2
     .globl kB0Table
 kB0Table:
-    Unimplemented 0x17                  /* B0(00h)-B0(16h) */
+    Unimplemented 0x08                  /* B0(00h)-B0(07h) */
+    .word psxOpenEvent                  /* B0(08h) */
+    .word psxCloseEvent                 /* B0(09h) */
+    Unimplemented 0x01                  /* B0(0Ah) WaitEvent: needs the thread layer */
+    .word psxTestEvent                  /* B0(0Bh) */
+    .word psxEnableEvent                /* B0(0Ch) */
+    .word psxDisableEvent               /* B0(0Dh) */
+    Unimplemented 0x09                  /* B0(0Eh)-B0(16h) */
     .word kernelReturnFromException      /* B0(17h) */
     .word kernelSetDefaultExitFromException  /* B0(18h) */
     .word kernelSetCustomExitFromException   /* B0(19h) */
