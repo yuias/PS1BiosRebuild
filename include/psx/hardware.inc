@@ -67,6 +67,17 @@
  */
 #define PSX_COP2_OP_TAG 0x4A
 
+/* ---- Thread control blocks ----------------------------------------------- */
+
+/*
+ * ABI, same shape as the event table below: base plus a byte count.
+ *
+ * Note a free TCB has status 0x1000, not zero -- the opposite of an event descriptor.
+ * See docs/spec/12-threads.md, THR-4.
+ */
+#define PSX_THREAD_TABLE_PTR 0x00000110
+#define PSX_THREAD_TABLE_BYTES_PTR 0x00000114
+
 /* ---- Event descriptors --------------------------------------------------- */
 
 /*

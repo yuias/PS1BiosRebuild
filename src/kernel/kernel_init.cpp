@@ -32,6 +32,9 @@ void initExceptionEntry();
 // src/kernel/event_table.cpp
 void initEventTable();
 
+// src/kernel/thread_table.cpp
+void initThreadTable();
+
 namespace {
 
 // Halt with a distinguishable POST code. Spinning leaves a stable PC for a
@@ -48,9 +51,13 @@ namespace {
 [[noreturn]] void kernelInit() {
   postCode(PSX_POST_KERNEL_ENTERED);
 
-  // The handler's own state has to exist before the vectors go live: it follows
-  // 0x100 and 0x108 on entry, and reads its exit buffer pointer on the way out.
-  // EXC-7a in particular -- an exception with a null exit pointer is unrecoverable.
+  // Threads first: the process control block at 0x108 lives with the TCB table, and the
+  // exception handler dereferences it on entry with no fallback if it is null.
+  initThreadTable();
+
+  // The handler's remaining state: the chain table it walks, and the exit buffer pointer
+  // it leaves through. EXC-7a in particular -- an exception with a null exit pointer is
+  // unrecoverable.
   initExceptionEntry();
 
   // The event table's pointers are ABI-visible too, and a handler installed in a chain

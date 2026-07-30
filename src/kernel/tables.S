@@ -34,7 +34,7 @@ kC0Table:
     .word psxSysEnqIntRP                /* C0(02h) */
     .word psxSysDeqIntRP                /* C0(03h) */
     .word psxFindFreeEvent              /* C0(04h) */
-    Unimplemented 0x01                  /* C0(05h) */
+    .word psxFindFreeThread             /* C0(05h) */
     .word kernelExceptionHandler        /* C0(06h) */
     .word installExceptionVectors       /* C0(07h) */
     Unimplemented 0x14                  /* C0(08h)-C0(1Bh) */
@@ -68,7 +68,14 @@ kB0Table:
     .word psxTestEvent                  /* B0(0Bh) */
     .word psxEnableEvent                /* B0(0Ch) */
     .word psxDisableEvent               /* B0(0Dh) */
-    Unimplemented 0x09                  /* B0(0Eh)-B0(16h) */
+    .word psxOpenTh                     /* B0(0Eh) */
+    .word psxCloseTh                    /* B0(0Fh) */
+    /*
+     * B0(10h) ChangeTh raises a syscall, which nothing handles yet. Wiring it up would
+     * loop forever rather than fail -- see THR-7.
+     */
+    Unimplemented 0x01                  /* B0(10h) */
+    Unimplemented 0x06                  /* B0(11h)-B0(16h) */
     .word kernelReturnFromException      /* B0(17h) */
     .word kernelSetDefaultExitFromException  /* B0(18h) */
     .word kernelSetCustomExitFromException   /* B0(19h) */

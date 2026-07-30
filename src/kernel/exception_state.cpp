@@ -35,14 +35,6 @@ namespace {
 // address whose extent the image does not reveal.
 alignas(8) uint8_t g_exceptionStack[1024];
 
-// EXC-2: the running thread's saved registers live here, and software follows
-// **(0x108) to find them.
-alignas(4) uint8_t g_threadControlBlock[PSX_TCB_BYTES];
-
-// The process control block's first word points at the running TCB. A single entry for
-// now; threads come with their own group.
-uint32_t g_processControlBlock[1];
-
 // EXC-6: four priority chains. Each table entry is two words, of which the handler only
 // reads the first; the second is reserved, as in the reference.
 uint32_t g_chainTable[PSX_EXC_CHAIN_COUNT * (PSX_EXC_CHAIN_STRIDE / 4)];
@@ -58,12 +50,10 @@ void initExceptionEntry() {
   psxExceptionStackTop =
       reinterpret_cast<uint32_t>(g_exceptionStack + sizeof(g_exceptionStack));
 
-  g_processControlBlock[0] = reinterpret_cast<uint32_t>(g_threadControlBlock);
-
-  // Both pointers are ABI-visible: software reads 0x100 to install its own chain
-  // nodes, and follows 0x108 to reach saved registers.
+  // ABI-visible: software reads 0x100 to install its own chain nodes. The process
+  // control block at 0x108 belongs to src/kernel/thread_table.cpp, since the running
+  // thread's TCB has to be one of that table's entries.
   writeWord(PSX_EXC_CHAIN_TABLE_PTR, reinterpret_cast<uint32_t>(g_chainTable));
-  writeWord(PSX_EXC_PCB_PTR, reinterpret_cast<uint32_t>(g_processControlBlock));
 
   // EXC-7: a constructed buffer, not the result of a setjmp -- the reference ships an
   // equivalent one pre-baked in its image. Its only job is to land in

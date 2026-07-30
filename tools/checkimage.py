@@ -118,6 +118,9 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
 # Kernel-resident tables. Unlike the A0 slots these hold kernel addresses, so the
 # ROM-residency check does not apply to them.
 PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
+    # docs/spec/12-threads.md, THR-1.
+    0x0E: ("psxOpenTh", "THR-1"),
+    0x0F: ("psxCloseTh", "THR-1"),
     # docs/spec/11-event-descriptors.md, EVT-1.
     0x08: ("psxOpenEvent", "EVT-1"),
     0x09: ("psxCloseEvent", "EVT-1"),
@@ -134,6 +137,8 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
 }
 
 PINNED_C0_SLOTS: dict[int, tuple[str, str]] = {
+    # docs/spec/12-threads.md, THR-1.
+    0x05: ("psxFindFreeThread", "THR-1"),
     # docs/spec/11-event-descriptors.md, EVT-1.
     0x04: ("psxFindFreeEvent", "EVT-1"),
     # docs/spec/10-exception-chains.md, CHAIN-1.
