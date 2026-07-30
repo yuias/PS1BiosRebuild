@@ -93,12 +93,12 @@ kA0Master:
 
     .word psxRand                       /* A0(2Fh) */
     .word psxSrand                      /* A0(30h) */
-    Unimplemented 0x01                  /* A0(31h) qsort: own group */
+    .word psxQsort                      /* A0(31h) */
     Unimplemented 0x01                  /* A0(32h) strtod: needs soft float */
     .word psxMalloc                     /* A0(33h) */
     .word psxFree                       /* A0(34h) */
-    Unimplemented 0x01                  /* A0(35h) lsearch: own group */
-    Unimplemented 0x01                  /* A0(36h) bsearch: own group */
+    .word psxLsearch                    /* A0(35h) */
+    .word psxBsearch                    /* A0(36h) */
     .word psxCalloc                     /* A0(37h) */
     .word psxRealloc                    /* A0(38h) */
     .word psxInitHeap                   /* A0(39h) */

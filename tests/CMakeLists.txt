@@ -30,7 +30,8 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/ctype.cpp"
     "${PSX_ROOT}/src/lib/convert.cpp"
     "${PSX_ROOT}/src/lib/heap.cpp"
-    "${PSX_ROOT}/src/lib/random.cpp")
+    "${PSX_ROOT}/src/lib/random.cpp"
+    "${PSX_ROOT}/src/lib/sort.cpp")
 target_include_directories(psx_lib PUBLIC "${PSX_ROOT}/include")
 target_compile_options(psx_lib PRIVATE -Wall -Wextra)
 
@@ -50,7 +51,12 @@ add_executable(test_heap test_heap.cpp)
 target_link_libraries(test_heap PRIVATE psx_lib)
 target_compile_options(test_heap PRIVATE -Wall -Wextra)
 
+add_executable(test_sort test_sort.cpp)
+target_link_libraries(test_sort PRIVATE psx_lib)
+target_compile_options(test_sort PRIVATE -Wall -Wextra)
+
 add_test(NAME mem COMMAND test_mem)
 add_test(NAME string COMMAND test_string)
 add_test(NAME convert COMMAND test_convert)
 add_test(NAME heap COMMAND test_heap)
+add_test(NAME sort COMMAND test_sort)

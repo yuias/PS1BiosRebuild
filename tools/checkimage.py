@@ -52,6 +52,10 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x12: ("psxAtob", "CVT-1"),
     0x25: ("psxToupper", "CVT-1"),
     0x26: ("psxTolower", "CVT-1"),
+    # docs/spec/07-sort-and-search.md, SORT-1.
+    0x31: ("psxQsort", "SORT-1"),
+    0x35: ("psxLsearch", "SORT-1"),
+    0x36: ("psxBsearch", "SORT-1"),
     # docs/spec/06-heap-and-random.md, RAND-1 and HEAP-1.
     0x2F: ("psxRand", "RAND-1"),
     0x30: ("psxSrand", "RAND-1"),

@@ -43,7 +43,8 @@ add_executable(bios.elf
     src/lib/ctype.cpp
     src/lib/convert.cpp
     src/lib/heap.cpp
-    src/lib/random.cpp)
+    src/lib/random.cpp
+    src/lib/sort.cpp)
 
 target_include_directories(bios.elf PRIVATE include)
 
