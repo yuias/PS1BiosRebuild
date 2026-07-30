@@ -41,7 +41,9 @@ add_executable(bios.elf
     src/lib/mem.cpp
     src/lib/string.cpp
     src/lib/ctype.cpp
-    src/lib/convert.cpp)
+    src/lib/convert.cpp
+    src/lib/heap.cpp
+    src/lib/random.cpp)
 
 target_include_directories(bios.elf PRIVATE include)
 

@@ -52,6 +52,14 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x12: ("psxAtob", "CVT-1"),
     0x25: ("psxToupper", "CVT-1"),
     0x26: ("psxTolower", "CVT-1"),
+    # docs/spec/06-heap-and-random.md, RAND-1 and HEAP-1.
+    0x2F: ("psxRand", "RAND-1"),
+    0x30: ("psxSrand", "RAND-1"),
+    0x33: ("psxMalloc", "HEAP-1"),
+    0x34: ("psxFree", "HEAP-1"),
+    0x37: ("psxCalloc", "HEAP-1"),
+    0x38: ("psxRealloc", "HEAP-1"),
+    0x39: ("psxInitHeap", "HEAP-1"),
     # docs/spec/04-string-functions.md, STR-1. 0x23 (strtok) is intentionally
     # absent: it stays on the unimplemented stub, see STR-9.
     0x15: ("psxStrcat", "STR-1"),

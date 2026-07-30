@@ -91,7 +91,22 @@ kA0Master:
     .word psxMemcmp                     /* A0(2Dh) */
     .word psxMemchr                     /* A0(2Eh) */
 
-    Unimplemented 0x0C                  /* A0(2Fh)-A0(3Ah) */
+    .word psxRand                       /* A0(2Fh) */
+    .word psxSrand                      /* A0(30h) */
+    Unimplemented 0x01                  /* A0(31h) qsort: own group */
+    Unimplemented 0x01                  /* A0(32h) strtod: needs soft float */
+    .word psxMalloc                     /* A0(33h) */
+    .word psxFree                       /* A0(34h) */
+    Unimplemented 0x01                  /* A0(35h) lsearch: own group */
+    Unimplemented 0x01                  /* A0(36h) bsearch: own group */
+    .word psxCalloc                     /* A0(37h) */
+    .word psxRealloc                    /* A0(38h) */
+    .word psxInitHeap                   /* A0(39h) */
+    /*
+     * A0(3Ah): the reference binds this to a thunk that re-enters A0(3Ah), so
+     * calling it hangs. HEAP-9 keeps it on the stub, which at least returns.
+     */
+    Unimplemented 0x01                  /* A0(3Ah) */
 
     /* A0(3Bh)-A0(3Eh): character I/O. Aliases of B0(3Ch)-B0(3Fh). */
     Unimplemented 0x04
