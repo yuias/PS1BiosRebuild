@@ -97,8 +97,12 @@ The flag is checked in the handler, not the verifier. A disabled source therefor
 its event delivered and then goes **unacknowledged**, leaving the interrupt asserted.
 
 Reproduced as observed. It reads as a hook for a caller that wants to acknowledge a source
-itself rather than as an on/off switch, but that reading is not established, so the
-behaviour is copied rather than rationalised.
+itself rather than as an on/off switch.
+
+That reading is now established: the flag has a public setter, `ChangeClearRCnt`
+(`C0(0Ah)`), whose name says it controls whether the handler *clears* that counter. See
+`docs/spec/16-root-counters.md`, `RCNT-9` — which is also where the flag array now lives.
+The behaviour here is unchanged.
 
 ## IRQ-7: The delivery
 
@@ -129,6 +133,6 @@ writes the real registers.
 | IRQ-5 | Verifier requires both I_MASK and I_STAT set, then delivers the event. |
 | IRQ-6a | Acknowledge with `I_STAT = ~bit`, never `I_STAT = bit`. |
 | IRQ-6b | A claimed interrupt resumes directly; later nodes are not consulted. |
-| IRQ-6c | The enable flag gates the handler only, so a disabled source goes unacknowledged. |
+| IRQ-6c | The enable flag gates the handler only, so a disabled source goes unacknowledged; `RCNT-9` is its setter. |
 | IRQ-7 | The verifier delivers the event before returning 1, so before the acknowledge. |
 | IRQ-8 | Portable decision core; the shim touches the registers. |

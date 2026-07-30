@@ -134,6 +134,10 @@ acknowledging — which leaves the interrupt asserted.
 Recorded as observed. It reads like the flag is intended for a caller that wants to take
 over acknowledging a source itself, rather than as an on/off switch.
 
+> Confirmed in `docs/analysis/18-root-counters.md`: `C0(0Ah)` `ChangeClearRCnt` is the
+> public setter for this table, and its name says the flag controls whether the handler
+> *clears* that counter.
+
 ## What this leaves
 
 `DeliverEvent` is `B0(07h)` and is not analysed, so the delivery step cannot be
