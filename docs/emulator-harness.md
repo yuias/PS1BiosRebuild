@@ -55,6 +55,23 @@ chmod +x PCSX-Redux-HEAD-x86_64.AppImage
 ./PCSX-Redux-HEAD-x86_64.AppImage -version
 ```
 
+### Where to put it
+
+`tools/runimage.py` looks for `--emulator`, then `$PCSX_REDUX`, then a `pcsx-redux` on
+`$PATH`. Taking the third route costs one command and means no absolute path is ever
+written down — not in a shell profile, not in a document, not in this repository:
+
+```sh
+install -m 755 PCSX-Redux-HEAD-x86_64.AppImage ~/.local/bin/pcsx-redux
+```
+
+`~/.local/bin` is on `$PATH` on this machine. Anywhere else on `$PATH` works as long as
+the file is named `pcsx-redux`.
+
+The emulator is deliberately **not** a build dependency and **not** in the repository —
+it is 84 MB and the harness must work without it. If it goes missing, `runimage.py` says
+so and names this section; re-running the download above restores it.
+
 The AppImage runs directly — this distro has FUSE. If a future image or distro does not,
 `./PCSX-Redux-HEAD-x86_64.AppImage --appimage-extract` unpacks it to `squashfs-root/` and
 `./squashfs-root/AppRun` behaves identically. Both were tried here and both work.
