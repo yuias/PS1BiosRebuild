@@ -8,6 +8,9 @@
 
 #include <psx/rom_section.hpp>
 
+// SYS-11a: this whole file is ROM-resident, helpers included.
+PSX_ROM_UNIT
+
 namespace {
 
 // Explicitly signed: plain `char` signedness is implementation-defined, and the
@@ -42,7 +45,7 @@ int32_t countRun(const char* s, const char* set, bool want_in_set) {
 
 extern "C" {
 
-PSX_ROM_TEXT char* psxStrcat(char* dst, const char* src) {
+char* psxStrcat(char* dst, const char* src) {
   if (dst == nullptr || src == nullptr) {
     return nullptr;
   }
@@ -55,7 +58,7 @@ PSX_ROM_TEXT char* psxStrcat(char* dst, const char* src) {
   return dst;
 }
 
-PSX_ROM_TEXT char* psxStrncat(char* dst, const char* src, int32_t n) {
+char* psxStrncat(char* dst, const char* src, int32_t n) {
   if (dst == nullptr || src == nullptr) {
     return nullptr;
   }
@@ -73,7 +76,7 @@ PSX_ROM_TEXT char* psxStrncat(char* dst, const char* src, int32_t n) {
   return dst;
 }
 
-PSX_ROM_TEXT int32_t psxStrcmp(const char* a, const char* b) {
+int32_t psxStrcmp(const char* a, const char* b) {
   // Three-way null result, ±1 rather than a character difference (STR-4).
   if (a == nullptr || b == nullptr) {
     if (a == b) {
@@ -90,7 +93,7 @@ PSX_ROM_TEXT int32_t psxStrcmp(const char* a, const char* b) {
   return static_cast<int32_t>(*p) - static_cast<int32_t>(*q);
 }
 
-PSX_ROM_TEXT int32_t psxStrncmp(const char* a, const char* b, int32_t n) {
+int32_t psxStrncmp(const char* a, const char* b, int32_t n) {
   if (a == nullptr || b == nullptr) {
     if (a == b) {
       return 0;
@@ -110,7 +113,7 @@ PSX_ROM_TEXT int32_t psxStrncmp(const char* a, const char* b, int32_t n) {
   return 0;
 }
 
-PSX_ROM_TEXT char* psxStrcpy(char* dst, const char* src) {
+char* psxStrcpy(char* dst, const char* src) {
   if (dst == nullptr || src == nullptr) {
     return nullptr;
   }
@@ -120,7 +123,7 @@ PSX_ROM_TEXT char* psxStrcpy(char* dst, const char* src) {
   return dst;
 }
 
-PSX_ROM_TEXT char* psxStrncpy(char* dst, const char* src, int32_t n) {
+char* psxStrncpy(char* dst, const char* src, int32_t n) {
   if (dst == nullptr || src == nullptr) {
     return nullptr;
   }
@@ -137,7 +140,7 @@ PSX_ROM_TEXT char* psxStrncpy(char* dst, const char* src, int32_t n) {
   return dst;
 }
 
-PSX_ROM_TEXT int32_t psxStrlen(const char* s) {
+int32_t psxStrlen(const char* s) {
   if (s == nullptr) {
     return 0;
   }
@@ -148,7 +151,7 @@ PSX_ROM_TEXT int32_t psxStrlen(const char* s) {
   return n;
 }
 
-PSX_ROM_TEXT char* psxStrchr(const char* s, int32_t c) {
+char* psxStrchr(const char* s, int32_t c) {
   if (s == nullptr) {
     return nullptr;
   }
@@ -165,9 +168,9 @@ PSX_ROM_TEXT char* psxStrchr(const char* s, int32_t c) {
 
 // STR-2: index is strchr under its BSD name. The reference has two identical
 // bodies; one implementation keeps them from drifting.
-PSX_ROM_TEXT char* psxIndex(const char* s, int32_t c) { return psxStrchr(s, c); }
+char* psxIndex(const char* s, int32_t c) { return psxStrchr(s, c); }
 
-PSX_ROM_TEXT char* psxStrrchr(const char* s, int32_t c) {
+char* psxStrrchr(const char* s, int32_t c) {
   if (s == nullptr) {
     return nullptr;
   }
@@ -188,11 +191,11 @@ PSX_ROM_TEXT char* psxStrrchr(const char* s, int32_t c) {
   }
 }
 
-PSX_ROM_TEXT char* psxRindex(const char* s, int32_t c) {
+char* psxRindex(const char* s, int32_t c) {
   return psxStrrchr(s, c);
 }
 
-PSX_ROM_TEXT char* psxStrpbrk(const char* s, const char* accept) {
+char* psxStrpbrk(const char* s, const char* accept) {
   // No null check: the reference has none, and adding one would let a caller
   // passing nullptr observe a result the console never produced (STR-4).
   const Char* p = asChars(s);
@@ -211,15 +214,15 @@ PSX_ROM_TEXT char* psxStrpbrk(const char* s, const char* accept) {
   return const_cast<char*>(s);
 }
 
-PSX_ROM_TEXT int32_t psxStrspn(const char* s, const char* accept) {
+int32_t psxStrspn(const char* s, const char* accept) {
   return countRun(s, accept, true);
 }
 
-PSX_ROM_TEXT int32_t psxStrcspn(const char* s, const char* reject) {
+int32_t psxStrcspn(const char* s, const char* reject) {
   return countRun(s, reject, false);
 }
 
-PSX_ROM_TEXT char* psxStrstr(const char* haystack, const char* needle) {
+char* psxStrstr(const char* haystack, const char* needle) {
   // STR-8b: transcribes the reference's matcher, defects included. Two of them:
   //
   //   * On a mismatch the haystack cursor advances from where the mismatch

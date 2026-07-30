@@ -247,18 +247,46 @@ watch for the link script's own assertions rather than assuming the move is neut
 
 ---
 
-## 5. What to do next
+## 5. Outcome
 
-1. Add the static check above, so the failure has a name and cannot come back.
-2. Pick a fix and apply it to all eight sites.
-3. Get POST past `0x04` and on to `0x06`.
-4. Then the sequence `docs/project-state.md` §4 asks for: `OpenTh` succeeds, a `syscall`
-   returns, a timer tick is acknowledged, and an event opened on class `0xF2000000` /
-   spec `2` sees that tick — reachable in one script via `OpenEvent`, `EnableEvent`,
-   `SetRCnt`, `StartRCnt`, `WaitEvent`.
-5. Wrap it as a `-dofile` Lua script that ends in `PCSX.quit(0)` or `PCSX.quit(1)`, so it
-   can join `checkimage` and `ctest` as a third gate.
+All fifteen are fixed and the check is in place as `SYS-11c`. The same command now prints:
 
-Do not delete `checkimage.py` coverage as the emulator grows: it runs in a second, needs
+```
+BIOS Trace1: 0x01      memory controller ready
+BIOS Trace1: 0x02      cache ready
+BIOS Trace1: 0x03      kernel relocated
+BIOS Trace1: 0x04      syscall vectors ready
+BIOS Trace1: 0x05      kernel entered
+BIOS Trace1: 0x06      exception vectors ready
+BIOS Trace1: 0xff      deliberate halt -- kernelInit ran to its end
+```
+
+`0xFF` is `PSX_POST_HALTED`, the end of the implemented boot path, and **not** `0xFE`
+(`PSX_POST_UNHANDLED_EXCEPTION`), so nothing faulted on the way. Thread and event tables
+initialised, exception vectors installed, syscall and interrupt nodes registered, the A0
+table adjusted.
+
+## 6. What to do next
+
+That proves initialisation and nothing else. The milestone `docs/project-state.md` §4 asks
+for is still open: `OpenTh` succeeds, a `syscall` returns, a timer tick is acknowledged,
+and an event opened on class `0xF2000000` / spec `2` sees that tick — one sequence of
+`OpenEvent`, `EnableEvent`, `SetRCnt`, `StartRCnt`, `WaitEvent`.
+
+There is a decision to make first, because the two routes have different costs:
+
+- **Drive it from Lua.** Set a breakpoint at the halt, then call into the image or poke
+  memory from the script. Keeps test code out of the shipped ROM, but means writing
+  against the emulator's Lua API rather than the BIOS's own ABI.
+- **Put a self-test in the image.** A block in `kernelInit` before the halt that runs the
+  sequence and posts a distinct code per step. Simple, uses the real ABI, and readable
+  straight off the POST trace — but it is test code in the ROM, and would need excluding
+  from a release build.
+
+Either way it ends as a `-dofile` script calling `PCSX.quit(0)`/`PCSX.quit(1)` so the
+emulator joins `checkimage` and `ctest` as a third gate.
+
+Do not let `checkimage.py` coverage rot as the emulator grows: it runs in a second, needs
 no download, and catches things — including, in hindsight, this one — before anything has
 to boot.
+

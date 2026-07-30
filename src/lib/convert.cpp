@@ -7,6 +7,9 @@
 #include <psx/ctype.hpp>
 #include <psx/rom_section.hpp>
 
+// SYS-11a: this whole file is ROM-resident, helpers included.
+PSX_ROM_UNIT
+
 namespace {
 
 // Shared scanner for strtol, strtoul and atoi.
@@ -83,7 +86,7 @@ ScanResult scan(const char* s, int32_t base, bool allow_sign,
 
 extern "C" {
 
-PSX_ROM_TEXT int32_t psxAbs(int32_t n) {
+int32_t psxAbs(int32_t n) {
   if (n < 0) {
     // Unsigned negate: INT32_MIN comes back as itself rather than trapping.
     return static_cast<int32_t>(0u - static_cast<uint32_t>(n));
@@ -91,9 +94,9 @@ PSX_ROM_TEXT int32_t psxAbs(int32_t n) {
   return n;
 }
 
-PSX_ROM_TEXT int32_t psxLabs(int32_t n) { return psxAbs(n); }
+int32_t psxLabs(int32_t n) { return psxAbs(n); }
 
-PSX_ROM_TEXT int32_t psxStrtol(const char* s, char** endptr, int32_t base) {
+int32_t psxStrtol(const char* s, char** endptr, int32_t base) {
   if (s == nullptr) {
     // endptr is deliberately not written on this path.
     return 0;
@@ -103,7 +106,7 @@ PSX_ROM_TEXT int32_t psxStrtol(const char* s, char** endptr, int32_t base) {
   return static_cast<int32_t>(r.magnitude * static_cast<uint32_t>(r.sign));
 }
 
-PSX_ROM_TEXT uint32_t psxStrtoul(const char* s, char** endptr, int32_t base) {
+uint32_t psxStrtoul(const char* s, char** endptr, int32_t base) {
   if (s == nullptr) {
     return 0;
   }
@@ -113,7 +116,7 @@ PSX_ROM_TEXT uint32_t psxStrtoul(const char* s, char** endptr, int32_t base) {
   return r.magnitude;
 }
 
-PSX_ROM_TEXT int32_t psxAtoi(const char* s) {
+int32_t psxAtoi(const char* s) {
   if (s == nullptr) {
     return 0;
   }
@@ -124,9 +127,9 @@ PSX_ROM_TEXT int32_t psxAtoi(const char* s) {
   return static_cast<int32_t>(r.magnitude * static_cast<uint32_t>(r.sign));
 }
 
-PSX_ROM_TEXT int32_t psxAtol(const char* s) { return psxAtoi(s); }
+int32_t psxAtol(const char* s) { return psxAtoi(s); }
 
-PSX_ROM_TEXT char* psxAtob(const char* s, int32_t* out) {
+char* psxAtob(const char* s, int32_t* out) {
   // Initialised because strtol leaves endptr alone when s is null. The reference
   // passes an uninitialised stack slot here and so returns garbage in that case;
   // returning null instead is deterministic and nothing can be relying on the

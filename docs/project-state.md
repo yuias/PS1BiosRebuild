@@ -21,6 +21,7 @@ is the front door for running. This is the working document.
 ### Working
 
 - **Boot**: reset stub, memory controller, cache init, kernel relocation, POST codes.
+  **Runs in an emulator**, reaching POST `0x06` and then the deliberate `0xFF` halt.
 - **Syscall dispatch**: the A0/B0/C0 trampolines, tables and the ABI-fixed addresses.
 - **Library functions**: memory primitives, string functions, character classes, numeric
   conversion, the heap allocator, `rand`, sorting/searching, `setjmp`/`longjmp`.
@@ -49,14 +50,10 @@ is the front door for running. This is the working document.
 - **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The largest
   remaining block.
 - **Drivers**.
-- **Boot stops at POST `0x04`.** The first emulator run (2026-07-30) found that `j`/`jal`
-  between the relocated kernel and ROM is silently retargeted by the linker — both take
-  their top four address bits from the PC, and the two live in different regions. **Fifteen
-  sites, in both directions.** Eleven of them are one root cause: `PSX_ROM_TEXT` is applied
-  per function, so the `namespace {}` helpers of ROM-resident groups were never marked and
-  landed in the kernel. Full diagnosis, the reproduce command and the chosen fix are in
-  [`docs/emulator-harness.md`](emulator-harness.md) §4. **This blocks everything below
-  it**: nothing past `kernelInit`'s second POST write has ever executed.
+- **Nothing beyond `kernelInit` has been exercised.** The boot path runs end to end in an
+  emulator — POST `0x01` through `0x06` and then the deliberate `0xFF` halt, with no
+  exception taken — but that only proves initialisation. `OpenTh`, a `syscall` round trip,
+  a timer tick and an event delivery are still verified by host tests alone.
 
 ---
 
@@ -98,9 +95,15 @@ src/lib/      portable logic, built by both the target and tests/
 tests/        host-native tests, plus stubs for the target-only accessors
 ```
 
-`PSX_ROM_TEXT` (`include/psx/rom_section.hpp`) places a function in ROM. **A-functions get
-it; B- and C-functions must not** — they belong in the relocated kernel. `checkimage`
-enforces both directions, and has caught the mistake more than once.
+`PSX_ROM_UNIT` (`include/psx/rom_section.hpp`) places a **whole file** in ROM, and goes
+once before the first definition. **A-function files get it; B- and C-function files must
+not** — they belong in the relocated kernel. `checkimage` enforces both directions, and has
+caught the mistake more than once.
+
+Per-file, not per-function (`SYS-11a`): an attribute cannot reach `namespace {}` helpers or
+compiler-generated code, and leaving them behind puts a region boundary inside a group,
+which `j`/`jal` cannot cross. `PSX_ROM_TEXT` still exists for a one-off, but prefer the
+unit macro.
 
 ---
 
@@ -226,7 +229,7 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| PCSX-Redux, headless | anything that only exists at run time | whatever the image has not reached yet — currently everything past POST `0x04` |
+| PCSX-Redux, headless | anything that only exists at run time | whatever the image has not reached yet — currently everything past `kernelInit` |
 
 ### Known gaps
 
@@ -243,11 +246,10 @@ Four layers, none of which is complete:
   cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
   verifier delivers before it acknowledges" and "a callback is actually reachable" are
   both unverified until something runs the image.
-- **Region-crossing jumps.** Neither the link script nor `checkimage` noticed fifteen
-  `j`/`jal`s the linker had silently wrapped, and the host tests cannot see call targets at
-  all. An emulator found it in four seconds. The check is a ten-line scan of the built
-  image, described in [`docs/emulator-harness.md`](emulator-harness.md) §4 — write it
-  before fixing the sites, so the failure has a name.
+- ~~**Region-crossing jumps.**~~ Closed: `SYS-11c` decodes every `j`/`jal` and requires it
+  to stay in its region. Worth remembering as the shape of the problem, though — fifteen
+  broken calls passed the link script, `checkimage` and the host tests, and an emulator
+  found them in four seconds.
 - **Everything past POST `0x04`.** The image now runs, but only that far, so every
   requirement below the boot path is still verified by static analysis and host tests
   alone. The intended first milestone remains: POST reaches `0x06`, `OpenTh` succeeds, a
@@ -259,15 +261,12 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **Fix the region-crossing jumps**, and add the static check that catches them.
-   [`docs/emulator-harness.md`](emulator-harness.md) §4 lists all fifteen sites, the scan
-   to turn into a `checkimage` requirement, and the fix: per-TU ROM residency for the
-   eleven misplaced helpers, `A0(44h)` for `flushCache`, a kernel-side copy of `postCode`.
-   Nothing else is worth starting first — the image stops at POST `0x04` until this is
-   done.
-2. **Get the first milestone green** — the sequence in §4 above, as a `-dofile` Lua script
-   ending in `PCSX.quit(0)`/`PCSX.quit(1)`, so the emulator joins `checkimage` and `ctest`
-   as a third gate.
+1. **Get the first milestone green** — `OpenTh` succeeds, a `syscall` returns, a timer
+   tick is acknowledged, and an event opened on `0xF2000000`/spec `2` sees that tick.
+   Needs a decision first: drive it from a Lua script through the emulator's API, or add a
+   boot-time self-test to the image itself. Then wrap it as a `-dofile` script ending in
+   `PCSX.quit(0)`/`PCSX.quit(1)`, so the emulator joins `checkimage` and `ctest` as a
+   third gate.
 3. **The remaining interrupt sources** — controller, CD-ROM, memory card.
 4. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. Note
    `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes first.

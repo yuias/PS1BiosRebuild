@@ -70,9 +70,17 @@ installExceptionVectors:
      * The vectors were just written as data. Until the instruction cache is
      * invalidated, a fetch from 0x80 may still return whatever was cached for
      * that address earlier in boot.
+     *
+     * SYS-11b: reached through A0(44h) rather than by name. flushCache is in ROM
+     * and must stay there to run uncached (SYS-10), and this code is in the
+     * relocated kernel -- `jal` cannot cross between the two, and the linker
+     * silently wraps the target rather than saying so. The vector is in low
+     * memory, so `jalr` reaches it, and the trampoline crosses into ROM with
+     * `lui`/`addiu`/`jr`.
      */
-    jal     flushCache
-    nop
+    li      $t0, PSX_VECTOR_A0
+    jalr    $t0
+    addiu   $t1, $zero, 0x44        /* delay slot: A0(44h) = flushCache */
 
     lw      $ra, 0x14($sp)
     addiu   $sp, $sp, 0x18

@@ -8,6 +8,9 @@
 #include <psx/mem.hpp>
 #include <psx/rom_section.hpp>
 
+// SYS-11a: this whole file is ROM-resident, helpers included.
+PSX_ROM_UNIT
+
 namespace {
 
 using Byte = unsigned char;
@@ -97,7 +100,7 @@ void sortRange(const SortContext& ctx, int32_t lo, int32_t hi,
 
 extern "C" {
 
-PSX_ROM_TEXT void psxQsort(void* base, int32_t nel, int32_t width,
+void psxQsort(void* base, int32_t nel, int32_t width,
                            PsxCompare compar) {
   auto* scratch = static_cast<Byte*>(psxMalloc(width));
   if (scratch == nullptr) {
@@ -110,7 +113,7 @@ PSX_ROM_TEXT void psxQsort(void* base, int32_t nel, int32_t width,
   psxFree(scratch);
 }
 
-PSX_ROM_TEXT void* psxLsearch(const void* key, void* base, int32_t last,
+void* psxLsearch(const void* key, void* base, int32_t last,
                               int32_t width, PsxCompare compar) {
   if (last < 0) {
     return nullptr;
@@ -129,7 +132,7 @@ PSX_ROM_TEXT void* psxLsearch(const void* key, void* base, int32_t last,
   }
 }
 
-PSX_ROM_TEXT void* psxBsearch(const void* key, const void* base, int32_t nel,
+void* psxBsearch(const void* key, const void* base, int32_t nel,
                               int32_t width, PsxCompare compar) {
   int32_t lo = 0;
   int32_t hi = nel;

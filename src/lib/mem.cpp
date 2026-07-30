@@ -9,6 +9,9 @@
 
 #include <psx/rom_section.hpp>
 
+// SYS-11a: this whole file is ROM-resident, helpers included.
+PSX_ROM_UNIT
+
 namespace {
 
 using Byte = unsigned char;
@@ -24,7 +27,7 @@ void copyForward(Byte* dst, const Byte* src, int32_t n) {
 
 extern "C" {
 
-PSX_ROM_TEXT void* psxBcopy(const void* src, void* dst, int32_t n) {
+void* psxBcopy(const void* src, void* dst, int32_t n) {
   // src, not dst, is the checked pointer here -- see MEM-3. The asymmetry is
   // inherited from the reference and is observable.
   if (src == nullptr) {
@@ -37,7 +40,7 @@ PSX_ROM_TEXT void* psxBcopy(const void* src, void* dst, int32_t n) {
   return const_cast<void*>(src);
 }
 
-PSX_ROM_TEXT void* psxBzero(void* dst, int32_t n) {
+void* psxBzero(void* dst, int32_t n) {
   // n <= 0 returns null rather than dst (MEM-4). Deliberate: the reference lets
   // the degenerate-length case fall into the same exit as the null-pointer case.
   if (dst == nullptr || n <= 0) {
@@ -50,7 +53,7 @@ PSX_ROM_TEXT void* psxBzero(void* dst, int32_t n) {
   return dst;
 }
 
-PSX_ROM_TEXT int32_t psxBcmp(const void* a, const void* b, int32_t n) {
+int32_t psxBcmp(const void* a, const void* b, int32_t n) {
   if (a == nullptr || b == nullptr || n <= 0) {
     return 0;
   }
@@ -65,7 +68,7 @@ PSX_ROM_TEXT int32_t psxBcmp(const void* a, const void* b, int32_t n) {
   return 0;
 }
 
-PSX_ROM_TEXT void* psxMemcpy(void* dst, const void* src, int32_t n) {
+void* psxMemcpy(void* dst, const void* src, int32_t n) {
   if (dst == nullptr) {
     return nullptr;
   }
@@ -75,7 +78,7 @@ PSX_ROM_TEXT void* psxMemcpy(void* dst, const void* src, int32_t n) {
   return dst;
 }
 
-PSX_ROM_TEXT void* psxMemset(void* dst, int32_t c, int32_t n) {
+void* psxMemset(void* dst, int32_t c, int32_t n) {
   if (dst == nullptr || n <= 0) {
     return nullptr;
   }
@@ -87,7 +90,7 @@ PSX_ROM_TEXT void* psxMemset(void* dst, int32_t c, int32_t n) {
   return dst;
 }
 
-PSX_ROM_TEXT void* psxMemmove(void* dst, const void* src, int32_t n) {
+void* psxMemmove(void* dst, const void* src, int32_t n) {
   if (dst == nullptr) {
     return nullptr;
   }
@@ -110,13 +113,13 @@ PSX_ROM_TEXT void* psxMemmove(void* dst, const void* src, int32_t n) {
   return dst;
 }
 
-PSX_ROM_TEXT int32_t psxMemcmp(const void* a, const void* b, int32_t n) {
+int32_t psxMemcmp(const void* a, const void* b, int32_t n) {
   // The reference has two separate but identical bodies for bcmp and memcmp.
   // One implementation with a forwarding call is the same observable behaviour.
   return psxBcmp(a, b, n);
 }
 
-PSX_ROM_TEXT void* psxMemchr(const void* s, int32_t c, int32_t n) {
+void* psxMemchr(const void* s, int32_t c, int32_t n) {
   if (s == nullptr || n <= 0) {
     return nullptr;
   }

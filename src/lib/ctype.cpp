@@ -6,6 +6,9 @@
 
 #include <psx/rom_section.hpp>
 
+// SYS-11a: this whole file is ROM-resident, helpers included.
+PSX_ROM_UNIT
+
 namespace psx {
 namespace {
 
@@ -80,7 +83,7 @@ uint8_t ctypeFlags(int32_t c) {
 
 extern "C" {
 
-PSX_ROM_TEXT int32_t psxToupper(int32_t c) {
+int32_t psxToupper(int32_t c) {
   const int32_t narrowed = psx::narrow(c);
   if ((psx::ctypeFlags(narrowed & 0xFF) & psx::kCtypeLower) != 0) {
     return psx::narrow((narrowed & 0xFF) - 0x20);
@@ -88,7 +91,7 @@ PSX_ROM_TEXT int32_t psxToupper(int32_t c) {
   return narrowed;
 }
 
-PSX_ROM_TEXT int32_t psxTolower(int32_t c) {
+int32_t psxTolower(int32_t c) {
   const int32_t narrowed = psx::narrow(c);
   if ((psx::ctypeFlags(narrowed & 0xFF) & psx::kCtypeUpper) != 0) {
     return psx::narrow((narrowed & 0xFF) + 0x20);
@@ -96,7 +99,7 @@ PSX_ROM_TEXT int32_t psxTolower(int32_t c) {
   return narrowed;
 }
 
-PSX_ROM_TEXT int32_t psxTodigit(int32_t c) {
+int32_t psxTodigit(int32_t c) {
   const int32_t narrowed = psx::narrow(c);
   const uint8_t flags = psx::ctypeFlags(narrowed & 0xFF);
 

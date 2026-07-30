@@ -19,9 +19,6 @@ extern "C" {
 // site that has the wrong number.
 void installExceptionVectors();
 void adjustA0Table();
-
-// ROM-resident; see src/boot/post.S.
-void postCode(uint32_t code);
 }
 
 namespace psx {
@@ -42,6 +39,16 @@ void initSyscallHandler();
 void initInterruptNodes();
 
 namespace {
+
+// SYS-11b: the kernel's own copy of src/boot/post.S's postCode, rather than a call to
+// it. That one is in ROM and this is in the relocated kernel, which `jal` cannot reach
+// across -- and the linker wraps the target instead of diagnosing it. Duplicating four
+// instructions is cheaper than a vector round trip, and the register has no residency
+// requirement of its own the way flushCache does (SYS-10).
+void postCode(uint32_t code) {
+  *reinterpret_cast<volatile uint8_t*>(PSX_POST_REGISTER) =
+      static_cast<uint8_t>(code & 0xFF);
+}
 
 // Halt with a distinguishable POST code. Spinning leaves a stable PC for a
 // debugger, and the code tells anyone watching the boot-status register that the

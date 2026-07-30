@@ -7,6 +7,9 @@
 #include <psx/mem.hpp>
 #include <psx/rom_section.hpp>
 
+// SYS-11a: this whole file is ROM-resident, helpers included.
+PSX_ROM_UNIT
+
 namespace {
 
 // The reference keeps these at fixed RAM addresses (0xA0009000 and 0xA000B060); the
@@ -119,7 +122,7 @@ bool carveTail(int32_t want) {
 
 extern "C" {
 
-PSX_ROM_TEXT void psxInitHeap(void* base, int32_t size) {
+void psxInitHeap(void* base, int32_t size) {
   g_heap.base = static_cast<uint8_t*>(base);
   g_heap.size = size;
   // Rounded down for the usable extent, matching the reference, which stores the
@@ -133,7 +136,7 @@ PSX_ROM_TEXT void psxInitHeap(void* base, int32_t size) {
   }
 }
 
-PSX_ROM_TEXT void* psxMalloc(int32_t size) {
+void* psxMalloc(int32_t size) {
   if (!prepare()) {
     return nullptr;
   }
@@ -182,14 +185,14 @@ PSX_ROM_TEXT void* psxMalloc(int32_t size) {
   return nullptr;
 }
 
-PSX_ROM_TEXT void psxFree(void* p) {
+void psxFree(void* p) {
   // Deliberately unguarded: the reference is five instructions with no null check,
   // and code relying on free(nullptr) being safe would behave differently here than
   // on the console. Merging is malloc's job.
   *headerOf(p) |= psx::kHeapAvailable;
 }
 
-PSX_ROM_TEXT void* psxCalloc(int32_t n, int32_t size) {
+void* psxCalloc(int32_t n, int32_t size) {
   // HEAP-7: the product is allowed to wrap, matching the reference. Clamping would
   // make calloc fail where the console succeeded.
   const auto total = static_cast<int32_t>(static_cast<uint32_t>(n) *
@@ -202,7 +205,7 @@ PSX_ROM_TEXT void* psxCalloc(int32_t n, int32_t size) {
   return p;
 }
 
-PSX_ROM_TEXT void* psxRealloc(void* p, int32_t size) {
+void* psxRealloc(void* p, int32_t size) {
   if (p == nullptr) {
     return psxMalloc(size);
   }

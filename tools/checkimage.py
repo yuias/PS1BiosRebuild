@@ -210,6 +210,30 @@ def readSymbolSizes(elf: pathlib.Path) -> dict[str, int]:
     return sizes
 
 
+def readFunctions(elf: pathlib.Path) -> list[tuple[str, int, int]]:
+    """(name, address, size) for every sized FUNC symbol.
+
+    Scanning by function rather than by section is what keeps constants out: `.kernel`
+    holds code and data in one section, and a lookup table decodes as a perfectly
+    plausible jump instruction.
+    """
+    out = subprocess.run([toolPath("llvm-readelf"), "--symbols", str(elf)],
+                         check=True, capture_output=True, text=True).stdout
+    functions: list[tuple[str, int, int]] = []
+    for line in out.splitlines():
+        parts = line.split()
+        # Num: Value Size Type Bind Vis Ndx Name
+        if len(parts) < 8 or not parts[0].endswith(":") or parts[3] != "FUNC":
+            continue
+        try:
+            addr, size = int(parts[1], 16), int(parts[2], 0)
+        except ValueError:
+            continue
+        if size:
+            functions.append((parts[7], addr, size))
+    return functions
+
+
 class Rom:
     """The flattened image, addressable by both ROM and kernel-RAM address."""
 
@@ -527,6 +551,41 @@ def checkExceptionEntry(rom: Rom) -> None:
           f"`rfe` is not in the delay slot of the return (got {rfe_word:#010x})")
 
 
+def checkJumpRegions(rom: Rom, functions: list[tuple[str, int, int]]) -> None:
+    """SYS-11: no `j`/`jal` may leave the region it was emitted in.
+
+    `j`/`jal` carry a 26-bit word target and take the top four address bits from the PC,
+    so a call between ROM (`0xBFC00000`) and the relocated kernel (`0x00000500`) cannot
+    be encoded. The linker does not diagnose it -- it wraps the target and emits a call
+    into nothing, which surfaces much later as a reserved-instruction exception a long
+    way from the cause.
+
+    This check exists because fifteen such calls shipped past the link script, `tests/`
+    and every other check here; see `docs/emulator-harness.md` §4.
+    """
+    starts = {addr: name for name, addr, _ in functions}
+
+    for name, addr, size in functions:
+        in_rom = rom.isRomAddr(addr)
+        for offset in range(0, size, 4):
+            pc = addr + offset
+            word = rom.romWord(pc) if in_rom else rom.kernelWord(pc)
+            if (word >> 26) not in (2, 3):          # j, jal
+                continue
+            target = (pc & 0xF0000000) | ((word & 0x03FFFFFF) << 2)
+            if (rom.isRomAddr(target) if in_rom else rom.isKernelAddr(target)):
+                continue
+            # Reinterpreting the target in the other region recovers what was meant,
+            # which is the only genuinely useful half of this diagnostic.
+            meant = (target & 0x0FFFFFFF) if in_rom else (target | 0xB0000000)
+            callee = starts.get(meant)
+            check(False, "SYS-11",
+                  f"{name}+{offset:#x} jumps to {target:#010x}, which is in neither "
+                  f"region -- it meant {meant:#010x}"
+                  f"{'' if callee is None else f' ({callee})'}. A direct jump cannot "
+                  f"cross between ROM and the kernel; see SYS-11b.")
+
+
 def checkWaitEventSpins(rom: Rom) -> None:
     """WAIT-3a: every loop in psxWaitEvent must contain a load.
 
@@ -589,6 +648,7 @@ def main() -> int:
 
     symbols = readSymbols(args.elf)
     rom = Rom(args.binary, symbols, readSymbolSizes(args.elf))
+    functions = readFunctions(args.elf)
 
     checkImageShape(rom)
     checkTrampolines(rom)
@@ -596,6 +656,7 @@ def main() -> int:
     checkTables(rom)
     checkSetjmpLayout(rom)
     checkExceptionEntry(rom)
+    checkJumpRegions(rom, functions)
     checkWaitEventSpins(rom)
     checkFlushCacheIsUncached(rom)
 

@@ -6,6 +6,9 @@
 
 #include <psx/rom_section.hpp>
 
+// SYS-11a: this whole file is ROM-resident, helpers included.
+PSX_ROM_UNIT
+
 namespace {
 
 constexpr uint32_t kMultiplier = 0x41C64E6D;  // 1103515245
@@ -20,13 +23,13 @@ uint32_t g_seed = 0;
 
 extern "C" {
 
-PSX_ROM_TEXT int32_t psxRand() {
+int32_t psxRand() {
   g_seed = g_seed * kMultiplier + kIncrement;
   // Bits 16..30: the low bits of an LCG with a power-of-two modulus have short
   // periods, which is why the middle of the word is used.
   return static_cast<int32_t>((g_seed >> 16) & 0x7FFF);
 }
 
-PSX_ROM_TEXT void psxSrand(uint32_t seed) { g_seed = seed; }
+void psxSrand(uint32_t seed) { g_seed = seed; }
 
 }  // extern "C"
