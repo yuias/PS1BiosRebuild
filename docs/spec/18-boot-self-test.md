@@ -25,7 +25,8 @@ the first thing that broke.
 | 5 | a timer interrupt fires, is claimed, delivers its event and is acknowledged | `0xE5` |
 | 6 | the same tick also arrived through the default interrupt node — `DEFI-9` | `0xE6` |
 | 7 | a device was added and removed, and both hooks ran — `DEV-4`, `DEV-7` | `0xE7` |
-| — | everything above passed | `0xE8` |
+| 8 | `B0(54h)` and `B0(55h)` answered through the syscall vector — `FD-1`, `FD-8` | `0xE8` |
+| — | everything above passed | `0xE9` |
 | — | a step failed | `0xEE` |
 
 Step 6 is a test rather than a wait: the delivery already happened, on the same tick, and
@@ -35,6 +36,17 @@ first, `DEFI-7a`) or reported the wrong class.
 Step 7 covers the two halves of `DEV-7` that `tests/` substitutes: reaching `flushCache`
 through the A0 vector, where a wrong vector number faults rather than failing, and calling
 a descriptor's hook from a bare address.
+
+Step 8 is not about the file table's logic, which is portable and host-tested (`FD-9`).
+It is about the two slots answering **through the vector**: the dispatcher finding them,
+the calling convention holding, and the return value surviving the round trip. It is the
+first step to call a B-function the way software does rather than by name, and the
+pattern generalises — the state document's standing suggestion to exercise the untested
+A-functions from here is the same idea.
+
+`checkimage` pins both slots, so a mis-wire is caught earlier and this step is not the
+only thing standing between them and a wrong table entry. What it adds is that the
+function on the other side actually runs and returns.
 
 Step 5 is the one that matters most: it is the only thing that exercises the exception
 entry, the chain walk, a verifier, `DeliverEvent` and `I_STAT = ~bit` together, and none
@@ -95,13 +107,24 @@ order is unchanged.
 It leaves the timer running and interrupts enabled. Nothing follows it, so that costs
 nothing today; if a boot path is ever added after it, it must stop the timer first.
 
+## SELF-7: A B-function is called the way software calls it
+
+Step 8 puts the function number in `$t1` and jumps to `0x000000B0`, rather than calling
+`psxGetError` by name. Calling by name would link straight to the function and prove
+nothing about the table or the dispatcher.
+
+`$t0` and `$t1` are the dispatcher's scratch (`SYS-4`), so they are the only registers
+that carry meaning going in; everything else caller-saved is clobbered, because the
+dispatched function is free to use it.
+
 ## Requirements summary
 
 | ID | Requirement |
 | --- | --- |
-| SELF-1 | Seven ordered steps, one POST code each, `0xE8` pass and `0xEE` fail. |
+| SELF-1 | Eight ordered steps, one POST code each, `0xE9` pass and `0xEE` fail. |
 | SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
 | SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
 | SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |
 | SELF-5 | Compiled only under `PSX_SELF_TEST`; the CMake option defaults to ON. |
 | SELF-6 | Runs last, immediately before the halt. |
+| SELF-7 | Step 8 calls through the B0 vector with `$t1`, not by name. |

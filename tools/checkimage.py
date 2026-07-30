@@ -134,6 +134,10 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     # stub: it needs printf.
     0x47: ("psxAddDevice", "DEV-1"),
     0x48: ("psxRemoveDevice", "DEV-1"),
+    # docs/spec/21-file-descriptor-table.md, FD-1. The six other fd-taking slots stay on
+    # the stub: each dispatches through a device entry point that is not established yet.
+    0x54: ("psxGetErrno", "FD-1"),
+    0x55: ("psxGetError", "FD-1"),
     # docs/spec/17-wait-and-undeliver.md, WAIT-1.
     0x0A: ("psxWaitEvent", "WAIT-1"),
     0x20: ("psxUnDeliverEvent", "WAIT-1"),

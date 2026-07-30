@@ -14,6 +14,7 @@
 #include <psx/defint.hpp>
 #include <psx/device.hpp>
 #include <psx/event.hpp>
+#include <psx/file.hpp>
 #include <psx/interrupt.hpp>
 #include <psx/rcnt.hpp>
 #include <psx/thread.hpp>
@@ -37,6 +38,25 @@ int32_t criticalSection(int32_t operation) {
   register int32_t v0 __asm__("$2");
   register int32_t a0 __asm__("$4") = operation;
   __asm__ volatile("syscall" : "=r"(v0) : "r"(a0) : "memory");
+  return v0;
+}
+
+// SELF-7: a B0 call made the way software makes it -- the function number in $t1 and a
+// jump to the vector -- so what runs is the dispatcher and the table entry, not just the
+// function. Calling psxGetError by name would exercise neither.
+//
+// $t0 and $t1 are the dispatcher's scratch (SYS-4), so they are the inputs; everything
+// else caller-saved is clobbered because the dispatched function is free to use it.
+int32_t callB0(int32_t number, int32_t arg) {
+  register int32_t v0 __asm__("$2");
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_B0;
+  register int32_t function __asm__("$9") = number;
+  register int32_t a0 __asm__("$4") = arg;
+  __asm__ volatile("jalr %1"
+                   : "=r"(v0)
+                   : "r"(vector), "r"(function), "r"(a0)
+                   : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
+                     "$24", "$25", "$31", "memory");
   return v0;
 }
 
@@ -163,6 +183,26 @@ void runSelfTest() {
         fail();
       }
       postCode(PSX_POST_SELFTEST_DEVICE);
+
+      // 8. The file control block table, reached through the B0 vector. FD-9 makes the
+      // logic entirely portable, so this step is not about the logic: it is about the
+      // two table slots being wired to the right functions and the dispatcher's calling
+      // convention holding for them. A wrong slot answers with someone else's function.
+      //
+      // The table is BSS and nothing has opened a file, so descriptor 0 is free and
+      // FD-8's rejection path is what runs.
+      if (callB0(0x55, 0) != -1 || callB0(0x54, 0) != kPsxEBadF) {
+        fail();
+      }
+      // And the success path, so a psxGetError that returned -1 unconditionally would
+      // not pass. FD-8: any non-zero flags word counts as live, open bit or not.
+      psxFileTable()[0].flags = 0x1000;
+      psxFileTable()[0].error = 0x2A;
+      if (callB0(0x55, 0) != 0x2A) {
+        fail();
+      }
+      psxFileTable()[0].flags = 0;
+      postCode(PSX_POST_SELFTEST_FILE);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

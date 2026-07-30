@@ -92,7 +92,9 @@ kB0Table:
     Unimplemented 0x26                  /* B0(21h)-B0(46h) */
     .word psxAddDevice                  /* B0(47h) */
     .word psxRemoveDevice               /* B0(48h) */
-    Unimplemented 0x0D                  /* B0(49h)-B0(55h) */
+    Unimplemented 0x0B                  /* B0(49h)-B0(53h) */
+    .word psxGetErrno                   /* B0(54h) */
+    .word psxGetError                   /* B0(55h) */
     .word getC0TableAddr                /* B0(56h) */
     .word getB0TableAddr                /* B0(57h) */
     Unimplemented 0x06                  /* B0(58h)-B0(5Dh) */

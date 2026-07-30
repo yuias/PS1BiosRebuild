@@ -13,7 +13,7 @@ is the front door for running. This is the working document.
 | Table | Implemented | Total |
 | --- | --- | --- |
 | A0 | 47 | 192 |
-| B0 | 23 | 94 |
+| B0 | 25 | 94 |
 | C0 | 12 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
@@ -44,6 +44,11 @@ is the front door for running. This is the working document.
   state changed.
 - **The device table** (`B0(47h)`/`B0(48h)`): devices can be registered and removed, with
   their init and deinit hooks called. The first piece of the file abstraction.
+- **The file control block table** (`docs/spec/21-file-descriptor-table.md`): sixteen
+  `0x2C`-byte blocks, the allocator `open` will draw from, the bounds-checking lookup all
+  six other file functions funnel through, and the shared `errno` word — plus `B0(54h)`
+  `_get_errno` and `B0(55h)` `_get_error`. The first group since the string library with
+  no target-only part at all.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -55,8 +60,11 @@ is the front door for running. This is the working document.
 - **Drivers for the non-timer sources.** `C0(0Ch)` reports CD-ROM, controller and the
   rest as events, but nothing configures that hardware or reads it, so no event can
   actually arrive yet.
-- **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The
-  largest remaining block.
+- **The file functions themselves** — `B0(32h)`-`B0(37h)` and `B0(39h)`. The table they
+  all use is in place; what is missing is the device descriptor's operation table, which
+  every one of them dispatches through.
+- **stdio and the character functions** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The
+  largest remaining block, and behind the file functions in the order.
 - **Everything outside the self-test's chain is still unexecuted.** `runimage.py` proves
   the boot path, threads, a `syscall`, a timer interrupt and an event delivery. Every
   A-function — the string, memory and conversion library, the heap, sorting — has never
@@ -229,6 +237,15 @@ Do not "fix" these; the tests assert them.
 - `WaitEvent` on an enabled callback-mode event spins forever — `DeliverEvent` never marks
   a callback descriptor delivered, and `WaitEvent` does not check `mode`.
 - `longjmp(buf, 0)` returns 0, not 1.
+- A file control block is free when its flags word is **zero** — and `open` assigns its
+  `mode` argument straight into that word, so `open(name, 0)` returns a descriptor the
+  allocator will immediately hand out again.
+- Every descriptor check is `flags == 0`, never `flags & 0x1000`. A block whose `mode`
+  never contained the open bit passes all of them.
+- `_get_error` on a bad descriptor overwrites `errno` with `EBADF`, destroying the value
+  the caller was probably about to read with `_get_errno`.
+- `errno` is never cleared on success, so it only means something after a call that
+  already reported failure by its return value.
 
 ---
 
@@ -241,7 +258,7 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge | anything the self-test does not exercise — every A-function, and every B/C function outside that chain |
+| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, and a B0 call made through the vector | anything the self-test does not exercise — every A-function, and every B/C function outside that chain |
 
 ### Known gaps
 
@@ -277,25 +294,28 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The rest of the file abstraction.** `docs/analysis/22-errno-and-file-table.md`
-   records what is settled: the table is 16 entries of `0x2C` bytes at `0x8648`, `errno`
-   is the word at `0x8640`, `EBADF` is `9`, and five control-block fields are named.
-   Nothing is specified or implemented yet.
+1. **`open`/`read`/`write`/`close`, and `lseek`/`ioctl` with them.** The table underneath
+   them is done (`docs/spec/21-file-descriptor-table.md`), and
+   `docs/analysis/23-file-descriptor-table.md` reads each of them far enough to settle
+   the control block's layout and the validation they all repeat.
 
-   **Read `0x30C8` first** — the descriptor-to-control-block helper that `_get_error` and
-   `read` both funnel through. It defines what a valid descriptor is, so every file
-   function depends on it and none can be specified without it.
+   **The blocker is the device descriptor's operation table.** Five offsets are known to
+   be entry points — device `+0x14` (`open`), `+0x18` (buffered `read`/`write`), `+0x1C`
+   (`close`), `+0x20` (`ioctl`), `+0x24` (direct `read`/`write`) — but their signatures
+   are only partly visible and `DEV-3` still calls all of them reserved. Establishing
+   that is the next analysis, along with the name resolver at `0x31E8` that turns a
+   filename's prefix into a device.
 
-   Then `open`/`read`/`write`/`close`, then the character functions `A0(3Bh)`-`A0(3Fh)`.
-   Note `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes
-   first.
+   Then the character functions `A0(3Bh)`-`A0(3Fh)`. Note `C0(1Ch)` aliases the A0
+   entries onto the B0 implementations, so the B0 side comes first.
 2. **Drivers for the sources `C0(0Ch)` now reports** — CD-ROM, controller, memory card.
    The interrupt plumbing is done; what is missing is the hardware setup that makes an
    event arrive at all.
-3. **Consider exercising the A-functions from the self-test.** None of them has ever run
-   on a CPU; the host tests cover their logic but not their ROM residency, their calling
-   convention or their table wiring. A step that calls a handful through the A0 vector
-   would close that cheaply.
+3. **Exercise the A-functions from the self-test.** None of them has ever run on a CPU;
+   the host tests cover their logic but not their ROM residency, their calling convention
+   or their table wiring. Self-test step 8 (`SELF-7`) now does exactly this for two
+   B-functions and the helper it uses generalises — an A0 version is the same shape with
+   a different vector, and it would close the gap cheaply.
 
 ### Deferred by choice
 
@@ -322,6 +342,11 @@ Each is recorded at its site too.
   the event group is now read, and none addresses either word (`DLV-6`). Why the
   descriptor is `0x1C` bytes rather than `0x14` is unestablished.
 - Event class `0xF0000010`'s name.
+- File control block words `+0x20` and `+0x24`, and what `open` stores at `+0x04`.
+- Whether `open`'s `mode` bits mean anything beyond "non-zero marks the block in use".
+- `0x6AE0`, `0x6AF0` and `0x2FC8` — the diagnostic path the full-table message and
+  `lseek`'s bad-`whence` message both use. Needed before `FD-5a` can be closed.
+- The word at `0x8908`, immediately after the file table, which `B0(38h)` loads.
 - What `SetRCnt`'s three `mode` argument bits mean. The mapping onto the counter's mode
   register is exact and tested (`RCNT-4a`); what the resulting hardware bits do is not
   established here.
