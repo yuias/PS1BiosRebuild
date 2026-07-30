@@ -4,12 +4,11 @@ A reimplementation of the PlayStation (PSX) BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
-Status: **boot path and syscall dispatch working; 35 of 192 A0 functions
-implemented** (memory primitives, string functions, character classes and numeric
-conversion). The kernel itself, the
-exception and event model, and the drivers are not started. Nothing has been run
-in an emulator yet — verification so far is static analysis plus host-native unit
-tests.
+Status: **boot path and syscall dispatch working; 42 of 192 A0 functions
+implemented** — memory primitives, string functions, character classes, numeric
+conversion, the heap allocator and `rand`. The kernel itself, the exception and
+event model, and the drivers are not started. Nothing has been run in an emulator
+yet: verification so far is static analysis plus host-native unit tests.
 
 ## Requirements
 
@@ -172,6 +171,9 @@ objects.
 - [`docs/analysis/07-numeric-conversion.md`](docs/analysis/07-numeric-conversion.md) -
   the shared character classification table, and how far the reference `strtol`
   departs from C.
+- [`docs/analysis/08-heap-and-random.md`](docs/analysis/08-heap-and-random.md) -
+  the block format, why coalescing lives in `malloc` rather than `free`, and the
+  self-referential A0 slots.
 - [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
   requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
@@ -182,6 +184,9 @@ objects.
   function requirements, `STR-1` through `STR-10`.
 - [`docs/spec/05-numeric-conversion.md`](docs/spec/05-numeric-conversion.md) -
   classification and conversion requirements, `CVT-1` through `CVT-10`.
+- [`docs/spec/06-heap-and-random.md`](docs/spec/06-heap-and-random.md) - heap and
+  `rand` requirements, `HEAP-0` through `HEAP-10`. `HEAP-0` states which reference
+  defects the project reproduces and which it does not.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
