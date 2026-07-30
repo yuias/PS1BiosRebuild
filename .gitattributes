@@ -8,8 +8,15 @@
 *.hpp       text eol=lf
 *.cxx       text eol=lf
 *.cxx       text eol=lf
+*.S         text eol=lf
+*.inc       text eol=lf
+*.ld        text eol=lf
 *.md        text eol=lf
 *.sh        text eol=lf
+*.py        text eol=lf
+*.cmake     text eol=lf
+
+*.bin       binary
 
 *.json      text eol=lf
 CMakeLists.txt text eol=lf
