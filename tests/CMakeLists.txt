@@ -47,9 +47,24 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/file.cpp"
     "${PSX_ROOT}/src/lib/console.cpp"
     "${PSX_ROOT}/src/lib/stdio.cpp"
-    "${PSX_ROOT}/src/boot/tty_device.cpp")
+    "${PSX_ROOT}/src/boot/tty_device.cpp"
+    "${PSX_ROOT}/src/boot/printf.cpp")
 target_include_directories(psx_lib PUBLIC "${PSX_ROOT}/include")
 target_compile_options(psx_lib PRIVATE -Wall -Wextra)
+
+# The I/O stubs form one set: src/lib/device.cpp's diagnostics reach printf, which
+# reaches putchar, which reaches write -- so a test that touches any of them needs all
+# four substitutes. Linking them as a library keeps that coupling in one place.
+# An OBJECT library, not STATIC: psx_lib's device.cpp calls into these and they call
+# back into psx_lib, and a static archive would have to appear on the link line both
+# before and after it. Objects are always pulled in, so the cycle stops mattering.
+add_library(psx_io_stubs OBJECT
+    device_stub.cpp
+    file_stub.cpp
+    console_stub.cpp
+    printf_stub.cpp)
+target_include_directories(psx_io_stubs PRIVATE "${PSX_ROOT}/include")
+target_compile_options(psx_io_stubs PRIVATE -Wall -Wextra)
 
 add_executable(test_mem test_mem.cpp)
 target_link_libraries(test_mem PRIVATE psx_lib)
@@ -95,21 +110,25 @@ add_executable(test_interrupt test_interrupt.cpp)
 target_link_libraries(test_interrupt PRIVATE psx_lib)
 target_compile_options(test_interrupt PRIVATE -Wall -Wextra)
 
-add_executable(test_device test_device.cpp device_stub.cpp)
+add_executable(test_device test_device.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_device PRIVATE psx_lib)
 target_compile_options(test_device PRIVATE -Wall -Wextra)
 
-add_executable(test_file test_file.cpp file_stub.cpp device_stub.cpp)
+add_executable(test_file test_file.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_file PRIVATE psx_lib)
 target_compile_options(test_file PRIVATE -Wall -Wextra)
 
-add_executable(test_console test_console.cpp console_stub.cpp device_stub.cpp file_stub.cpp)
+add_executable(test_console test_console.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_console PRIVATE psx_lib)
 target_compile_options(test_console PRIVATE -Wall -Wextra)
 
-add_executable(test_stdio test_stdio.cpp console_stub.cpp device_stub.cpp file_stub.cpp)
+add_executable(test_stdio test_stdio.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_stdio PRIVATE psx_lib)
 target_compile_options(test_stdio PRIVATE -Wall -Wextra)
+
+add_executable(test_printf test_printf.cpp $<TARGET_OBJECTS:psx_io_stubs>)
+target_link_libraries(test_printf PRIVATE psx_lib)
+target_compile_options(test_printf PRIVATE -Wall -Wextra)
 
 add_executable(test_defint test_defint.cpp)
 target_link_libraries(test_defint PRIVATE psx_lib)
@@ -135,3 +154,4 @@ add_test(NAME device COMMAND test_device)
 add_test(NAME file COMMAND test_file)
 add_test(NAME console COMMAND test_console)
 add_test(NAME stdio COMMAND test_stdio)
+add_test(NAME printf COMMAND test_printf)

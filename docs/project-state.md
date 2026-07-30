@@ -12,8 +12,8 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 54 | 192 |
-| B0 | 37 | 94 |
+| A0 | 55 | 192 |
+| B0 | 38 | 94 |
 | C0 | 15 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
@@ -61,6 +61,10 @@ is the front door for running. This is the working document.
   `putchar` and `puts`, published under six A0 slots as well. `putchar` is a terminal --
   it expands tabs to an eight-column stop, sends CRLF and tracks a column. `gets` is
   deferred (`CHR-8`).
+- **`printf`** (`docs/spec/25-printf.md`): the full conversion set, flags, width,
+  precision and the length modifiers, over `putchar`. With it, the three diagnostics
+  `DEV-1`, `FD-5a` and `FILE-12` deferred are now emitted, and `B0(49h)`
+  `PrintInstalledDevices` exists.
 - **The table publications** (`FD-2b`, `DEV-2a`): the file control block and device
   tables are advertised at `0x140`/`0x144` and `0x150`/`0x154`, the same way low memory
   already advertises the TCB and event tables. Write-only — the kernel's own lookups use
@@ -79,13 +83,9 @@ is the front door for running. This is the working document.
 - **Any device that does something.** The console exists but every operation returns 0
   and writes nothing. A real console (`A0(98h)`, over SIO), the memory card (`A0(97h)`)
   and the CD-ROM (`A0(96h)`) are all unwritten.
-- **`printf`** — `A0(3Fh)`. The character I/O it emits through now exists; the engine
-  itself, 718 instructions at `0xBFC00DA0`, is unwritten. It is what still blocks the
-  diagnostics `DEV-1`, `FD-5a` and `FILE-12` defer.
-- **Everything outside the self-test's chain is still unexecuted.** `runimage.py` proves
-  the boot path, threads, a `syscall`, a timer interrupt and an event delivery. Every
-  A-function — the string, memory and conversion library, the heap, sorting — has never
-  run on a CPU.
+- **Most A-functions are still unexecuted.** `printf` now runs on a CPU (`SELF-8`), but
+  the string, memory and conversion library, the heap and sorting have never been called
+  there — only host-tested.
 
 ---
 
@@ -257,6 +257,13 @@ Do not "fix" these; the tests assert them.
 - `WaitEvent` on an enabled callback-mode event spins forever — `DeliverEvent` never marks
   a callback descriptor delivered, and `WaitEvent` does not check `mode`.
 - `longjmp(buf, 0)` returns 0, not 1.
+- `printf`'s precision counts the **sign**: `%.5d` of `-42` is `-0042`, five characters,
+  where C gives `-00042`.
+- `%hx` of `(short)-1` is `ffffffff` — the `h` modifier sign-extends before the
+  conversion treats the value as unsigned.
+- There is no `%%` case and no floating point: an unrecognised spec prints its own
+  letter, which is how both `%%` and `%f` behave.
+- `%s` prints `(null)` for a null pointer, while `puts` prints `<NULL>`.
 - `putchar` expands a tab to the next eight-column stop and **never writes the tab**; a
   tab already at a stop still costs a full eight spaces.
 - `putchar('\n')` emits `'\r'` first. `putc` does none of this — it is one `write`.
@@ -347,19 +354,18 @@ Four layers, none of which is complete:
    `docs/analysis/26` the descriptor's shape. All three need hardware analysis, which
    nothing in the project has needed since the root counters.
 
-2. **`printf`.** `A0(3Fh)` is a thin wrapper on a `vprintf(fd, fmt, args)` engine at
-   `0xBFC00DA0` -- 718 instructions with a jump table, the largest single function in the
-   project so far. It emits through `B0(3Dh)`, which now exists, so nothing else blocks
-   it. Landing it unblocks `DEV-1`, `FD-5a` and `FILE-12`.
+2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
+   `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
+   are unread. Smaller than anything above it.
 
 3. **Drivers for the sources `C0(0Ch)` now reports** — CD-ROM, controller, memory card.
    The interrupt plumbing is done; what is missing is the hardware setup that makes an
    event arrive at all.
-4. **Exercise the A-functions from the self-test.** None of them has ever run on a CPU;
-   the host tests cover their logic but not their ROM residency, their calling convention
-   or their table wiring. Self-test step 8 (`SELF-7`) now does exactly this for two
-   B-functions and the helper it uses generalises — an A0 version is the same shape with
-   a different vector, and it would close the gap cheaply.
+4. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
+   calls `printf` through the A0 vector, so the shape exists and the first A-function has
+   run on a CPU. Every other one — the string, memory and conversion library, the heap,
+   sorting — still has not: the host tests cover their logic but not their ROM residency,
+   their calling convention or their table wiring.
 
 ### Deferred by choice
 
@@ -399,6 +405,10 @@ Each is recorded at its site too.
   deferral is an abort path and not just a missing print.
 - What `open`'s `mode` values mean. `stdin` uses `1` and `stdout` `2`, which is
   suggestive and is all the evidence there is.
+- `ctype` flag bit `0x80`. `putchar` tests it and no table entry sets it, so it is inert
+  wherever it is read.
+- `0xBFC02CC0` and `0xBFC03494`, taken to be `memchr` and `strlen` from `printf`'s use of
+  them; neither was disassembled.
 - Whether `open`'s `mode` bits mean anything beyond "non-zero marks the block in use".
 - `0x6AE0`, `0x6AF0` and `0x2FC8` — the diagnostic path the full-table message and
   `lseek`'s bad-`whence` message both use. Needed before `FD-5a` can be closed.

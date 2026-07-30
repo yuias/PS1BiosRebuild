@@ -22,7 +22,10 @@ PsxTargetAddr testName(const char* text) {
 }
 
 extern "C" const char* psxDeviceNameText(PsxTargetAddr name) {
-  return g_names[name - 1];
+  // Null for 0, as the target's cast gives -- PrintInstalledDevices reads a device's
+  // description this way and a device need not have one, in which case printf's %s
+  // prints "(null)" (PRN-7).
+  return name == 0 ? nullptr : g_names[name - 1];
 }
 
 extern "C" void psxDeviceFlushCache() { ++g_flushCount; }

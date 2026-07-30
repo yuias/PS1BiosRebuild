@@ -8,6 +8,8 @@
 
 #include <psx/device.hpp>
 
+#include <psx/printf.hpp>
+
 namespace {
 
 PsxDevice g_devices[kPsxDeviceCount];
@@ -57,13 +59,24 @@ int32_t psxAddDevice(const PsxDevice* device) {
   return 0;
 }
 
+void psxPrintInstalledDevices() {
+  for (auto& slot : g_devices) {
+    if (slot.name != 0) {
+      psxKernelPrintf("\t%s:\t%s\n", psxDeviceNameText(slot.name),
+                      psxDeviceNameText(slot.description));
+    }
+  }
+}
+
 PsxDevice* psxFindDevice(const char* name) {
   for (auto& slot : g_devices) {
     if (slot.name != 0 && nameEquals(name, psxDeviceNameText(slot.name))) {
       return &slot;
     }
   }
-  // FILE-12: the reference prints the name and a not-found message here. Deferred.
+  psxKernelPrintf("%s is not known device\n", name);
+  psxKernelPrintf("Known devices are:\n");
+  psxPrintInstalledDevices();
   return nullptr;
 }
 

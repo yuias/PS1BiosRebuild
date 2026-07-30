@@ -11,6 +11,7 @@ uint32_t g_zeroBlockTraps = 0;
 char g_writtenBytes[kMaxWrittenBytes];
 uint32_t g_writtenCount = 0;
 int32_t g_lastWriteFd = -1;
+bool g_captureWrites = false;
 
 namespace {
 
@@ -21,6 +22,9 @@ uint32_t g_bufferCount = 0;
 // Copy what a write is carrying while the caller's buffer is still in scope.
 void captureWrite(PsxFileControlBlock* file, const void* buffer, int32_t length) {
   g_lastWriteFd = file->descriptor;
+  if (!g_captureWrites || buffer == nullptr) {
+    return;
+  }
   for (int32_t i = 0; i < length && g_writtenCount < kMaxWrittenBytes; ++i) {
     g_writtenBytes[g_writtenCount++] = static_cast<const char*>(buffer)[i];
   }
@@ -40,6 +44,14 @@ int32_t record(PsxTargetAddr op, PsxFileControlBlock* file, int32_t a1, int32_t 
 }  // namespace
 
 PsxTargetAddr testBuffer(const void* pointer) {
+  // Bounded rather than growing: psxPutchar hands psxWrite the address of a local, so a
+  // long diagnostic registers a fresh entry per character once the stack depth varies.
+  // The registry only exists so a test can read a buffer back, and captureWrite has
+  // already copied the bytes by then, so recycling the last slot loses nothing.
+  if (g_bufferCount == kMaxBuffers) {
+    g_buffers[kMaxBuffers - 1] = pointer;
+    return kMaxBuffers;
+  }
   // 1-based, so 0 keeps meaning "none" -- psxIsatty's null check depends on it.
   g_buffers[g_bufferCount] = pointer;
   return ++g_bufferCount;

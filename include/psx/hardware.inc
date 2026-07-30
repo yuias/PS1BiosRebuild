@@ -168,8 +168,14 @@
 #define PSX_POST_SELFTEST_FILEIO 0xEA
 #define PSX_POST_SELFTEST_CONSOLE 0xEB
 #define PSX_POST_SELFTEST_STDIO 0xEC
-#define PSX_POST_SELFTEST_PASSED 0xED
+#define PSX_POST_SELFTEST_PRINTF 0xED
+/*
+ * The step block is 0xE0..0xED and is nearly full. PASSED moved to 0xEF when step 13
+ * landed, because 0xEE is FAILED and SELF-1 requires a pass never to be mistakable for
+ * one -- a new step takes the next free step code, not 0xEE.
+ */
 #define PSX_POST_SELFTEST_FAILED 0xEE
+#define PSX_POST_SELFTEST_PASSED 0xEF
 
 /* Distinct high codes so a stall is immediately distinguishable from progress. */
 #define PSX_POST_UNHANDLED_EXCEPTION 0xFE

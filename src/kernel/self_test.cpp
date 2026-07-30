@@ -68,6 +68,26 @@ int32_t callB0(int32_t number, int32_t arg) {
   return v0;
 }
 
+// SELF-8: printf reached the way software reaches it. A0(3Fh) is ROM-resident and this
+// is kernel code, so a direct call cannot be encoded (SYS-11) -- and calling it by name
+// would prove nothing about its table slot either.
+//
+// One vararg is enough for every case step 13 checks; more would need a second helper,
+// since the vector call has to lay the arguments out itself.
+int32_t callA0Printf(const char* fmt, int32_t arg) {
+  register int32_t v0 __asm__("$2");
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t function __asm__("$9") = 0x3F;
+  register const char* a0 __asm__("$4") = fmt;
+  register int32_t a1 __asm__("$5") = arg;
+  __asm__ volatile("jalr %1"
+                   : "=r"(v0)
+                   : "r"(vector), "r"(function), "r"(a0), "r"(a1)
+                   : "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15", "$24",
+                     "$25", "$31", "memory");
+  return v0;
+}
+
 // Plausible values for a thread we never switch to -- OpenTh only stores them.
 constexpr PsxTargetAddr kDummyPc = 0x80010000;
 constexpr PsxTargetAddr kDummySp = 0x801FFF00;
@@ -449,6 +469,30 @@ void runSelfTest() {
         fail();
       }
       postCode(PSX_POST_SELFTEST_STDIO);
+
+      // 13. printf, on a CPU. Its output goes into the dummy console and vanishes, so as
+      // in step 12 the column is what is checked -- plus the return value, which is the
+      // one thing printf reports back (PRN-6c).
+      //
+      // This is also the first A-function this project has ever CALLED. Everything in
+      // src/boot has been reachable only through the A0 table until now, and printf is
+      // ROM-resident while this is kernel code, so it goes through the vector (SYS-11b).
+      psxResetTerminalColumn();
+      // PRN-6b: five characters, not C's six -- the sign counts toward the precision.
+      if (callA0Printf("%.5d", -42) != 5 || psxTerminalColumn() != 5) {
+        fail();
+      }
+      // PRN-6a: the prefix re-reads the conversion character, so this is 0X2A.
+      psxResetTerminalColumn();
+      if (callA0Printf("%#X", 42) != 4 || psxTerminalColumn() != 4) {
+        fail();
+      }
+      // PRN-2a: no floating point and no %% case -- both print their own letter.
+      psxResetTerminalColumn();
+      if (callA0Printf("%f%%", 0) != 2 || psxTerminalColumn() != 2) {
+        fail();
+      }
+      postCode(PSX_POST_SELFTEST_PRINTF);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

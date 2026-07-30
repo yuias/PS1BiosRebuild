@@ -55,6 +55,7 @@ void reset() {
   resetTestDevices();
   resetTestFileOps();
   resetTestConsole();
+  g_captureWrites = true;
   psxResetTerminalColumn();
   psxInitFileSystem(kPsxConsoleDummy);
   resetTestFileOps();

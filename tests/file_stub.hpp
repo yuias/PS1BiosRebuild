@@ -43,6 +43,11 @@ const void* testBufferPointer(PsxTargetAddr address);
 
 // Bytes a write dispatch was actually carrying, copied while the caller's buffer is still
 // alive. This is what makes CHR-3's tab expansion and CRLF observable without a target.
+// Off by default. A test may pass a length that does not describe a real buffer --
+// read and write never touch the bytes (FILE-8a), so test_file deliberately does -- and
+// capturing would then read past it. Only a test whose lengths are honest turns it on.
+extern bool g_captureWrites;
+
 inline constexpr uint32_t kMaxWrittenBytes = 256;
 extern char g_writtenBytes[kMaxWrittenBytes];
 extern uint32_t g_writtenCount;

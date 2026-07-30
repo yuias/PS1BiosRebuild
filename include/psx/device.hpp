@@ -75,6 +75,10 @@ int32_t psxAddDevice(const PsxDevice* device);
 // Returns 1, or 0 when no slot matches.
 int32_t psxRemoveDevice(const char* name);
 
+// B0(49h). Prints one line per registered device: a tab, the name, a colon, a tab, the
+// description. DEV-1 deferred this until printf existed; it now does.
+void psxPrintInstalledDevices();
+
 // The table itself, for tests and for whatever eventually walks it.
 PsxDevice* psxDeviceTable();
 

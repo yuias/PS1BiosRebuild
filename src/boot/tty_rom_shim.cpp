@@ -39,4 +39,19 @@ PsxTargetAddr psxDeviceOpAddr(int32_t (*op)()) {
   return reinterpret_cast<PsxTargetAddr>(op);
 }
 
+void psxRomPutchar(int32_t c) {
+  // PRN-11: printf is ROM-resident and psxPutchar is B0(3Dh) in the relocated kernel, so
+  // a direct call cannot be encoded (SYS-11). The reference answers with a thunk at
+  // 0xBFC0D880 -- `addiu $10, 0xB0; jr $10; addiu $9, 0x3D` -- and this is the same
+  // route through the same vector (SYS-11b).
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_B0;
+  register int32_t number __asm__("$9") = 0x3D;
+  register int32_t a0 __asm__("$4") = c;
+  __asm__ volatile("jalr %0"
+                   :
+                   : "r"(vector), "r"(number), "r"(a0)
+                   : "$2", "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
+                     "$15", "$24", "$25", "$31", "memory");
+}
+
 }  // extern "C"

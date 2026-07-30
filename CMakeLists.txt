@@ -39,6 +39,7 @@ add_executable(bios.elf
     src/boot/syscall_install.S
     src/boot/a0_master.S
     src/boot/tty_device.cpp
+    src/boot/printf.cpp
     src/boot/tty_rom_shim.cpp
     src/kernel/vectors.S
     src/kernel/tables.S
@@ -57,6 +58,7 @@ add_executable(bios.elf
     src/kernel/table_publish.cpp
     src/kernel/file_shim.cpp
     src/kernel/console_shim.cpp
+    src/kernel/printf_thunk.S
     src/kernel/kernel_init.cpp
     src/kernel/self_test.cpp
     src/lib/mem.cpp

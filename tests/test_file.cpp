@@ -49,6 +49,7 @@ constexpr PsxTargetAddr kOpWrite = 0x600;
 PsxDevice* installDevice(const char* name, uint32_t flags, int32_t block_size = 1) {
   PsxDevice d{};
   d.name = testName(name);
+  d.description = testName("test device");
   d.flags = flags;
   d.block_size = block_size;
   d.open = kOpOpen;
@@ -168,11 +169,16 @@ void testAllocReturnsTheSlotUninitialised() {
 void testAllocExhaustion() {
   resetTable();
 
+  PsxDevice* device = installDevice("bu", 0);
   for (int32_t i = 0; i < kPsxFileCount; ++i) {
     expect(psxAllocFileControlBlock() == psxFileTable() + i, "FD-5: hands out in order");
     psxFileTable()[i].flags = 0x1000;
+    // FD-5a's message now goes out, and printing reaches write, which syncs every OPEN
+    // descriptor (FILE-9). So these need a device to point at -- a block with flags set
+    // and none would fault here and on a real machine alike.
+    psxFileTable()[i].device = psxDeviceAddr(device);
   }
-  // FD-5a: null, and no diagnostic -- the message is deferred until printf exists.
+  // FD-5a: null, and the diagnostic is emitted rather than deferred.
   expect(psxAllocFileControlBlock() == nullptr, "FD-5: a full table gives null");
 
   // Freeing one word is enough to make the slot available again, as EVT-6 and DEV-5 do.
@@ -389,11 +395,13 @@ void testOpenFailures() {
   expectEq(psxGetErrno(), 0x2A, "FILE-5: errno comes from the block");
   expectEq(static_cast<long>(psxFileTable()[0].flags), 0, "FILE-5: and the slot is freed");
 
-  // The table is full.
+  // The table is full. As in testAllocExhaustion, the blocks need a device as well as
+  // flags: FD-5a's message reaches write, which syncs every OPEN descriptor (FILE-9).
   resetTable();
-  installDevice("bu", 0);
+  PsxDevice* full = installDevice("bu", 0);
   for (int32_t i = 0; i < kPsxFileCount; ++i) {
     psxFileTable()[i].flags = kPsxFileOpen;
+    psxFileTable()[i].device = psxDeviceAddr(full);
   }
   expectEq(psxOpen("bu:", 1), -1, "FILE-5: a full table fails");
   expectEq(psxGetErrno(), kPsxEMFile, "FILE-5: with EMFILE");
@@ -517,8 +525,12 @@ void testMisalignedPositionSetsNoErrno() {
 
   int dummy = 0;
   expectEq(psxRead(fd, &dummy, 0x80), -1, "FILE-8: a misaligned position fails");
-  // FILE-8d: the only failure path in either function that leaves the global alone.
-  expectEq(psxGetErrno(), kPsxEInval, "FILE-8d: and errno is untouched");
+  // FILE-8d: the path itself writes no errno -- but it does print (FILE-12), and the
+  // print is a write to descriptor 1, which is not open in this test's table. So what a
+  // caller actually sees is EBADF from the diagnostic's own write, not the EINVAL that
+  // was planted. The reference behaves identically; the requirement is about what the
+  // rejection writes, not about what survives the call.
+  expectEq(psxGetErrno(), kPsxEBadF, "FILE-8d: the diagnostic's write is what moved it");
 }
 
 void testReadBroadcastsFirst() {

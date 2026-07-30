@@ -30,7 +30,8 @@ the first thing that broke.
 | 10 | a file was opened, written and closed through a device — `FILE-5`, `FILE-8`, `FILE-13` | `0xEA` |
 | 11 | the boot's own console answers on `stdin` and `stdout` — `CON-5`, `CON-2a` | `0xEB` |
 | 12 | `putchar` expanded a tab, sent CRLF and tracked its column — `CHR-3` | `0xEC` |
-| — | everything above passed | `0xED` |
+| 13 | `printf` formatted through the A0 vector — `PRN-6a`, `PRN-6b`, `PRN-2a` | `0xED` |
+| — | everything above passed | `0xEF` |
 | — | a step failed | `0xEE` |
 
 Step 6 is a test rather than a wait: the delivery already happened, on the same tick, and
@@ -79,6 +80,15 @@ survives, so a tab that stops at the wrong multiple, a newline that fails to res
 `putc` that wrongly went through `putchar` all show up in it. Turning `CHR-3a`'s do-while
 into a while was tried: the host test and this step both fail, which is the intended
 overlap rather than redundancy — one sees the bytes, the other sees them on a CPU.
+
+Step 13 is the first time this project has **called** an A-function. Everything in
+`src/boot` had only ever been reachable through the A0 table, and `printf` is
+ROM-resident while the self-test is kernel code, so it goes through the vector
+(`SELF-8`). It checks `printf`'s return value and the column, since the output itself
+goes into the dummy console and vanishes.
+
+The pass code moved to `0xEF` when this landed: the step block `0xE0`-`0xED` had reached
+`0xEE`, which is the failure code, and `SELF-1` requires the two never to be confusable.
 
 Step 5 is the one that matters most: it is the only thing that exercises the exception
 entry, the chain walk, a verifier, `DeliverEvent` and `I_STAT = ~bit` together, and none
@@ -149,14 +159,21 @@ nothing about the table or the dispatcher.
 that carry meaning going in; everything else caller-saved is clobbered, because the
 dispatched function is free to use it.
 
+## SELF-8: An A-function is called the way software calls it
+
+Step 13 puts `0x3F` in `$t1` and jumps to `0x000000A0`, the mirror of `SELF-7`'s B0 call.
+It carries one vararg, which is all step 13 needs; more would need a second helper,
+because the vector call lays the arguments out itself.
+
 ## Requirements summary
 
 | ID | Requirement |
 | --- | --- |
-| SELF-1 | Twelve ordered steps, one POST code each, `0xED` pass and `0xEE` fail. |
+| SELF-1 | Thirteen ordered steps, one POST code each, `0xEF` pass and `0xEE` fail. |
 | SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
 | SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
 | SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |
 | SELF-5 | Compiled only under `PSX_SELF_TEST`; the CMake option defaults to ON. |
 | SELF-6 | Runs last, immediately before the halt. |
 | SELF-7 | Step 8 calls through the B0 vector with `$t1`, not by name. |
+| SELF-8 | Step 13 does the same through the A0 vector. |

@@ -111,7 +111,8 @@ kA0Master:
     /* A0(3Bh)-A0(3Eh): character I/O. Aliases of B0(3Ch)-B0(3Fh). */
     Unimplemented 0x04
 
-    Unimplemented 0x05                  /* A0(3Fh)-A0(43h) */
+    .word psxPrintf                     /* A0(3Fh) */
+    Unimplemented 0x04                  /* A0(40h)-A0(43h) */
     .word flushCache                    /* A0(44h) */
     .word installSyscallVectors         /* A0(45h) */
     Unimplemented 0x53                  /* A0(46h)-A0(98h) */

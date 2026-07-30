@@ -112,7 +112,8 @@ kB0Table:
     Unimplemented 0x07                  /* B0(40h)-B0(46h) */
     .word psxAddDevice                  /* B0(47h) */
     .word psxRemoveDevice               /* B0(48h) */
-    Unimplemented 0x0B                  /* B0(49h)-B0(53h) */
+    .word psxPrintInstalledDevices      /* B0(49h) */
+    Unimplemented 0x0A                  /* B0(4Ah)-B0(53h) */
     .word psxGetErrno                   /* B0(54h) */
     .word psxGetError                   /* B0(55h) */
     .word getC0TableAddr                /* B0(56h) */

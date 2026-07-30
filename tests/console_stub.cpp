@@ -10,6 +10,7 @@
 #include "device_stub.hpp"
 
 #include <psx/device.hpp>
+#include <psx/stdio.hpp>
 
 namespace {
 

@@ -11,6 +11,8 @@
 
 #include <psx/file.hpp>
 
+#include <psx/printf.hpp>
+
 namespace {
 
 PsxFileControlBlock g_files[kPsxFileCount];
@@ -78,8 +80,10 @@ PsxFileControlBlock* psxAllocFileControlBlock() {
     // psxCloseEvent (EVT-6) and psxRemoveDevice (DEV-5): releasing clears one word.
     return &slot;
   }
-  // FD-5a: the reference prints a diagnostic before returning. Deferred, not dropped --
-  // printf does not exist yet (DEV-1, STR-9). The return value is the same either way.
+  // FD-5a: the reference reaches this through ioabort, which formats two strings and
+  // then calls A0(B2h) -- unread, so only the message is reproduced. The return value is
+  // unaffected either way.
+  psxKernelPrintf("ioabort exit:%s %s\n", "out of file descriptors", "");
   return nullptr;
 }
 
@@ -229,7 +233,7 @@ int32_t psxLseek(int32_t fd, int32_t offset, int32_t whence) {
       // into the common return, so SEEK_END reports the current position.
       break;
     default:
-      // FILE-12: the reference prints here first.
+      psxKernelPrintf("invalid lseek arg");
       g_errno = kPsxEInval;
       file->error = kPsxEInval;
       return -1;
@@ -280,8 +284,9 @@ int32_t transfer(int32_t fd, const void* buffer, int32_t length,
         psxTrapZeroBlockSize();
       }
       if (file->position % device->block_size != 0) {
+        // "boundry" is the reference's spelling, in both read's copy and write's.
+        psxKernelPrintf("offset not on block boundry\n");
         // FILE-8d: the only failure path in either function that leaves errno alone.
-        // FILE-12: the reference prints here.
         return -1;
       }
       // FILE-8b: rewritten in place, in BLOCKS. Truncating, so a partial trailing block

@@ -228,10 +228,17 @@ result — but it is also not undefined: the machine does something specific and
 attributable. We reproduce the trap rather than dividing, because silently treating it as
 one byte would hide the device author's error at the point where it is cheapest to find.
 
-### FILE-8d: The misaligned rejection sets no `errno`
+### FILE-8d: The misaligned rejection sets no `errno` of its own
 
 It is the only failure path in either function that returns `-1` without writing the
 global. Preserved.
+
+**"Of its own" is load-bearing.** The path also prints (`FILE-12`), and printing is a
+`write` to descriptor 1 — which sets `errno` itself if descriptor 1 is not open, and
+which runs `FILE-9`'s broadcast on the way. So a caller can still observe `errno`
+changing across a misaligned `read`. The requirement is about what this path writes, not
+about what the whole call leaves behind, and the reference has exactly the same
+interaction.
 
 ## FILE-9: `C0(16h)`, the broadcast
 
@@ -340,7 +347,7 @@ stub reports the condition instead.
 | FILE-8a | The direct path owns buffer, length and position. |
 | FILE-8b | The buffered path rewrites `length` into blocks, truncating. |
 | FILE-8c | A zero block size traps rather than dividing. |
-| FILE-8d | The misaligned rejection sets no `errno`. |
+| FILE-8d | The misaligned rejection sets no `errno` of its own; its diagnostic may. |
 | FILE-9 | `read`/`write` first broadcast `ioctl(_, 0x6602, 0)` to every open descriptor. |
 | FILE-9a | That broadcast is the only user of `flags & 0x1000`. |
 | FILE-10 | `ioctl` handles `0x6601` itself and dispatches everything else. |

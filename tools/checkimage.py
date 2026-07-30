@@ -113,6 +113,8 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x2E: ("psxMemchr", "MEM-1"),
     # docs/spec/23-console-and-init.md, CON-1.
     0x99: ("psxAddDummyTtyDevice", "CON-1"),
+    # docs/spec/25-printf.md, PRN-1.
+    0x3F: ("psxPrintf", "PRN-1"),
     0x44: ("flushCache", "SYS-9"),
     0x45: ("installSyscallVectors", "SYS-9"),
 }
@@ -132,10 +134,10 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     0x06: ("psxResetRCnt", "RCNT-1"),
     # docs/spec/15-deliver-event.md, DLV-1.
     0x07: ("psxDeliverEvent", "DLV-1"),
-    # docs/spec/20-device-table.md, DEV-1. 0x49 (PrintInstalledDevices) stays on the
-    # stub: it needs printf.
+    # docs/spec/20-device-table.md, DEV-1.
     0x47: ("psxAddDevice", "DEV-1"),
     0x48: ("psxRemoveDevice", "DEV-1"),
+    0x49: ("psxPrintInstalledDevices", "DEV-1"),
     # docs/spec/21-file-descriptor-table.md, FD-1. The six other fd-taking slots stay on
     # the stub: each dispatches through a device entry point that is not established yet.
     0x54: ("psxGetErrno", "FD-1"),
