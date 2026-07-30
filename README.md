@@ -5,15 +5,20 @@ derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
 Status: **boot path, syscall dispatch and exception entry working; 47 of 192 A0,
-10 of 94 B0 and 6 of 30 C0 functions implemented.**
+12 of 94 B0 and 7 of 30 C0 functions implemented.**
 
 The A0 side covers memory primitives, string functions, character classes, numeric
 conversion, the heap allocator, `rand`, sorting/searching and `setjmp`/`longjmp`. The
 exception handler saves the interrupted thread, dispatches through the four handler
 chains and returns, and nodes can be registered into and removed from those chains.
-Event descriptors can be opened, closed, enabled, disabled and tested; `DeliverEvent`
-and `WaitEvent` wait on the thread layer, which along with stdio and the drivers is not
-started.
+Event descriptors can be opened, closed, enabled, disabled and tested, and thread
+control blocks can be allocated and released.
+
+**No exception is handled yet**, because nothing is registered in the chains. An
+interrupt is survivable; any fault — a syscall, a break, an address error — loops. That
+is why `ChangeTh`, which works by raising a syscall, is deliberately left unimplemented,
+and why a syscall chain handler is the next thing needed. `DeliverEvent` and `WaitEvent`,
+stdio and the drivers are not started.
 
 Nothing has been run in an emulator yet: verification so far is static analysis plus
 host-native unit tests.
@@ -201,6 +206,9 @@ objects.
 - [`docs/analysis/13-event-descriptors.md`](docs/analysis/13-event-descriptors.md) -
   the descriptor layout, the four status values, and why a freshly opened event does
   not fire.
+- [`docs/analysis/14-threads.md`](docs/analysis/14-threads.md) - the TCB layout and how
+  it contains the exception save area, and why `ChangeTh` is a `syscall` rather than a
+  call.
 - [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
   requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
@@ -224,6 +232,9 @@ objects.
   registration requirements, `CHAIN-1` through `CHAIN-7`.
 - [`docs/spec/11-event-descriptors.md`](docs/spec/11-event-descriptors.md) - event
   descriptor requirements, `EVT-1` through `EVT-8`.
+- [`docs/spec/12-threads.md`](docs/spec/12-threads.md) - thread control block
+  requirements, `THR-1` through `THR-8`. `THR-6` records a verification gap that needs
+  an emulator.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
