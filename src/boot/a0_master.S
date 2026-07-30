@@ -114,7 +114,9 @@ kA0Master:
     Unimplemented 0x05                  /* A0(3Fh)-A0(43h) */
     .word flushCache                    /* A0(44h) */
     .word installSyscallVectors         /* A0(45h) */
-    Unimplemented 0x7A                  /* A0(46h)-A0(BFh) */
+    Unimplemented 0x53                  /* A0(46h)-A0(98h) */
+    .word psxAddDummyTtyDevice          /* A0(99h) */
+    Unimplemented 0x26                  /* A0(9Ah)-A0(BFh) */
 
     .set kA0MasterEntries, (. - kA0Master) / 4
     .ifne kA0MasterEntries - PSX_A0_COUNT

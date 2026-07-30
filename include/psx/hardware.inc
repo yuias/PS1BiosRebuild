@@ -166,7 +166,8 @@
 #define PSX_POST_SELFTEST_FILE 0xE8
 #define PSX_POST_SELFTEST_TABLES 0xE9
 #define PSX_POST_SELFTEST_FILEIO 0xEA
-#define PSX_POST_SELFTEST_PASSED 0xEB
+#define PSX_POST_SELFTEST_CONSOLE 0xEB
+#define PSX_POST_SELFTEST_PASSED 0xEC
 #define PSX_POST_SELFTEST_FAILED 0xEE
 
 /* Distinct high codes so a stall is immediately distinguishable from progress. */

@@ -138,6 +138,11 @@ int32_t psxInvokeDeviceIoctl(PsxTargetAddr op, PsxFileControlBlock* file, int32_
 int32_t psxInvokeDeviceReadWrite(PsxTargetAddr op, PsxFileControlBlock* file,
                                  PsxTargetAddr buffer, int32_t length);
 
+// FD-2b, DEV-2a: advertise both tables in low memory. Four stores to absolute
+// addresses, so it belongs with the other target-only calls; C0(12h) is what calls it
+// (CON-6).
+void psxPublishTablePointers();
+
 // FILE-8c: a device advertising kPsxDeviceBlock with a zero block size. The target takes
 // a breakpoint exception, which is what the reference's divu guard does. Never returns.
 [[noreturn]] void psxTrapZeroBlockSize();

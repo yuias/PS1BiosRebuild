@@ -105,9 +105,18 @@ Nothing asks for `0` and `1`. The two `close`s free the lowest two slots and `FD
 first fit hands them straight back. The `!= 0` check after the first `open` is the only
 guard: if `stdin` does not land on descriptor `0`, `stdout` is never opened.
 
-This must not be "simplified" into assigning the numbers directly. The check exists
-because the numbering is a consequence, and reproducing the consequence is what keeps a
-caller that opened a file before init from silently taking descriptor `0`.
+This must not be "simplified" into assigning the numbers directly. The numbering is a
+consequence, and the consequence is what the rest of the system reads.
+
+**The guard cannot fire on descriptor drift.** `FILE-6a` makes `close` free the slot
+whatever the device says, and a `close` of an already-free descriptor leaves it free, so
+after the two closes slots `0` and `1` are free unconditionally and first fit always
+returns `0`. What the guard actually catches is the **device's `open` failing** — then
+`psxOpen` returns `-1`, and `stdout` is never attempted.
+
+So with the dummy console the guard is unreachable, because its `open` always returns 0.
+With a real console it is not. Worth recording because the obvious reading of the check —
+that it guards the numbering — is wrong.
 
 ### CON-5b: `"tty00:"`, and the modes
 
@@ -137,8 +146,17 @@ publish, clear, then install.
 ### CON-6a: The table is cleared, not assumed clear
 
 The reference `bzero`s it rather than relying on BSS. Kept, because `C0(12h)` is callable
-more than once and the second call must find an empty table — the first call's `stdin`
-and `stdout` would otherwise leak their slots and `CON-5a`'s numbering would drift.
+more than once and the second call must find an empty table.
+
+**Not for the numbering.** `C0(1Bh)` closes descriptors `0` and `1` itself, so those two
+would come back the same either way. What the clear does is dispose of *everything else*:
+any file a caller had open before the call, and — the case that matters — `stdin` and
+`stdout` when the selector is one `CON-4a` rejects. Without it, `C0(12h)` with an
+unrecognised console removes the `"tty"` device and leaves two descriptors pointing at
+the slot it used to occupy.
+
+So `CON-4a`'s "no standard descriptors" is true *because* of this clear, not alongside
+it. The two requirements are one mechanism.
 
 ### CON-6b: The stored argument
 
@@ -190,10 +208,10 @@ The do-nothing routine itself is portable: `tests/` can take its address like an
 | CON-4 | `C0(1Bh)` removes `"tty"`, installs the selected console, then opens the standard descriptors. |
 | CON-4a | An unknown selector leaves no console and no standard descriptors. |
 | CON-5 | `stdin` is `open("tty00:", 1)` and `stdout` is `open("tty00:", 2)`. |
-| CON-5a | Their numbers are inherited from first fit; the `!= 0` check is the only guard. |
+| CON-5a | Their numbers are inherited from first fit; the `!= 0` guard catches a failing device `open`, not drift. |
 | CON-5b | The modes `1` and `2` are reproduced; no meaning is assigned to them. |
 | CON-6 | `C0(12h)` publishes, clears, then installs the console. |
-| CON-6a | The table is cleared explicitly so a second call starts empty. |
+| CON-6a | The table is cleared explicitly — which is what makes `CON-4a` leave no descriptors. |
 | CON-6b | The console selector is stored for `B0(38h)`. |
 | CON-7 | `kernelInit` calls `C0(12h)(0)`. |
 | CON-7a | Self-test step 10's descriptors become `2` and `3`. |

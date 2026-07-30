@@ -11,6 +11,7 @@
 
 #if defined(PSX_SELF_TEST)
 
+#include <psx/console.hpp>
 #include <psx/defint.hpp>
 #include <psx/device.hpp>
 #include <psx/event.hpp>
@@ -243,19 +244,21 @@ void runSelfTest() {
       // two table slots being wired to the right functions and the dispatcher's calling
       // convention holding for them. A wrong slot answers with someone else's function.
       //
-      // The table is BSS and nothing has opened a file, so descriptor 0 is free and
-      // FD-8's rejection path is what runs.
-      if (callB0(0x55, 0) != -1 || callB0(0x54, 0) != kPsxEBadF) {
+      // CON-7a: the LAST descriptor, not the first. Descriptors 0 and 1 are stdin and
+      // stdout now, so FD-8's rejection path would not run on 0 -- and clearing its
+      // flags afterwards would silently close the console.
+      constexpr int32_t kSpare = kPsxFileCount - 1;
+      if (callB0(0x55, kSpare) != -1 || callB0(0x54, 0) != kPsxEBadF) {
         fail();
       }
       // And the success path, so a psxGetError that returned -1 unconditionally would
       // not pass. FD-8: any non-zero flags word counts as live, open bit or not.
-      psxFileTable()[0].flags = 0x1000;
-      psxFileTable()[0].error = 0x2A;
-      if (callB0(0x55, 0) != 0x2A) {
+      psxFileTable()[kSpare].flags = 0x1000;
+      psxFileTable()[kSpare].error = 0x2A;
+      if (callB0(0x55, kSpare) != 0x2A) {
         fail();
       }
-      psxFileTable()[0].flags = 0;
+      psxFileTable()[kSpare].flags = 0;
       postCode(PSX_POST_SELFTEST_FILE);
 
       // 9. FD-2b and DEV-2a. The publication exists only at run time -- checkimage can
@@ -302,8 +305,10 @@ void runSelfTest() {
       }
 
       // FILE-4b: "selftest" ends in 't', so nothing is eaten as a unit number.
+      // CON-7a: 2, not 0. stdin and stdout took the two lowest slots at init, and
+      // CON-5a makes that numbering a consequence worth asserting rather than relaxing.
       const int32_t fd = psxOpen("selftest:FILE", kPsxFileOpen);
-      if (fd != 0 || g_seenFile != &psxFileTable()[0]) {
+      if (fd != 2 || g_seenFile != &psxFileTable()[2]) {
         fail();
       }
       // FILE-2a: the second argument is the name past the ':'. Compared by its first
@@ -344,7 +349,7 @@ void runSelfTest() {
         fail();
       }
       const int32_t direct = psxOpen("direct:", kPsxFileOpen);
-      if (direct != 1 || psxIsatty(direct) != 1) {
+      if (direct != 3 || psxIsatty(direct) != 1) {
         fail();
       }
       if (psxRead(direct, nullptr, 0x30) != 0x30 || g_seenDirectLength != 0x30) {
@@ -366,6 +371,42 @@ void runSelfTest() {
         fail();
       }
       postCode(PSX_POST_SELFTEST_FILEIO);
+
+      // 11. CON-5: the console the boot installed, and the two descriptors it left open.
+      // Everything above built its own device; this is the one the machine actually has.
+      //
+      // CON-5a is the point: 0 and 1 are a consequence of first fit, not an assignment,
+      // so asserting the numbers is asserting that the closes and the opens happened in
+      // the right order.
+      if (psxFileTable()[0].flags != kPsxStdinMode ||
+          psxFileTable()[1].flags != kPsxStdoutMode) {
+        fail();
+      }
+      // CON-2a: the dummy console is a "tty" that isatty denies -- 0x01, not 0x02.
+      if (psxIsatty(1) != 0) {
+        fail();
+      }
+      // CON-2b: every entry point returns 0, so a write reports nothing written and the
+      // position does not move. A caller looping until its buffer drains would hang.
+      if (psxWrite(1, "hello", 5) != 0 || psxFileTable()[1].position != 0) {
+        fail();
+      }
+      // CON-4: idempotent. Re-running it removes the console, reinstalls it, and hands
+      // back the same two descriptors -- which is only true because C0(12h) clears the
+      // table first (CON-6a).
+      psxInitFileSystem(kPsxConsoleDummy);
+      if (psxFileTable()[0].flags != kPsxStdinMode ||
+          psxFileTable()[1].flags != kPsxStdoutMode) {
+        fail();
+      }
+      // CON-4a: an unrecognised selector leaves no console and no standard descriptors.
+      psxInitFileSystem(0x7F);
+      if (psxFileTable()[0].flags != 0 || psxOpen("tty00:", 1) != -1) {
+        fail();
+      }
+      // Put the machine back the way the boot left it.
+      psxInitFileSystem(kPsxConsoleDummy);
+      postCode(PSX_POST_SELFTEST_CONSOLE);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

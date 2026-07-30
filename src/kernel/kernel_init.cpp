@@ -6,6 +6,8 @@
 // got us here jumped to a kuseg address, which is what switches over to cached
 // execution.
 
+#include <psx/console.hpp>
+
 #include <psx/hardware.inc>
 
 // <stdint.h>, not <cstdint>: the latter is a libc++ header and there is no libc++
@@ -40,9 +42,6 @@ void initInterruptNodes();
 
 // src/kernel/defint_shim.cpp
 void initDefaultInterrupts();
-
-// src/kernel/table_publish.cpp
-void publishTablePointers();
 
 #if defined(PSX_SELF_TEST)
 // src/kernel/self_test.cpp
@@ -112,15 +111,18 @@ void postCode(uint32_t code) {
   // and leave every other source unreported.
   initDefaultInterrupts();
 
-  // FD-2b, DEV-2a: advertise the file and device tables the way low memory already
-  // advertises the TCB and event tables. Order does not matter -- nothing in the kernel
-  // reads these back, and both tables are BSS and therefore already valid.
-  publishTablePointers();
-
   // Publish the kernel's file and character I/O behind their A0 numbers. The A0
   // master that ROM installed holds stubs in those slots; the implementations
   // live in the B0 table.
   adjustA0Table();
+
+  // CON-7: the file system, which publishes both tables, clears the file table and
+  // installs the dummy console. After this open("tty00:") succeeds, stdin is descriptor
+  // 0 and stdout is 1 -- the first time the boot leaves an open file behind.
+  //
+  // After adjustA0Table, not before: installing the console reaches A0(99h) through the
+  // vector (CON-3), so every slot it might read has to be final first.
+  psxInitFileSystem(kPsxConsoleDummy);
 
 #if defined(PSX_SELF_TEST)
   // SELF-6: last, so a failure cannot disturb anything above it. Exercises the syscall

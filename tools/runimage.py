@@ -50,7 +50,8 @@ EXPECTED = [
     (0xE8, "B0(54h) and B0(55h) answered through the syscall vector"),
     (0xE9, "the file and device tables are published in low memory"),
     (0xEA, "a file was opened, written and closed through a device"),
-    (0xEB, "self-test passed"),
+    (0xEB, "the boot's own console answers on stdin and stdout"),
+    (0xEC, "self-test passed"),
     (0xFF, "deliberate halt"),
 ]
 

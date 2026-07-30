@@ -20,7 +20,6 @@
 
 #include <stdint.h>
 
-namespace psx {
 namespace {
 
 void writeWord(uint32_t address, uint32_t value) {
@@ -29,8 +28,10 @@ void writeWord(uint32_t address, uint32_t value) {
 
 }  // namespace
 
-// Called from kernelInit.
-void publishTablePointers() {
+extern "C" {
+
+// Called by psxInitFileSystem (CON-6).
+void psxPublishTablePointers() {
   writeWord(PSX_FILE_TABLE_PTR, reinterpret_cast<uint32_t>(psxFileTable()));
   // FD-2b, DEV-2a: a byte count, not an entry count -- the same trap as EVT-2.
   writeWord(PSX_FILE_TABLE_BYTES_PTR, kPsxFileCount * sizeof(PsxFileControlBlock));
@@ -39,4 +40,4 @@ void publishTablePointers() {
   writeWord(PSX_DEVICE_TABLE_BYTES_PTR, kPsxDeviceCount * sizeof(PsxDevice));
 }
 
-}  // namespace psx
+}  // extern "C"

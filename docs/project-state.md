@@ -12,9 +12,9 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 47 | 192 |
+| A0 | 48 | 192 |
 | B0 | 32 | 94 |
-| C0 | 13 | 30 |
+| C0 | 15 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
 
@@ -53,6 +53,10 @@ is the front door for running. This is the working document.
   `write`, `close`, `ioctl` and `isatty`, plus `C0(16h)`'s sync broadcast and the
   filename resolver. Every one ends in a device-supplied entry point, so none of them can
   succeed until a device exists -- but the dispatch itself now runs on a CPU.
+- **The console** (`docs/spec/23-console-and-init.md`): `A0(99h)` registers a `"tty"`
+  whose sixteen entry points all return 0, `C0(1Bh)` installs it, and `C0(12h)` runs the
+  whole file-system init. `kernelInit` calls it, so the machine now boots with `stdin` on
+  descriptor `0` and `stdout` on `1`, and `open("tty00:")` succeeds.
 - **The table publications** (`FD-2b`, `DEV-2a`): the file control block and device
   tables are advertised at `0x140`/`0x144` and `0x150`/`0x154`, the same way low memory
   already advertises the TCB and event tables. Write-only — the kernel's own lookups use
@@ -68,8 +72,9 @@ is the front door for running. This is the working document.
 - **Drivers for the non-timer sources.** `C0(0Ch)` reports CD-ROM, controller and the
   rest as events, but nothing configures that hardware or reads it, so no event can
   actually arrive yet.
-- **Any device at all.** The seven file functions dispatch correctly and nothing answers.
-  A CD-ROM, memory card or tty driver is what turns them from plumbing into function.
+- **Any device that does something.** The console exists but every operation returns 0
+  and writes nothing. A real console (`A0(98h)`, over SIO), the memory card (`A0(97h)`)
+  and the CD-ROM (`A0(96h)`) are all unwritten.
 - **stdio and the character functions** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The
   largest remaining block, and behind the file functions in the order.
 - **Everything outside the self-test's chain is still unexecuted.** `runimage.py` proves
@@ -247,6 +252,13 @@ Do not "fix" these; the tests assert them.
 - `WaitEvent` on an enabled callback-mode event spins forever — `DeliverEvent` never marks
   a callback descriptor delivered, and `WaitEvent` does not check `mode`.
 - `longjmp(buf, 0)` returns 0, not 1.
+- The dummy console is a `"tty"` that `isatty` **denies** — its flag word is `0x01` and
+  `isatty` tests `0x02`. The serial console sets `0x03`. Two devices of the same name
+  disagree.
+- Writing to the dummy console reports **0 bytes**, so a caller looping until its buffer
+  drains never terminates.
+- `stdin` and `stdout` are descriptors `0` and `1` by consequence of first fit, not by
+  assignment — and `C0(1Bh)`'s `!= 0` guard catches a failing device `open`, not drift.
 - `lseek`'s `whence == 2` is accepted and does **nothing** — it reports the current
   position, not the end of the file, and only a fourth value is an error.
 - `close` frees the descriptor even when the device's close fails, so a failure loses the
@@ -316,15 +328,12 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **A device.** The seven file functions dispatch and nothing answers, so nothing can be
-   opened. A tty is the smallest useful one and needs no hardware analysis beyond the
-   serial port; the memory card (`bu`, `0x80`-byte blocks) and the CD-ROM (`cdrom`,
-   `0x800`) are the ones that make the block path mean something. `docs/analysis/25`
-   records the entry point each has to supply.
-
-   `A0(99h)` `AddDummyTtyDevice` is the cheapest possible start: sixteen copies of a
-   do-nothing stub, which would let `open("tty:")` succeed and give the self-test a
-   device it does not have to invent.
+1. **A real device.** The console exists but does nothing (`CON-2`). The three that would
+   make the file functions mean something are `A0(98h)` (the serial console, over SIO),
+   `A0(97h)` (memory card, `0x80`-byte blocks) and `A0(96h)` (CD-ROM, `0x800`).
+   `docs/analysis/25` records the entry points each has to supply and
+   `docs/analysis/26` the descriptor's shape. All three need hardware analysis, which
+   nothing in the project has needed since the root counters.
 
 2. **stdio and the character functions** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`, and
    `printf` with them. `printf` alone unblocks three deferred diagnostics: `B0(49h)`
@@ -373,6 +382,12 @@ Each is recorded at its site too.
 - What `ioctl`'s `0x6601` control-block flag bit is for, and what `0x6602` asks a device
   to do that every `read` and `write` has to ask of every open descriptor.
 - The kernel variables at `0x7480`, `0x8644`, `0x890C` and `0x8910`.
+- Device flag bit `0x01` — set on both tty descriptors, clear on `cdrom` and `bu`.
+  "Character device" is the obvious guess and stays one; nothing reads it.
+- `A0(B2h)`, the tail of `ioabort`. It runs after the message `FD-5a` defers, so that
+  deferral is an abort path and not just a missing print.
+- What `open`'s `mode` values mean. `stdin` uses `1` and `stdout` `2`, which is
+  suggestive and is all the evidence there is.
 - Whether `open`'s `mode` bits mean anything beyond "non-zero marks the block in use".
 - `0x6AE0`, `0x6AF0` and `0x2FC8` — the diagnostic path the full-table message and
   `lseek`'s bad-`whence` message both use. Needed before `FD-5a` can be closed.

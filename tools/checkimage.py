@@ -111,6 +111,8 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x2C: ("psxMemmove", "MEM-1"),
     0x2D: ("psxMemcmp", "MEM-1"),
     0x2E: ("psxMemchr", "MEM-1"),
+    # docs/spec/23-console-and-init.md, CON-1.
+    0x99: ("psxAddDummyTtyDevice", "CON-1"),
     0x44: ("flushCache", "SYS-9"),
     0x45: ("installSyscallVectors", "SYS-9"),
 }
@@ -176,6 +178,9 @@ PINNED_C0_SLOTS: dict[int, tuple[str, str]] = {
     0x0D: ("psxSetIrqAutoAck", "DEFI-1"),
     # docs/spec/22-file-functions.md, FILE-1.
     0x16: ("psxSyncOpenFiles", "FILE-1"),
+    # docs/spec/23-console-and-init.md, CON-1.
+    0x12: ("psxInitFileSystem", "CON-1"),
+    0x1B: ("psxInitConsole", "CON-1"),
     # docs/spec/12-threads.md, THR-1.
     0x05: ("psxFindFreeThread", "THR-1"),
     # docs/spec/11-event-descriptors.md, EVT-1.

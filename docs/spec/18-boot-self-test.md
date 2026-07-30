@@ -28,7 +28,8 @@ the first thing that broke.
 | 8 | `B0(54h)` and `B0(55h)` answered through the syscall vector — `FD-1`, `FD-8` | `0xE8` |
 | 9 | the file and device tables are published in low memory — `FD-2b`, `DEV-2a` | `0xE9` |
 | 10 | a file was opened, written and closed through a device — `FILE-5`, `FILE-8`, `FILE-13` | `0xEA` |
-| — | everything above passed | `0xEB` |
+| 11 | the boot's own console answers on `stdin` and `stdout` — `CON-5`, `CON-2a` | `0xEB` |
+| — | everything above passed | `0xEC` |
 | — | a step failed | `0xEE` |
 
 Step 6 is a test rather than a wait: the delivery already happened, on the same tick, and
@@ -63,6 +64,13 @@ Step 10 is the first time a dispatch out of a caller-supplied struct has ever ex
 on the buffered path, which is the arithmetic-heavy combination: `FILE-8b`'s division and
 the position advance both run, and each entry point records what it was handed so a
 dispatch to the wrong offset fails rather than merely being unnoticed.
+
+Step 11 is the only step that uses the console the *boot* installed rather than a device
+it invented. It also re-runs `C0(12h)` twice, which is what makes `CON-6a`'s clear
+observable: without it the second run's `stdin` and `stdout` take fresh slots and the
+numbering drifts. `CON-7a` is why steps 8 and 10 had to move off descriptors `0` and `1`
+when this landed -- descriptor `0` is `stdin` now, and clearing its flags would have
+closed the console.
 
 Step 5 is the one that matters most: it is the only thing that exercises the exception
 entry, the chain walk, a verifier, `DeliverEvent` and `I_STAT = ~bit` together, and none
@@ -137,7 +145,7 @@ dispatched function is free to use it.
 
 | ID | Requirement |
 | --- | --- |
-| SELF-1 | Ten ordered steps, one POST code each, `0xEB` pass and `0xEE` fail. |
+| SELF-1 | Eleven ordered steps, one POST code each, `0xEC` pass and `0xEE` fail. |
 | SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
 | SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
 | SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |

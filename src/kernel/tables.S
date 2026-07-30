@@ -43,9 +43,12 @@ kC0Table:
     Unimplemented 0x01                  /* C0(0Bh) */
     .word psxInitDefInt                 /* C0(0Ch) */
     .word psxSetIrqAutoAck              /* C0(0Dh) */
-    Unimplemented 0x08                  /* C0(0Eh)-C0(15h) */
+    Unimplemented 0x04                  /* C0(0Eh)-C0(11h) */
+    .word psxInitFileSystem             /* C0(12h) */
+    Unimplemented 0x03                  /* C0(13h)-C0(15h) */
     .word psxSyncOpenFiles              /* C0(16h) */
-    Unimplemented 0x05                  /* C0(17h)-C0(1Bh) */
+    Unimplemented 0x04                  /* C0(17h)-C0(1Ah) */
+    .word psxInitConsole                /* C0(1Bh) */
     .word adjustA0Table                 /* C0(1Ch) */
     Unimplemented 0x01                  /* C0(1Dh) */
 

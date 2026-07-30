@@ -1,0 +1,66 @@
+// Host-side definitions of the console's target-only calls (CON-9).
+//
+// The target reaches AddDevice through the B0 vector and A0(99h) through the A0 vector,
+// because ROM and the relocated kernel cannot jump at each other (CON-3). Neither
+// boundary exists here, so both become direct calls -- and the two address round trips
+// become a registry, since a 64-bit host pointer does not fit in a PsxTargetAddr.
+
+#include "console_stub.hpp"
+
+#include "device_stub.hpp"
+
+#include <psx/device.hpp>
+
+namespace {
+
+constexpr uint32_t kMaxOps = 8;
+int32_t (*g_ops[kMaxOps])() = {};
+uint32_t g_opAddrCount = 0;
+
+}  // namespace
+
+uint32_t g_addDummyTtyCalls = 0;
+
+const char* testDeviceText(PsxTargetAddr address) {
+  return address == 0 ? nullptr : psxDeviceNameText(address);
+}
+
+int32_t (*testDeviceOp(PsxTargetAddr address))() {
+  return address == 0 ? nullptr : g_ops[address - 1];
+}
+
+void resetTestConsole() {
+  g_opAddrCount = 0;
+  g_addDummyTtyCalls = 0;
+  // The text registry is device_stub.cpp's; resetTestDevices() owns clearing it.
+}
+
+extern "C" {
+
+// device_stub.cpp's registry, not a second one. A PsxTargetAddr handed out here is read
+// back by psxRemoveDevice through psxDeviceNameText, so the two must be the same table --
+// two registries numbering from 1 independently is a stale pointer waiting to happen.
+PsxTargetAddr psxDeviceTextAddr(const char* text) { return testName(text); }
+
+PsxTargetAddr psxDeviceOpAddr(int32_t (*op)()) {
+  for (uint32_t i = 0; i < g_opAddrCount; ++i) {
+    if (g_ops[i] == op) {
+      return i + 1;
+    }
+  }
+  g_ops[g_opAddrCount] = op;
+  return ++g_opAddrCount;
+}
+
+void psxRomAddDevice(const PsxDevice* device) { psxAddDevice(device); }
+
+void psxVectorAddDummyTty() {
+  ++g_addDummyTtyCalls;
+  psxAddDummyTtyDevice();
+}
+
+// FD-2b, DEV-2a: four stores to absolute low-memory addresses on the target. Nothing to
+// do here, and nothing a host test could observe if there were.
+void psxPublishTablePointers() {}
+
+}  // extern "C"

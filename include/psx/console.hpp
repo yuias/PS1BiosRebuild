@@ -1,0 +1,79 @@
+#pragma once
+
+// The console device and the file system's init: A0(99h), C0(12h), C0(1Bh).
+//
+// Implements docs/spec/23-console-and-init.md.
+//
+// The first device. Until this exists every file function dispatches into nothing and
+// open() cannot succeed at all.
+//
+// Three things catch callers out:
+//
+//   * The dummy console is a "tty" that isatty() DENIES -- its flag word is 0x01 and
+//     isatty tests 0x02 (CON-2a).
+//   * A write to it reports zero bytes, so a caller that loops until its buffer is
+//     written never terminates (CON-2b).
+//   * stdin and stdout are descriptors 0 and 1 by consequence, not by assignment. The
+//     numbering comes from first fit, and the only guard is one != 0 check (CON-5a).
+
+#include <psx/device.hpp>
+
+#include <stdint.h>
+
+extern "C" {
+
+// CON-4: which console C0(12h) and C0(1Bh) install.
+enum PsxConsole : int32_t {
+  kPsxConsoleDummy = 0,
+  // CON-1: the serial console is out of scope, so this selector installs nothing and
+  // leaves the machine without standard descriptors (CON-4a).
+  kPsxConsoleSerial = 1,
+};
+
+// CON-5: the modes stdin and stdout are opened with. Reproduced, not interpreted --
+// nothing established tests either bit (CON-5b).
+inline constexpr int32_t kPsxStdinMode = 1;
+inline constexpr int32_t kPsxStdoutMode = 2;
+
+// A0(99h). Registers the dummy console under the name "tty".
+void psxAddDummyTtyDevice();
+
+// C0(1Bh). Removes whatever "tty" is installed, adds the selected console, then opens
+// stdin and stdout. An unrecognised selector returns having done neither (CON-4a).
+void psxInitConsole(int32_t console);
+
+// C0(12h). Publishes the file and device tables, clears the file table, then installs
+// the console. Called from kernelInit (CON-7).
+void psxInitFileSystem(int32_t console);
+
+// CON-2: the routine every one of the dummy console's sixteen entry points holds.
+// Returns 0 and does nothing. Exported so tests/ can recognise it in the descriptor.
+int32_t psxDummyDeviceOp();
+
+// The console selector C0(12h) stored, for the eventual B0(38h) (CON-6b).
+int32_t psxStoredConsole();
+
+// CON-2: fills in the dummy console's descriptor. Split out from psxAddDummyTtyDevice so
+// the sixteen entry points and the three data words are host-testable on their own.
+void psxFillDummyTtyDescriptor(PsxDevice* out);
+
+// -- Per-configuration ------------------------------------------------------------------
+
+// CON-3: AddDevice as reached from ROM. B0(47h) lives in the relocated kernel and
+// A0(99h) does not, so this cannot be a direct call -- it goes through the B0 vector, as
+// the reference's own thunk at 0xBFC0D9F0 does.
+//
+// Defined in src/boot/tty_rom_shim.cpp; tests/ substitutes a direct call.
+void psxRomAddDevice(const PsxDevice* device);
+
+// The two address round trips the descriptor needs. Casts on the target, a registry in
+// tests/ -- the same reasoning as psxDeviceNameText (DEV-7).
+PsxTargetAddr psxDeviceTextAddr(const char* text);
+PsxTargetAddr psxDeviceOpAddr(int32_t (*op)());
+
+// CON-3 again, in the other direction: psxInitConsole is kernel code and A0(99h) is
+// ROM-resident, so it reaches it through the A0 vector. Defined in
+// src/kernel/console_shim.cpp.
+void psxVectorAddDummyTty();
+
+}  // extern "C"

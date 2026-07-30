@@ -38,6 +38,8 @@ add_executable(bios.elf
     src/boot/cache.S
     src/boot/syscall_install.S
     src/boot/a0_master.S
+    src/boot/tty_device.cpp
+    src/boot/tty_rom_shim.cpp
     src/kernel/vectors.S
     src/kernel/tables.S
     src/kernel/exception.S
@@ -54,6 +56,7 @@ add_executable(bios.elf
     src/kernel/device_shim.cpp
     src/kernel/table_publish.cpp
     src/kernel/file_shim.cpp
+    src/kernel/console_shim.cpp
     src/kernel/kernel_init.cpp
     src/kernel/self_test.cpp
     src/lib/mem.cpp
@@ -72,6 +75,7 @@ add_executable(bios.elf
     src/lib/defint.cpp
     src/lib/device.cpp
     src/lib/file.cpp
+    src/lib/console.cpp
     src/lib/setjmp.S)
 
 target_include_directories(bios.elf PRIVATE include)
