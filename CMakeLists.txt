@@ -37,6 +37,8 @@ add_executable(bios.elf
     src/kernel/tables.S
     src/kernel/exception.S
     src/kernel/a0_adjust.S
+    src/kernel/exception_entry.S
+    src/kernel/exception_state.cpp
     src/kernel/kernel_init.cpp
     src/lib/mem.cpp
     src/lib/string.cpp

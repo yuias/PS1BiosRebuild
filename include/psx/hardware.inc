@@ -22,6 +22,51 @@
 #define PSX_RAM_SIZE_BYTES 0x00200000 /* 2 MiB on retail hardware */
 #define PSX_BOOT_STACK_TOP 0x801FFF00 /* 0x100 bytes of headroom */
 
+/* ---- Exception entry ----------------------------------------------------- */
+
+/*
+ * Low-memory pointers the exception handler follows. Both are ABI: software installs
+ * its own chain nodes (so it reads the table pointer) and inspects the interrupted
+ * thread's registers (so it follows the process control block).
+ */
+#define PSX_EXC_CHAIN_TABLE_PTR 0x00000100
+#define PSX_EXC_PCB_PTR 0x00000108
+
+/* Four priority chains, one pointer plus one reserved word each. */
+#define PSX_EXC_CHAIN_COUNT 4
+#define PSX_EXC_CHAIN_STRIDE 8
+#define PSX_EXC_CHAIN_TABLE_BYTES (PSX_EXC_CHAIN_COUNT * PSX_EXC_CHAIN_STRIDE)
+
+/* Chain node: {next, handler, verifier}. */
+#define PSX_EXC_NODE_NEXT 0x0
+#define PSX_EXC_NODE_HANDLER 0x4
+#define PSX_EXC_NODE_VERIFIER 0x8
+
+/*
+ * Register save area, relative to the base the handler keeps in $k0, which is
+ * TCB + PSX_TCB_REGS. Register N lives at N * 4, so only the trailing slots need
+ * names. Offsets are observable: an installed handler reads them.
+ */
+#define PSX_TCB_REGS 0x08
+#define PSX_SAVE_EPC 0x80
+#define PSX_SAVE_HI 0x84
+#define PSX_SAVE_LO 0x88
+#define PSX_SAVE_SR 0x8C
+#define PSX_SAVE_CAUSE 0x90
+#define PSX_TCB_BYTES 0x9C
+
+/*
+ * Cause.ExcCode bits 2..5. Zero means an interrupt, which is the only case the GTE
+ * EPC fixup applies to.
+ */
+#define PSX_CAUSE_EXCCODE_LOW 0x3C
+
+/*
+ * (instruction >> 24) & 0xFE for a COP2 *operation* -- opcode 0x12 with bit 25 set,
+ * i.e. a GTE command rather than a coprocessor register move.
+ */
+#define PSX_COP2_OP_TAG 0x4A
+
 /* ---- Non-local jumps ----------------------------------------------------- */
 
 /*

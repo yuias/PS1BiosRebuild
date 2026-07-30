@@ -25,6 +25,10 @@ void postCode(uint32_t code);
 }
 
 namespace psx {
+
+// src/kernel/exception_state.cpp
+void initExceptionEntry();
+
 namespace {
 
 // Halt with a distinguishable POST code. Spinning leaves a stable PC for a
@@ -41,7 +45,12 @@ namespace {
 [[noreturn]] void kernelInit() {
   postCode(PSX_POST_KERNEL_ENTERED);
 
-  // Exception vectors first. Until they are installed, any exception -- an
+  // The handler's own state has to exist before the vectors go live: it follows
+  // 0x100 and 0x108 on entry, and reads its exit buffer pointer on the way out.
+  // EXC-7a in particular -- an exception with a null exit pointer is unrecoverable.
+  initExceptionEntry();
+
+  // Exception vectors next. Until they are installed, any exception -- an
   // unaligned access, a reserved instruction, an interrupt that slipped through
   // -- vectors into uninitialised memory and the failure is unattributable.
   //

@@ -11,28 +11,7 @@
 
     .section .text, "ax", @progbits
 
-/*
- * C0(06h) -- general exception handler.
- *
- * Not implemented yet. It must remain a distinct symbol from the unimplemented
- * stub because the vector trampoline hardcodes its address, and because an
- * exception arriving here with no handler is a different situation from a call
- * to a function that was never provided.
- */
-    .globl kernelExceptionHandler
-    .type kernelExceptionHandler, @function
-kernelExceptionHandler:
-    /*
-     * Post before anything else. There is no stack we can trust and no handler
-     * to dispatch to, so the boot-status register is the only way this is ever
-     * going to be visible.
-     */
-    li      $k0, PSX_POST_REGISTER
-    addiu   $k1, $zero, PSX_POST_UNHANDLED_EXCEPTION
-    sb      $k1, 0($k0)
-1:  b       1b
-    nop
-    .size kernelExceptionHandler, . - kernelExceptionHandler
+/* kernelExceptionHandler now lives in src/kernel/exception_entry.S. */
 
 /*
  * The template installed at both exception vectors.

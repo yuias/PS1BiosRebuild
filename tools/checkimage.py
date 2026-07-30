@@ -115,6 +115,24 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x45: ("installSyscallVectors", "SYS-9"),
 }
 
+# Kernel-resident tables. Unlike the A0 slots these hold kernel addresses, so the
+# ROM-residency check does not apply to them.
+PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
+    # docs/spec/09-exception-entry.md, EXC-1.
+    0x17: ("kernelReturnFromException", "EXC-1"),
+    0x18: ("kernelSetDefaultExitFromException", "EXC-1"),
+    0x19: ("kernelSetCustomExitFromException", "EXC-1"),
+    # docs/spec/02-syscall-layer.md, SYS-3.
+    0x56: ("getC0TableAddr", "SYS-3"),
+    0x57: ("getB0TableAddr", "SYS-3"),
+}
+
+PINNED_C0_SLOTS: dict[int, tuple[str, str]] = {
+    0x06: ("kernelExceptionHandler", "EXC-1"),
+    0x07: ("installExceptionVectors", "SYS-10"),
+    0x1C: ("adjustA0Table", "SYS-7"),
+}
+
 failures: list[str] = []
 
 
@@ -142,12 +160,30 @@ def readSymbols(elf: pathlib.Path) -> dict[str, int]:
     return symbols
 
 
+def readSymbolSizes(elf: pathlib.Path) -> dict[str, int]:
+    """Sizes from the ELF symbol table, for checks that need a function's last word."""
+    out = subprocess.run([toolPath("llvm-readelf"), "--symbols", str(elf)],
+                         check=True, capture_output=True, text=True).stdout
+    sizes: dict[str, int] = {}
+    for line in out.splitlines():
+        parts = line.split()
+        # Num: Value Size Type Bind Vis Ndx Name
+        if len(parts) >= 8 and parts[0].endswith(":"):
+            try:
+                sizes[parts[7]] = int(parts[2], 0)
+            except ValueError:
+                continue
+    return sizes
+
+
 class Rom:
     """The flattened image, addressable by both ROM and kernel-RAM address."""
 
-    def __init__(self, binary: pathlib.Path, symbols: dict[str, int]):
+    def __init__(self, binary: pathlib.Path, symbols: dict[str, int],
+                 symbol_sizes: dict[str, int] | None = None):
         self.data = binary.read_bytes()
         self.symbols = symbols
+        self.symbols_size = symbol_sizes or {}
         # The kernel's ROM offset is the difference between its load address and
         # the ROM base; the link script exports the load address for the
         # relocator, so it is available here too.
@@ -274,6 +310,24 @@ def checkTables(rom: Rom) -> None:
     check(A0_TABLE + A0_COUNT * 4 == KERNEL_BASE, "SYS-5",
           "A0 table does not end exactly at the kernel base")
 
+    # The kernel tables' pinned slots. Same reasoning as the A0 ones: a slot wired to
+    # the wrong function works until something calls it. These hold kernel addresses,
+    # so the residency check is the opposite of the A0 one.
+    for table_base, pinned, table_name in (
+            (B0_TABLE, PINNED_B0_SLOTS, "B0"),
+            (C0_TABLE, PINNED_C0_SLOTS, "C0")):
+        for slot, (name, requirement) in pinned.items():
+            want = rom.symbols.get(name)
+            if want is None:
+                check(False, requirement, f"{name} is missing")
+                continue
+            got = rom.kernelWord(table_base + slot * 4)
+            check(got == want, requirement,
+                  f"{table_name}({slot:02X}h) = {got:#010x}, expected {name} "
+                  f"at {want:#010x}")
+            check(rom.isKernelAddr(want), requirement,
+                  f"{name} at {want:#010x} is not in the relocated kernel")
+
     # The pinned slots hold the right function, and A-functions are ROM-resident.
     for slot, (name, requirement) in PINNED_A0_SLOTS.items():
         want = rom.symbols.get(name)
@@ -287,6 +341,31 @@ def checkTables(rom: Rom) -> None:
         # kernel would mean the function landed in the wrong section.
         check(rom.isRomAddr(want), requirement,
               f"{name} at {want:#010x} is not ROM-resident")
+
+
+def decodeKernelStores(rom: Rom, addr: int, count: int, base_reg: int,
+                       max_offset: int | None = None) -> dict[int, int]:
+    """Decode `sw` instructions based on `base_reg` into {register: offset}.
+
+    Kernel-address variant of decodeMemoryOps, and it scans rather than requiring
+    consecutive stores, because the handler interleaves them with other work.
+
+    max_offset excludes stores at or above it *while scanning*, not afterwards: a
+    register used as scratch to fill a later slot would otherwise overwrite its own
+    genuine save entry.
+    """
+    found: dict[int, int] = {}
+    for i in range(count):
+        word = rom.kernelWord(addr + i * 4)
+        if (word >> 26) != 0x2B:            # sw
+            continue
+        if ((word >> 21) & 0x1F) != base_reg:
+            continue
+        offset = word & 0xFFFF
+        if max_offset is not None and offset >= max_offset:
+            continue
+        found[(word >> 16) & 0x1F] = offset
+    return found
 
 
 def decodeMemoryOps(rom: Rom, addr: int, count: int,
@@ -365,6 +444,55 @@ def checkSetjmpLayout(rom: Rom) -> None:
               f"longjmp does not start by moving $a1 into $v0 (got {word:#010x})")
 
 
+def checkExceptionEntry(rom: Rom) -> None:
+    """EXC-3 and EXC-8, decoded out of the image."""
+    handler = rom.symbols.get("kernelExceptionHandler")
+    if handler is None:
+        check(False, "EXC-1", "kernelExceptionHandler is missing")
+    else:
+        # EXC-3: every GPR except $zero saved at N * 4 from $k0, plus the five named
+        # slots. The offsets are ABI -- an installed handler reads them -- so a
+        # transposition here is a silent corruption of somebody else's registers.
+        # Restricted to the GPR region: the named slots at 0x80+ are written from
+        # whatever scratch register is free, so counting those as register saves would
+        # attribute them to the wrong register.
+        saves = decodeKernelStores(rom, handler, 90, base_reg=26,
+                                   max_offset=0x80)
+        # $zero has nothing to save, and $k0 is the base register the sequence is built
+        # on, so it cannot save itself. Both slots stay untouched, as in the reference.
+        for reg in range(1, 32):
+            if reg == 26:
+                continue
+            actual = saves.get(reg)
+            check(actual == reg * 4, "EXC-3",
+                  f"handler saves ${reg} at "
+                  f"{'nothing' if actual is None else hex(actual)}, "
+                  f"expected {reg * 4:#x}")
+        check(0 not in saves, "EXC-3", "handler writes $zero's slot")
+        check(26 not in saves, "EXC-3",
+              "handler writes $k0's slot, which the reference leaves dead")
+
+    ret = rom.symbols.get("kernelReturnFromException")
+    if ret is None:
+        check(False, "EXC-1", "kernelReturnFromException is missing")
+        return
+
+    # EXC-8: must end `jr $k0` then `rfe` in the delay slot. Checked mechanically
+    # because getting it wrong returns to user code still in kernel mode with
+    # interrupts masked -- a failure that surfaces long after the exception.
+    size = rom.symbols_size.get("kernelReturnFromException")
+    if size is None or size < 8:
+        check(False, "EXC-8", "kernelReturnFromException has no size information")
+        return
+    jr_word = rom.kernelWord(ret + size - 8)
+    rfe_word = rom.kernelWord(ret + size - 4)
+    check(jr_word == 0x03400008, "EXC-8",
+          f"kernelReturnFromException does not end with `jr $k0` "
+          f"(got {jr_word:#010x})")
+    check(rfe_word == 0x42000010, "EXC-8",
+          f"`rfe` is not in the delay slot of the return (got {rfe_word:#010x})")
+
+
 def checkFlushCacheIsUncached(rom: Rom) -> None:
     # A cache-invalidating routine cannot run from a cached address. ROM is kseg1
     # and never cached, so requiring it to live there is the check.
@@ -383,13 +511,14 @@ def main() -> int:
     args = parser.parse_args()
 
     symbols = readSymbols(args.elf)
-    rom = Rom(args.binary, symbols)
+    rom = Rom(args.binary, symbols, readSymbolSizes(args.elf))
 
     checkImageShape(rom)
     checkTrampolines(rom)
     checkDispatchers(rom)
     checkTables(rom)
     checkSetjmpLayout(rom)
+    checkExceptionEntry(rom)
     checkFlushCacheIsUncached(rom)
 
     if failures:
