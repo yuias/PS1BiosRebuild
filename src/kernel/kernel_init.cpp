@@ -35,6 +35,9 @@ void initEventTable();
 // src/kernel/thread_table.cpp
 void initThreadTable();
 
+// src/kernel/syscall_shim.cpp
+void initSyscallHandler();
+
 namespace {
 
 // Halt with a distinguishable POST code. Spinning leaves a stable PC for a
@@ -73,6 +76,10 @@ namespace {
   // order.
   installExceptionVectors();
   postCode(PSX_POST_VECTORS_READY);
+
+  // Register the syscall node. Until this runs no exception is handled at all: a fault
+  // returns to the same instruction and loops, because nothing advances EPC.
+  initSyscallHandler();
 
   // Publish the kernel's file and character I/O behind their A0 numbers. The A0
   // master that ROM installed holds stubs in those slots; the implementations

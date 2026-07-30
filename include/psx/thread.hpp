@@ -62,6 +62,15 @@ int32_t psxOpenTh(PsxTargetAddr pc, PsxTargetAddr sp, PsxTargetAddr gp);
 // Marks the TCB free. Always returns 1; nothing else is cleared.
 int32_t psxCloseTh(int32_t handle);
 
+// B0(10h). Switches to the named thread by raising a syscall -- the exception path does
+// the work. Target-only: it contains a `syscall` instruction.
+//
+// Returns the resuming thread's saved $v0, which for the thread that issued the switch is
+// the 1 the syscall verifier wrote.
+#if defined(PSX_TARGET)
+int32_t psxChangeTh(int32_t handle);
+#endif
+
 // Resolves the table out of low memory. Defined per-configuration -- see THR-8.
 PsxThreadControlBlock* psxThreadTable();
 uint32_t psxThreadTableBytes();

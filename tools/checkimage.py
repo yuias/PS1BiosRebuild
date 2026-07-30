@@ -121,6 +121,7 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     # docs/spec/12-threads.md, THR-1.
     0x0E: ("psxOpenTh", "THR-1"),
     0x0F: ("psxCloseTh", "THR-1"),
+    0x10: ("psxChangeTh", "THR-1"),
     # docs/spec/11-event-descriptors.md, EVT-1.
     0x08: ("psxOpenEvent", "EVT-1"),
     0x09: ("psxCloseEvent", "EVT-1"),
@@ -137,6 +138,8 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
 }
 
 PINNED_C0_SLOTS: dict[int, tuple[str, str]] = {
+    # docs/spec/13-syscall-handler.md, SYSC-1.
+    0x01: ("psxEnqueueSyscallHandler", "SYSC-1"),
     # docs/spec/12-threads.md, THR-1.
     0x05: ("psxFindFreeThread", "THR-1"),
     # docs/spec/11-event-descriptors.md, EVT-1.

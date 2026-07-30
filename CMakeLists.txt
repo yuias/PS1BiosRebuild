@@ -42,6 +42,7 @@ add_executable(bios.elf
     src/kernel/exception_chain_table.cpp
     src/kernel/event_table.cpp
     src/kernel/thread_table.cpp
+    src/kernel/syscall_shim.cpp
     src/kernel/kernel_init.cpp
     src/lib/mem.cpp
     src/lib/string.cpp
@@ -53,6 +54,7 @@ add_executable(bios.elf
     src/lib/exception_chain.cpp
     src/lib/event.cpp
     src/lib/thread.cpp
+    src/lib/syscall.cpp
     src/lib/setjmp.S)
 
 target_include_directories(bios.elf PRIVATE include)
