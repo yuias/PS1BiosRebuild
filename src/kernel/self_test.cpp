@@ -86,6 +86,54 @@ void deviceHook() { g_deviceHookRan = 1; }
 // cleared by the reset path.
 PsxDevice g_device;
 
+// FILE-13's other half: a device whose entry points actually run on a CPU. Each records
+// what it was handed, so step 10 can prove the dispatch reached the right one with the
+// right arguments rather than merely that something was called.
+PsxFileControlBlock* g_seenFile;
+const char* g_seenName;
+int32_t g_seenDirection;
+int32_t g_seenIoctlCmd;
+uint32_t g_seenCloses;
+
+int32_t fileOpen(PsxFileControlBlock* file, const char* name) {
+  g_seenFile = file;
+  g_seenName = name;
+  return 0;
+}
+
+int32_t fileTransfer(PsxFileControlBlock* file, int32_t direction) {
+  g_seenFile = file;
+  g_seenDirection = direction;
+  // A positive result, so the position advance is exercised too.
+  return 4;
+}
+
+int32_t fileClose(PsxFileControlBlock*) {
+  ++g_seenCloses;
+  return 0;
+}
+
+int32_t fileIoctl(PsxFileControlBlock*, int32_t cmd, int32_t) {
+  g_seenIoctlCmd = cmd;
+  return 0;
+}
+
+// The direct path's entry points (FILE-8a). Separate from fileTransfer so a dispatch to
+// the wrong offset shows up as the wrong recorded length rather than as nothing.
+int32_t g_seenDirectLength;
+
+int32_t fileDirectRead(PsxFileControlBlock*, PsxTargetAddr, int32_t length) {
+  g_seenDirectLength = length;
+  return length;
+}
+
+// FILE-2b: a real device populates every entry, so the ones we never reach still point
+// somewhere valid rather than at null.
+int32_t fileUnused(PsxFileControlBlock*) { return -1; }
+
+// The second device, on the direct path. At file scope for the same reason g_device is.
+PsxDevice g_directDevice;
+
 [[noreturn]] void fail() {
   postCode(PSX_POST_SELFTEST_FAILED);
   for (;;) {
@@ -230,6 +278,94 @@ void runSelfTest() {
         fail();
       }
       postCode(PSX_POST_SELFTEST_TABLES);
+
+      // 10. A file opened, written and closed through a device whose entry points run on
+      // the CPU. This is the first time any dispatch out of a caller-supplied struct has
+      // executed -- tests/ records those calls instead of making them (FILE-13), so the
+      // casts in file_shim.cpp have never been exercised until here.
+      //
+      // The device is a block device on the buffered path, which is the arithmetic-heavy
+      // combination: FILE-8b's division and FILE-8's position advance both run.
+      g_device.name = reinterpret_cast<PsxTargetAddr>("selftest");
+      g_device.flags = kPsxDeviceBlock;
+      g_device.block_size = 0x80;
+      g_device.init = reinterpret_cast<PsxTargetAddr>(&deviceHook);
+      g_device.deinit = reinterpret_cast<PsxTargetAddr>(&deviceHook);
+      g_device.open = reinterpret_cast<PsxTargetAddr>(&fileOpen);
+      g_device.transfer = reinterpret_cast<PsxTargetAddr>(&fileTransfer);
+      g_device.close = reinterpret_cast<PsxTargetAddr>(&fileClose);
+      g_device.ioctl = reinterpret_cast<PsxTargetAddr>(&fileIoctl);
+      g_device.read = reinterpret_cast<PsxTargetAddr>(&fileUnused);
+      g_device.write = reinterpret_cast<PsxTargetAddr>(&fileUnused);
+      if (psxAddDevice(&g_device) != 1) {
+        fail();
+      }
+
+      // FILE-4b: "selftest" ends in 't', so nothing is eaten as a unit number.
+      const int32_t fd = psxOpen("selftest:FILE", kPsxFileOpen);
+      if (fd != 0 || g_seenFile != &psxFileTable()[0]) {
+        fail();
+      }
+      // FILE-2a: the second argument is the name past the ':'. Compared by its first
+      // character rather than with strcmp -- that lives in ROM (SYS-11).
+      if (g_seenName == nullptr || g_seenName[0] != 'F') {
+        fail();
+      }
+
+      // FILE-8: 0x200 bytes is four blocks of 0x80, and the device's 4 advances the
+      // position. FILE-9: the broadcast reaches this descriptor's own ioctl first.
+      if (psxWrite(fd, "0123456789abcdef", 0x200) != 4) {
+        fail();
+      }
+      if (g_seenDirection != kPsxDeviceWrite || g_seenIoctlCmd != kPsxIoctlSync ||
+          psxFileTable()[fd].length != 4 || psxFileTable()[fd].position != 4) {
+        fail();
+      }
+
+      if (psxLseek(fd, 0x100, 0) != 0x100 || psxIsatty(fd) != 0) {
+        fail();
+      }
+
+      // FILE-8a: the direct path is a different entry point with a different signature,
+      // so the buffered write above does not cover it. Its device is a tty as well, which
+      // makes psxIsatty read a real device flag rather than only the absent one.
+      g_directDevice.name = reinterpret_cast<PsxTargetAddr>("direct");
+      g_directDevice.flags = kPsxDeviceDirect | kPsxDeviceTty;
+      g_directDevice.block_size = 1;
+      g_directDevice.init = reinterpret_cast<PsxTargetAddr>(&deviceHook);
+      g_directDevice.deinit = reinterpret_cast<PsxTargetAddr>(&deviceHook);
+      g_directDevice.open = reinterpret_cast<PsxTargetAddr>(&fileOpen);
+      g_directDevice.transfer = reinterpret_cast<PsxTargetAddr>(&fileUnused);
+      g_directDevice.close = reinterpret_cast<PsxTargetAddr>(&fileClose);
+      g_directDevice.ioctl = reinterpret_cast<PsxTargetAddr>(&fileIoctl);
+      g_directDevice.read = reinterpret_cast<PsxTargetAddr>(&fileDirectRead);
+      g_directDevice.write = reinterpret_cast<PsxTargetAddr>(&fileUnused);
+      if (psxAddDevice(&g_directDevice) != 1) {
+        fail();
+      }
+      const int32_t direct = psxOpen("direct:", kPsxFileOpen);
+      if (direct != 1 || psxIsatty(direct) != 1) {
+        fail();
+      }
+      if (psxRead(direct, nullptr, 0x30) != 0x30 || g_seenDirectLength != 0x30) {
+        fail();
+      }
+      // FILE-8a: the device owns all three, so the kernel left them alone.
+      if (psxFileTable()[direct].length != 0 || psxFileTable()[direct].position != 0) {
+        fail();
+      }
+      if (psxClose(direct) != direct || psxRemoveDevice("direct") != 1) {
+        fail();
+      }
+      // Two, not one: both devices share fileClose, and the direct one closed above.
+      if (psxClose(fd) != fd || g_seenCloses != 2 ||
+          psxFileTable()[fd].flags != 0) {
+        fail();
+      }
+      if (psxRemoveDevice("selftest") != 1) {
+        fail();
+      }
+      postCode(PSX_POST_SELFTEST_FILEIO);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

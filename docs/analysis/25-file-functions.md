@@ -141,6 +141,12 @@ Consequences worth stating because they are surprising:
 - The digit run is taken from the **end** of the device name, so the split point depends
   on the characters, not on a fixed prefix length. A device registered as `"cd0"` could
   never be opened — the `0` would always be parsed as a unit.
+- **The backwards walk has no lower bound.** The loop at `0x32BC` decrements its index
+  and re-tests without comparing against the start of the buffer, so a name of nothing
+  but hex digits walks off the front of the stack frame and stops at whatever non-hex
+  byte is there. `"cd"` is such a name — it is the number `0xCD` — which is why the
+  reference's own devices are called `"cdrom"` and `"bu"` and not `"cd"` and `"bu0"`.
+  The mirror image of the copy loop's overrun, and undefined for the same reason.
 - Lower case works, because of the `toupper`.
 - A name with no `':'` still resolves, with unit `0` and the whole string as the device
   name, and then returns a pointer to the terminating NUL.

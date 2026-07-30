@@ -27,7 +27,8 @@ the first thing that broke.
 | 7 | a device was added and removed, and both hooks ran — `DEV-4`, `DEV-7` | `0xE7` |
 | 8 | `B0(54h)` and `B0(55h)` answered through the syscall vector — `FD-1`, `FD-8` | `0xE8` |
 | 9 | the file and device tables are published in low memory — `FD-2b`, `DEV-2a` | `0xE9` |
-| — | everything above passed | `0xEA` |
+| 10 | a file was opened, written and closed through a device — `FILE-5`, `FILE-8`, `FILE-13` | `0xEA` |
+| — | everything above passed | `0xEB` |
 | — | a step failed | `0xEE` |
 
 Step 6 is a test rather than a wait: the delivery already happened, on the same tick, and
@@ -55,6 +56,13 @@ address at all. It compares both halves of both pairs, because the two ways to g
 publication wrong are to omit the base and to give the size in entries rather than bytes
 — and `EVT-2` is already on record as the trap for the second. Publishing an entry count
 was tried: `checkimage` and every host test still pass, and only this step fails.
+
+Step 10 is the first time a dispatch out of a caller-supplied struct has ever executed.
+`tests/` records those calls rather than making them (`FILE-13`), so every cast in
+`src/kernel/file_shim.cpp` was unexercised until this step. Its device is a block device
+on the buffered path, which is the arithmetic-heavy combination: `FILE-8b`'s division and
+the position advance both run, and each entry point records what it was handed so a
+dispatch to the wrong offset fails rather than merely being unnoticed.
 
 Step 5 is the one that matters most: it is the only thing that exercises the exception
 entry, the chain walk, a verifier, `DeliverEvent` and `I_STAT = ~bit` together, and none
@@ -129,7 +137,7 @@ dispatched function is free to use it.
 
 | ID | Requirement |
 | --- | --- |
-| SELF-1 | Nine ordered steps, one POST code each, `0xEA` pass and `0xEE` fail. |
+| SELF-1 | Ten ordered steps, one POST code each, `0xEB` pass and `0xEE` fail. |
 | SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
 | SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
 | SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |

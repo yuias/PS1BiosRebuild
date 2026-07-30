@@ -1,11 +1,11 @@
-// The file control block table: B0(54h), B0(55h).
+// The file control block table and the file functions.
 //
-// Implements docs/spec/21-file-descriptor-table.md.
+// Implements docs/spec/21-file-descriptor-table.md and docs/spec/22-file-functions.md.
 //
-// FD-9: entirely portable. No hardware register, no low-memory address and no indirect
-// call through a target address, so this is the first group since the string library
-// with no shim translation unit to split off. That changes with read and write, which
-// dispatch through the device descriptor and hit DLV-7's problem again.
+// Portable apart from what src/kernel/file_shim.cpp holds (FD-9, FILE-13): the low-memory
+// publication, the seven device dispatches, and the two address round trips. Everything
+// here -- the resolver, the block arithmetic, the flag tests, the errno writes -- is
+// host-tested.
 //
 // These are B-functions, so kernel-resident -- no PSX_ROM_UNIT.
 
@@ -19,6 +19,32 @@ PsxFileControlBlock g_files[kPsxFileCount];
 // thread table pointers, which low memory publishes. Nothing outside the kernel is
 // shown reading it -- callers go through B0(54h).
 int32_t g_errno;
+
+// FILE-4d: the reference's is a 0x24-byte stack frame it can overrun. Ours is the same
+// size and is bounded, so a longer name truncates and then matches nothing.
+constexpr int32_t kPrefixBytes = 0x24;
+
+// FILE-4a's classification, done locally rather than through psx::ctypeFlags.
+//
+// Two reasons, and SYS-11 enforces the first: ctypeFlags and psxToupper are A-functions
+// and therefore ROM-resident, and this is kernel code, so a direct `jal` cannot reach
+// them -- the link would silently wrap the target. The A0 vector would work (SYS-11b),
+// but DEV-7a's precedent applies: for a test this small a local version is exactly
+// equivalent and costs no round trip.
+//
+// Exactly equivalent, not approximately. Over 0x00-0x7F these agree with the reference
+// table by inspection, and over 0x80-0xFF the table classifies everything as zero
+// (CVT-2a) -- which is what these return too.
+//
+// The reference does not call a function here either: it indexes the classification
+// table inline, because in that image the table is kernel-resident data.
+bool isDecimalDigit(int32_t c) { return c >= '0' && c <= '9'; }
+
+bool isHexDigit(int32_t c) {
+  return isDecimalDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+int32_t upper(int32_t c) { return (c >= 'a' && c <= 'z') ? c - 0x20 : c; }
 
 }  // namespace
 
@@ -68,6 +94,252 @@ int32_t psxGetError(int32_t fd) {
     return -1;
   }
   return file->error;
+}
+
+// -- FILE-4: the filename resolver ----------------------------------------------------
+
+const char* psxResolveFileName(const char* name, PsxDevice** device, int32_t* unit) {
+  *unit = 0;
+
+  // Leading spaces only -- not isspace. The reference compares against ' '.
+  while (*name == ' ') {
+    ++name;
+  }
+
+  // FILE-4d: bounded. The reference copies into a 0x24-byte stack frame with no check,
+  // which is an overrun of its own frame -- undefined behaviour, so HEAP-0 says do not
+  // reproduce it. A name too long to fit simply fails to match any device.
+  char prefix[kPrefixBytes];
+  int32_t length = 0;
+  const char* cursor = name;
+  while (*cursor != '\0' && *cursor != ':') {
+    if (length < kPrefixBytes - 1) {
+      prefix[length] = *cursor;
+    }
+    ++length;
+    ++cursor;
+  }
+  if (length > kPrefixBytes - 1) {
+    length = kPrefixBytes - 1;
+  }
+  prefix[length] = '\0';
+
+  // FILE-4c: no ':' means the whole string is the device name and the unit stays 0. The
+  // remainder then points at the terminating NUL.
+  if (*cursor == ':') {
+    // FILE-4b: the split point is the TRAILING run of hex digits, so it depends on the
+    // characters rather than on a fixed prefix length.
+    int32_t start = length;
+    while (start > 0 && isHexDigit(static_cast<unsigned char>(prefix[start - 1]))) {
+      --start;
+    }
+    // FILE-4a: base 16. The reference uppercases the digit it accumulates but classifies
+    // the raw character, so 'a'-'f' work and the two tests never disagree.
+    for (int32_t i = start; i < length; ++i) {
+      const int32_t raw = static_cast<unsigned char>(prefix[i]);
+      *unit = *unit * 16 + (isDecimalDigit(raw) ? raw - '0' : upper(raw) - 0x37);
+    }
+    prefix[start] = '\0';
+    ++cursor;
+  }
+
+  *device = psxFindDevice(prefix);
+  if (*device == nullptr) {
+    return nullptr;
+  }
+  return cursor;
+}
+
+// -- FILE-5, FILE-6: the lifecycle ----------------------------------------------------
+
+int32_t psxOpen(const char* name, int32_t mode) {
+  PsxFileControlBlock* file = psxAllocFileControlBlock();
+  if (file == nullptr) {
+    g_errno = kPsxEMFile;
+    return -1;
+  }
+
+  PsxDevice* device = nullptr;
+  int32_t unit = 0;
+  const char* rest = psxResolveFileName(name, &device, &unit);
+  if (rest == nullptr) {
+    g_errno = kPsxENoDev;
+    // Clearing the flags word is the whole of releasing the slot (FD-2a).
+    file->flags = 0;
+    return -1;
+  }
+
+  // FILE-5: mode goes in verbatim. open(name, 0) therefore yields a block the allocator
+  // hands straight back out -- FD-2a, kept.
+  file->flags = static_cast<uint32_t>(mode);
+  file->reserved04 = static_cast<uint32_t>(unit);
+  file->device = psxDeviceAddr(device);
+  // FD-3a: the copy, so the read/write hot path does not chase the device pointer.
+  file->device_flags = device->flags;
+
+  // FILE-2a: two arguments. The block carries the device and the unit; `rest` names the
+  // file within it.
+  if (psxInvokeDeviceOpen(device->open, file, rest) != 0) {
+    g_errno = file->error;
+    file->flags = 0;
+    return -1;
+  }
+
+  // After the device's open, so a device that seeks during it has that discarded.
+  file->position = 0;
+  file->descriptor = static_cast<int32_t>(file - psxFileTable());
+  return file->descriptor;
+}
+
+int32_t psxClose(int32_t fd) {
+  PsxFileControlBlock* file = psxFileControlBlock(fd);
+  if (file == nullptr || file->flags == 0) {
+    g_errno = kPsxEBadF;
+    return -1;
+  }
+  const int32_t result =
+      psxInvokeDeviceClose(psxDeviceFromAddr(file->device)->close, file);
+  // FILE-6a: unconditional -- it is the reference's branch delay slot. A failed close
+  // still loses the handle.
+  file->flags = 0;
+  if (result != 0) {
+    g_errno = file->error;
+    return -1;
+  }
+  return fd;
+}
+
+// -- FILE-7: lseek --------------------------------------------------------------------
+
+int32_t psxLseek(int32_t fd, int32_t offset, int32_t whence) {
+  PsxFileControlBlock* file = psxFileControlBlock(fd);
+  if (file == nullptr || file->flags == 0) {
+    g_errno = kPsxEBadF;
+    return -1;
+  }
+  switch (whence) {
+    case 0:
+      file->position = offset;
+      break;
+    case 1:
+      file->position += offset;
+      break;
+    case 2:
+      // FILE-7a: accepted and does nothing. It falls through the reference's range test
+      // into the common return, so SEEK_END reports the current position.
+      break;
+    default:
+      // FILE-12: the reference prints here first.
+      g_errno = kPsxEInval;
+      file->error = kPsxEInval;
+      return -1;
+  }
+  // The device is never consulted and no bound is checked.
+  return file->position;
+}
+
+// -- FILE-8, FILE-9: the transfers ----------------------------------------------------
+
+void psxSyncOpenFiles() {
+  for (int32_t fd = 0; fd < kPsxFileCount; ++fd) {
+    // FILE-9a: the only bit-test of the open flag. Everything else asks `flags == 0`.
+    if ((psxFileTable()[fd].flags & kPsxFileOpen) != 0) {
+      psxIoctl(fd, kPsxIoctlSync, 0);
+    }
+  }
+}
+
+namespace {
+
+// FILE-8: read and write differ in three places and agree everywhere else.
+int32_t transfer(int32_t fd, const void* buffer, int32_t length,
+                 PsxDeviceDirection direction) {
+  PsxFileControlBlock* file = psxFileControlBlock(fd);
+  if (file == nullptr || file->flags == 0) {
+    g_errno = kPsxEBadF;
+    return -1;
+  }
+
+  // FILE-9: before anything else, and to every open descriptor rather than this one.
+  psxSyncOpenFiles();
+
+  PsxDevice* device = psxDeviceFromAddr(file->device);
+  int32_t result;
+
+  if ((file->device_flags & kPsxDeviceDirect) != 0) {
+    // FILE-8a: the device owns buffer, length and position on this path. We touch none.
+    const PsxTargetAddr op =
+        direction == kPsxDeviceRead ? device->read : device->write;
+    result = psxInvokeDeviceReadWrite(op, file, psxBufferAddr(buffer), length);
+  } else {
+    file->buffer = psxBufferAddr(buffer);
+    file->length = length;
+    if ((device->flags & kPsxDeviceBlock) != 0) {
+      if (device->block_size == 0) {
+        // FILE-8c: the reference's divu takes a breakpoint exception here.
+        psxTrapZeroBlockSize();
+      }
+      if (file->position % device->block_size != 0) {
+        // FILE-8d: the only failure path in either function that leaves errno alone.
+        // FILE-12: the reference prints here.
+        return -1;
+      }
+      // FILE-8b: rewritten in place, in BLOCKS. Truncating, so a partial trailing block
+      // is dropped and a length below one block becomes zero.
+      file->length /= device->block_size;
+    }
+    result = psxInvokeDeviceTransfer(device->transfer, file, direction);
+    if (result > 0) {
+      file->position += result;
+    }
+  }
+
+  if (result < 0) {
+    g_errno = file->error;
+  }
+  return result;
+}
+
+}  // namespace
+
+int32_t psxRead(int32_t fd, void* buffer, int32_t length) {
+  return transfer(fd, buffer, length, kPsxDeviceRead);
+}
+
+int32_t psxWrite(int32_t fd, const void* buffer, int32_t length) {
+  return transfer(fd, buffer, length, kPsxDeviceWrite);
+}
+
+// -- FILE-10, FILE-11 -----------------------------------------------------------------
+
+int32_t psxIoctl(int32_t fd, int32_t cmd, int32_t arg) {
+  PsxFileControlBlock* file = psxFileControlBlock(fd);
+  if (file == nullptr || file->flags == 0) {
+    g_errno = kPsxEBadF;
+    return -1;
+  }
+  if (cmd == kPsxIoctlSetFlag4) {
+    // A bit of the CONTROL BLOCK's flags, not of the device's. Nothing reads it.
+    file->flags = arg != 0 ? (file->flags | 0x04) : (file->flags & ~0x04u);
+    return 1;
+  }
+  // FILE-10a: -1, 1 and 0 do not nest. All three are reachable.
+  if (psxInvokeDeviceIoctl(psxDeviceFromAddr(file->device)->ioctl, file, cmd, arg) >= 0) {
+    return 1;
+  }
+  g_errno = file->error;
+  return 0;
+}
+
+int32_t psxIsatty(int32_t fd) {
+  PsxFileControlBlock* file = psxFileControlBlock(fd);
+  // FILE-11a: no flags test, deliberately -- the reference has none either. The null
+  // check is ours: the reference reads address 0x04 instead, which is defined on the
+  // machine and undefined in C++, so HEAP-0 splits the two halves.
+  if (file == nullptr || file->device == 0) {
+    return 0;
+  }
+  return (psxDeviceFromAddr(file->device)->flags & kPsxDeviceTty) != 0 ? 1 : 0;
 }
 
 }  // extern "C"

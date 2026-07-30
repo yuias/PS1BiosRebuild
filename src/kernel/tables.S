@@ -43,7 +43,9 @@ kC0Table:
     Unimplemented 0x01                  /* C0(0Bh) */
     .word psxInitDefInt                 /* C0(0Ch) */
     .word psxSetIrqAutoAck              /* C0(0Dh) */
-    Unimplemented 0x0E                  /* C0(0Eh)-C0(1Bh) */
+    Unimplemented 0x08                  /* C0(0Eh)-C0(15h) */
+    .word psxSyncOpenFiles              /* C0(16h) */
+    Unimplemented 0x05                  /* C0(17h)-C0(1Bh) */
     .word adjustA0Table                 /* C0(1Ch) */
     Unimplemented 0x01                  /* C0(1Dh) */
 
@@ -89,7 +91,16 @@ kB0Table:
     .word kernelSetCustomExitFromException   /* B0(19h) */
     Unimplemented 0x06                  /* B0(1Ah)-B0(1Fh) */
     .word psxUnDeliverEvent             /* B0(20h) */
-    Unimplemented 0x26                  /* B0(21h)-B0(46h) */
+    Unimplemented 0x11                  /* B0(21h)-B0(31h) */
+    .word psxOpen                       /* B0(32h) */
+    .word psxLseek                      /* B0(33h) */
+    .word psxRead                       /* B0(34h) */
+    .word psxWrite                      /* B0(35h) */
+    .word psxClose                      /* B0(36h) */
+    .word psxIoctl                      /* B0(37h) */
+    Unimplemented 0x01                  /* B0(38h) */
+    .word psxIsatty                     /* B0(39h) */
+    Unimplemented 0x0D                  /* B0(3Ah)-B0(46h) */
     .word psxAddDevice                  /* B0(47h) */
     .word psxRemoveDevice               /* B0(48h) */
     Unimplemented 0x0B                  /* B0(49h)-B0(53h) */

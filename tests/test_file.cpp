@@ -1,4 +1,7 @@
-// Tests for docs/spec/21-file-descriptor-table.md.
+// Tests for docs/spec/21-file-descriptor-table.md and docs/spec/22-file-functions.md.
+
+#include "device_stub.hpp"
+#include "file_stub.hpp"
 
 #include <psx/file.hpp>
 
@@ -25,11 +28,37 @@ void expectEq(long actual, long expected, std::string_view what) {
   }
 }
 
-// FD-9 is why this is a plain memset and not a stub translation unit: the table is an
-// ordinary array in portable code, so the test owns it directly.
+// The table is an ordinary array in portable code, so the test owns it directly -- only
+// the dispatches and the address round trips need a stub (FILE-13).
 void resetTable() {
   std::memset(psxFileTable(), 0, kPsxFileCount * sizeof(PsxFileControlBlock));
   psxSetErrno(0);
+  resetTestDevices();
+  resetTestFileOps();
+}
+
+// Entry point addresses distinct enough that a test can tell which one ran.
+constexpr PsxTargetAddr kOpOpen = 0x100;
+constexpr PsxTargetAddr kOpTransfer = 0x200;
+constexpr PsxTargetAddr kOpClose = 0x300;
+constexpr PsxTargetAddr kOpIoctl = 0x400;
+constexpr PsxTargetAddr kOpRead = 0x500;
+constexpr PsxTargetAddr kOpWrite = 0x600;
+
+// FILE-2b: every entry point populated, as every reference device does.
+PsxDevice* installDevice(const char* name, uint32_t flags, int32_t block_size = 1) {
+  PsxDevice d{};
+  d.name = testName(name);
+  d.flags = flags;
+  d.block_size = block_size;
+  d.open = kOpOpen;
+  d.transfer = kOpTransfer;
+  d.close = kOpClose;
+  d.ioctl = kOpIoctl;
+  d.read = kOpRead;
+  d.write = kOpWrite;
+  psxAddDevice(&d);
+  return psxFindDevice(name);
 }
 
 // -- FD-3: layout ---------------------------------------------------------------
@@ -217,6 +246,355 @@ void testFailedGetErrorDestroysErrno() {
   expectEq(psxGetErrno(), kPsxEBadF, "FD-8a: and EMFILE is gone");
 }
 
+// -- FILE-2, FILE-3: the device descriptor ---------------------------------------
+
+void testDeviceLayout() {
+  expectEq(static_cast<long>(sizeof(PsxDevice)), 0x50, "FILE-2: still 0x50 bytes");
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, flags)), 0x04, "FILE-2: flags");
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, block_size)), 0x08,
+           "FILE-2: block size");
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, description)), 0x0C,
+           "FILE-2: description");
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, open)), 0x14, "FILE-2: open");
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, transfer)), 0x18,
+           "FILE-2: transfer");
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, close)), 0x1C, "FILE-2: close");
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, ioctl)), 0x20, "FILE-2: ioctl");
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, read)), 0x24, "FILE-2: read");
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, write)), 0x28, "FILE-2: write");
+  // DEV-3's offsets must not have moved.
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, init)), 0x10, "FILE-2: init");
+  expectEq(static_cast<long>(__builtin_offsetof(PsxDevice, deinit)), 0x48,
+           "FILE-2: deinit");
+}
+
+// -- FILE-4: the resolver --------------------------------------------------------
+
+void testResolverSplitsDeviceUnitAndRest() {
+  resetTable();
+  PsxDevice* bu = installDevice("bu", 0);
+
+  PsxDevice* got = nullptr;
+  int32_t unit = -1;
+  const char* rest = psxResolveFileName("bu00:\\FOO", &got, &unit);
+  expect(rest != nullptr && std::string_view(rest) == "\\FOO", "FILE-4: the remainder");
+  expect(got == bu, "FILE-4: the device");
+  expectEq(unit, 0, "FILE-4: the unit");
+}
+
+void testResolverParsesTheUnitInHex() {
+  resetTable();
+  installDevice("bu", 0);
+
+  PsxDevice* got = nullptr;
+  int32_t unit = -1;
+  // FILE-4a: base 16, not base 10 and not an error.
+  psxResolveFileName("bu1f:", &got, &unit);
+  expectEq(unit, 31, "FILE-4a: '1f' is 31");
+
+  psxResolveFileName("bu1F:", &got, &unit);
+  expectEq(unit, 31, "FILE-4a: upper case too");
+
+  psxResolveFileName("bu10:", &got, &unit);
+  expectEq(unit, 16, "FILE-4a: '10' is 16, not 10");
+}
+
+void testResolverTakesTheTrailingRun() {
+  resetTable();
+  installDevice("cdrom", 0);
+  installDevice("cd", 0);
+
+  PsxDevice* got = nullptr;
+  int32_t unit = -1;
+
+  // The run stops at the first non-hex character, so a name ending in one is safe.
+  expect(psxResolveFileName("cdrom:", &got, &unit) != nullptr, "FILE-4b: 'm' stops it");
+  expectEq(unit, 0, "FILE-4b: and the unit stays 0");
+
+  // FILE-4b: "cd" is itself three hex digits with a "0" after it, so the run eats the
+  // whole name. The device is unreachable by design, not by our approximation.
+  expect(psxResolveFileName("cd0:", &got, &unit) == nullptr,
+         "FILE-4b: an all-hex name is consumed entirely");
+  expectEq(unit, 0xCD0, "FILE-4b: as one unit number");
+
+  // FILE-4e: the reference has no lower bound here and reads off the front of its own
+  // buffer. Ours stops at the start, which is where the empty device name comes from.
+  expect(psxResolveFileName("cd:", &got, &unit) == nullptr,
+         "FILE-4e: bounded, so 'cd' alone is consumed too");
+  expectEq(unit, 0xCD, "FILE-4e: and nothing before the buffer is read");
+}
+
+void testResolverWithoutColon() {
+  resetTable();
+  PsxDevice* tty = installDevice("tty", 0);
+
+  PsxDevice* got = nullptr;
+  int32_t unit = -1;
+  // FILE-4c: the whole string is the device name, and the remainder is the NUL.
+  const char* rest = psxResolveFileName("tty", &got, &unit);
+  expect(rest != nullptr && *rest == '\0', "FILE-4c: the remainder is empty");
+  expect(got == tty, "FILE-4c: and the device still resolves");
+  expectEq(unit, 0, "FILE-4c: unit 0");
+}
+
+void testResolverSkipsSpacesAndRejectsUnknown() {
+  resetTable();
+  installDevice("bu", 0);
+
+  PsxDevice* got = nullptr;
+  int32_t unit = -1;
+  expect(psxResolveFileName("   bu:", &got, &unit) != nullptr, "FILE-4: leading spaces");
+  expect(psxResolveFileName("nope:", &got, &unit) == nullptr, "FILE-4: unknown device");
+}
+
+// -- FILE-5, FILE-6: open and close ----------------------------------------------
+
+void testOpenFillsTheBlockAndDispatches() {
+  resetTable();
+  PsxDevice* bu = installDevice("bu", kPsxDeviceBlock, 0x80);
+
+  const int32_t fd = psxOpen("bu0f:\\SAVE", 0x1000);
+  expectEq(fd, 0, "FILE-5: the first descriptor");
+
+  PsxFileControlBlock* f = psxFileTable();
+  expectEq(static_cast<long>(f->flags), 0x1000, "FILE-5: mode goes in verbatim");
+  expectEq(static_cast<long>(f->reserved04), 15, "FILE-5: the unit, in hex");
+  expect(psxDeviceFromAddr(f->device) == bu, "FILE-5: the device");
+  expectEq(static_cast<long>(f->device_flags), kPsxDeviceBlock,
+           "FD-3a: the device's flags, copied");
+  expectEq(f->position, 0, "FILE-5: position zeroed");
+  expectEq(f->descriptor, 0, "FILE-5: its own number");
+
+  expectEq(static_cast<long>(g_opCount), 1, "FILE-5: one dispatch");
+  expectEq(static_cast<long>(g_ops[0].op), kOpOpen, "FILE-5: through device->open");
+  expect(g_ops[0].file == f, "FILE-2a: the control block");
+  expect(std::string_view(g_ops[0].name) == "\\SAVE", "FILE-2a: and the name remainder");
+}
+
+void testOpenFailures() {
+  resetTable();
+  installDevice("bu", 0);
+
+  // No such device.
+  expectEq(psxOpen("nope:", 1), -1, "FILE-5: unknown device fails");
+  expectEq(psxGetErrno(), kPsxENoDev, "FILE-5: with ENODEV");
+  expectEq(static_cast<long>(psxFileTable()[0].flags), 0, "FILE-5: and the slot is freed");
+
+  // The device rejects the open.
+  resetTable();
+  installDevice("bu", 0);
+  g_opResult = -1;
+  psxFileTable()[0].error = 0x2A;
+  expectEq(psxOpen("bu:", 1), -1, "FILE-5: a device refusal fails");
+  expectEq(psxGetErrno(), 0x2A, "FILE-5: errno comes from the block");
+  expectEq(static_cast<long>(psxFileTable()[0].flags), 0, "FILE-5: and the slot is freed");
+
+  // The table is full.
+  resetTable();
+  installDevice("bu", 0);
+  for (int32_t i = 0; i < kPsxFileCount; ++i) {
+    psxFileTable()[i].flags = kPsxFileOpen;
+  }
+  expectEq(psxOpen("bu:", 1), -1, "FILE-5: a full table fails");
+  expectEq(psxGetErrno(), kPsxEMFile, "FILE-5: with EMFILE");
+}
+
+void testCloseFreesEvenWhenTheDeviceFails() {
+  resetTable();
+  installDevice("bu", 0);
+  const int32_t fd = psxOpen("bu:", kPsxFileOpen);
+
+  resetTestFileOps();
+  g_opResult = -1;
+  psxFileTable()[fd].error = 0x11;
+  expectEq(psxClose(fd), -1, "FILE-6: a failed device close reports -1");
+  expectEq(psxGetErrno(), 0x11, "FILE-6: with the block's error");
+  // FILE-6a: the whole point.
+  expectEq(static_cast<long>(psxFileTable()[fd].flags), 0,
+           "FILE-6a: the descriptor is freed anyway");
+  expectEq(static_cast<long>(g_ops[0].op), kOpClose, "FILE-6: through device->close");
+}
+
+void testCloseSucceeds() {
+  resetTable();
+  installDevice("bu", 0);
+  const int32_t fd = psxOpen("bu:", kPsxFileOpen);
+  expectEq(psxClose(fd), fd, "FILE-6: returns the descriptor");
+  expectEq(psxClose(fd), -1, "FILE-6: and closing it again is EBADF");
+  expectEq(psxGetErrno(), kPsxEBadF, "FILE-6: with EBADF");
+}
+
+// -- FILE-7: lseek ---------------------------------------------------------------
+
+void testLseek() {
+  resetTable();
+  installDevice("bu", 0);
+  const int32_t fd = psxOpen("bu:", kPsxFileOpen);
+  resetTestFileOps();
+
+  expectEq(psxLseek(fd, 100, 0), 100, "FILE-7: whence 0 sets");
+  expectEq(psxLseek(fd, 5, 1), 105, "FILE-7: whence 1 adds");
+  // FILE-7a: accepted, and does nothing at all.
+  expectEq(psxLseek(fd, 999, 2), 105, "FILE-7a: whence 2 is a no-op");
+  expectEq(psxFileTable()[fd].position, 105, "FILE-7a: the position is untouched");
+
+  expectEq(psxLseek(fd, 0, 3), -1, "FILE-7: a fourth value is rejected");
+  expectEq(psxGetErrno(), kPsxEInval, "FILE-7: with EINVAL");
+  expectEq(psxFileTable()[fd].error, kPsxEInval, "FILE-7: in the block too");
+
+  expectEq(static_cast<long>(g_opCount), 0, "FILE-7: the device is never consulted");
+}
+
+// -- FILE-8, FILE-9: read and write ----------------------------------------------
+
+void testDirectPathOwnsEverything() {
+  resetTable();
+  installDevice("bu", kPsxDeviceDirect | kPsxDeviceBlock, 0x80);
+  const int32_t fd = psxOpen("bu:", kPsxFileOpen);
+  psxFileTable()[fd].position = 7;
+  resetTestFileOps();
+
+  int dummy = 0;
+  g_opResult = 42;
+  expectEq(psxRead(fd, &dummy, 300), 42, "FILE-8: the device's result");
+  expectEq(static_cast<long>(g_ops[g_opCount - 1].op), kOpRead, "FILE-8: through ->read");
+  expectEq(g_ops[g_opCount - 1].a2, 300, "FILE-8a: the caller's byte count, unscaled");
+  // FILE-8a: none of these is touched, the misaligned position included.
+  expectEq(static_cast<long>(psxFileTable()[fd].buffer), 0, "FILE-8a: buffer untouched");
+  expectEq(psxFileTable()[fd].length, 0, "FILE-8a: length untouched");
+  expectEq(psxFileTable()[fd].position, 7, "FILE-8a: position untouched");
+
+  expectEq(psxWrite(fd, &dummy, 300), 42, "FILE-8: write is the same shape");
+  expectEq(static_cast<long>(g_ops[g_opCount - 1].op), kOpWrite, "FILE-8: through ->write");
+}
+
+void testBufferedPathScalesLengthIntoBlocks() {
+  resetTable();
+  installDevice("bu", kPsxDeviceBlock, 0x80);
+  const int32_t fd = psxOpen("bu:", kPsxFileOpen);
+  resetTestFileOps();
+
+  int dummy = 0;
+  g_opResult = 3;
+  expectEq(psxRead(fd, &dummy, 0x200), 3, "FILE-8: the device's result");
+  expectEq(static_cast<long>(g_ops[g_opCount - 1].op), kOpTransfer,
+           "FILE-8: through ->transfer");
+  expectEq(g_ops[g_opCount - 1].a1, kPsxDeviceRead, "FILE-8: direction 1 for read");
+  // FILE-8b: rewritten in place, in blocks. The caller's byte count is gone.
+  expectEq(psxFileTable()[fd].length, 4, "FILE-8b: 0x200 bytes is 4 blocks of 0x80");
+  expectEq(psxFileTable()[fd].position, 3, "FILE-8: position advanced by the result");
+
+  // Truncating, so a partial trailing block is dropped.
+  psxFileTable()[fd].position = 0;
+  psxRead(fd, &dummy, 0x1FF);
+  expectEq(psxFileTable()[fd].length, 3, "FILE-8b: a partial block is dropped");
+
+  psxFileTable()[fd].position = 0;
+  psxRead(fd, &dummy, 1);
+  expectEq(psxFileTable()[fd].length, 0, "FILE-8b: under one block becomes zero");
+}
+
+void testBufferedPathOnANonBlockDevice() {
+  resetTable();
+  installDevice("tty", kPsxDeviceTty);
+  const int32_t fd = psxOpen("tty:", kPsxFileOpen);
+  resetTestFileOps();
+
+  int dummy = 0;
+  g_opResult = 5;
+  psxWrite(fd, &dummy, 17);
+  expectEq(psxFileTable()[fd].length, 17, "FILE-8: no block scaling without the flag");
+  expectEq(g_ops[g_opCount - 1].a1, kPsxDeviceWrite, "FILE-8: direction 2 for write");
+}
+
+void testMisalignedPositionSetsNoErrno() {
+  resetTable();
+  installDevice("bu", kPsxDeviceBlock, 0x80);
+  const int32_t fd = psxOpen("bu:", kPsxFileOpen);
+  psxFileTable()[fd].position = 1;
+  resetTestFileOps();
+  psxSetErrno(kPsxEInval);
+
+  int dummy = 0;
+  expectEq(psxRead(fd, &dummy, 0x80), -1, "FILE-8: a misaligned position fails");
+  // FILE-8d: the only failure path in either function that leaves the global alone.
+  expectEq(psxGetErrno(), kPsxEInval, "FILE-8d: and errno is untouched");
+}
+
+void testReadBroadcastsFirst() {
+  resetTable();
+  installDevice("bu", 0);
+  const int32_t a = psxOpen("bu:", kPsxFileOpen);
+  const int32_t b = psxOpen("bu:", kPsxFileOpen);
+  // A third block that is in use but without the open bit -- FILE-9a's distinction.
+  psxFileTable()[2].flags = 1;
+  psxFileTable()[2].device = psxFileTable()[a].device;
+  resetTestFileOps();
+
+  int dummy = 0;
+  psxRead(a, &dummy, 1);
+  // Two syncs -- one per OPEN descriptor, this one included -- then the transfer.
+  expectEq(static_cast<long>(g_opCount), 3, "FILE-9: a sync per open descriptor");
+  expectEq(static_cast<long>(g_ops[0].op), kOpIoctl, "FILE-9: through device->ioctl");
+  expectEq(g_ops[0].a1, kPsxIoctlSync, "FILE-9: command 0x6602");
+  expect(g_ops[0].file == &psxFileTable()[a], "FILE-9: the first open descriptor");
+  expect(g_ops[1].file == &psxFileTable()[b], "FILE-9: and the OTHER one too");
+  // FILE-9a: the block with flags == 1 is in use but not open, so it is skipped.
+  expectEq(static_cast<long>(g_ops[2].op), kOpTransfer, "FILE-9a: flags 1 is not open");
+}
+
+// -- FILE-10, FILE-11 -------------------------------------------------------------
+
+void testIoctlHandles6601Itself() {
+  resetTable();
+  installDevice("bu", 0);
+  const int32_t fd = psxOpen("bu:", kPsxFileOpen);
+  resetTestFileOps();
+
+  expectEq(psxIoctl(fd, kPsxIoctlSetFlag4, 1), 1, "FILE-10: 0x6601 returns 1");
+  expectEq(static_cast<long>(psxFileTable()[fd].flags), kPsxFileOpen | 4,
+           "FILE-10: and sets bit 4 of the CONTROL BLOCK's flags");
+  expectEq(psxIoctl(fd, kPsxIoctlSetFlag4, 0), 1, "FILE-10: 0 clears it");
+  expectEq(static_cast<long>(psxFileTable()[fd].flags), kPsxFileOpen, "FILE-10: cleared");
+  expectEq(static_cast<long>(g_opCount), 0, "FILE-10: the device never sees 0x6601");
+}
+
+void testIoctlReturnValuesDoNotNest() {
+  resetTable();
+  installDevice("bu", 0);
+  const int32_t fd = psxOpen("bu:", kPsxFileOpen);
+  resetTestFileOps();
+
+  // FILE-10a: all three are reachable and none of them nests with the others.
+  g_opResult = 0;
+  expectEq(psxIoctl(fd, 0x1234, 0), 1, "FILE-10a: a device success is 1");
+  g_opResult = -1;
+  psxFileTable()[fd].error = 0x7;
+  expectEq(psxIoctl(fd, 0x1234, 0), 0, "FILE-10a: a device failure is 0, not -1");
+  expectEq(psxGetErrno(), 0x7, "FILE-10a: with the block's error");
+  expectEq(psxIoctl(kPsxFileCount, 0x1234, 0), -1, "FILE-10a: a bad descriptor is -1");
+}
+
+void testIsatty() {
+  resetTable();
+  installDevice("tty", kPsxDeviceTty);
+  installDevice("bu", kPsxDeviceBlock);
+
+  const int32_t tty = psxOpen("tty:", kPsxFileOpen);
+  const int32_t bu = psxOpen("bu:", kPsxFileOpen);
+  expectEq(psxIsatty(tty), 1, "FILE-11: the tty flag");
+  expectEq(psxIsatty(bu), 0, "FILE-11: and a block device is not one");
+
+  // FILE-11a: no flags test. A closed-but-in-range descriptor still reaches its stale
+  // device pointer, which is exactly what the reference does.
+  psxFileTable()[tty].flags = 0;
+  expectEq(psxIsatty(tty), 1, "FILE-11a: a closed descriptor still answers");
+
+  expectEq(psxIsatty(kPsxFileCount), 0, "FILE-11: out of range is 0");
+  resetTable();
+  expectEq(psxIsatty(0), 0, "FILE-11a: and a never-opened block is 0, not a fault");
+}
+
 }  // namespace
 
 int main() {
@@ -234,6 +612,26 @@ int main() {
   testGetErrorAcceptsAnyNonZeroFlags();
   testGetErrorRejects();
   testFailedGetErrorDestroysErrno();
+
+  testDeviceLayout();
+  testResolverSplitsDeviceUnitAndRest();
+  testResolverParsesTheUnitInHex();
+  testResolverTakesTheTrailingRun();
+  testResolverWithoutColon();
+  testResolverSkipsSpacesAndRejectsUnknown();
+  testOpenFillsTheBlockAndDispatches();
+  testOpenFailures();
+  testCloseFreesEvenWhenTheDeviceFails();
+  testCloseSucceeds();
+  testLseek();
+  testDirectPathOwnsEverything();
+  testBufferedPathScalesLengthIntoBlocks();
+  testBufferedPathOnANonBlockDevice();
+  testMisalignedPositionSetsNoErrno();
+  testReadBroadcastsFirst();
+  testIoctlHandles6601Itself();
+  testIoctlReturnValuesDoNotNest();
+  testIsatty();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

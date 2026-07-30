@@ -99,10 +99,25 @@ applied per digit. `"bu1f:"` is unit `31`, not an error and not `1`.
 
 ### FILE-4b: The split point comes from the characters, not a fixed length
 
-The digit run is taken from the **end** of the device name. A device registered as `"cd0"`
-could never be opened, because the `0` would always be eaten as a unit number. This is a
-property of the design, not a bug to route around, and a device name must therefore not
-end in a hex digit.
+The digit run is taken from the **end** of the device name, and it has no lower bound. So
+a device name must not end in a hex digit, and a name made **entirely** of them is
+consumed whole — `"cd"` is the number `0xCD`, and `"cd0:"` resolves to an empty device
+name and the unit `0xCD0`. A device called `"cd"` could not be opened by any filename.
+
+`"cdrom"` and `"bu"` are safe because `'m'` and `'u'` are not hex digits, which is
+presumably why the reference's own devices are named as they are.
+
+### FILE-4e: The backwards walk is bounded
+
+The reference's walk has no lower bound at all: given a name of nothing but hex digits it
+reads off the front of its own stack buffer and stops at whatever non-hex byte it finds
+there. Undefined behaviour, and the mirror image of `FILE-4d`'s overrun, so `HEAP-0` says
+do not reproduce it.
+
+Ours stops at the start of the name. The difference is visible only for a name that is
+entirely hex digits, where the reference's unit value depends on stack contents and ours
+is the whole name — and where **both** then fail to match any device, because the name
+left over is empty.
 
 ### FILE-4c: A name without `':'` still resolves
 
@@ -312,7 +327,8 @@ stub reports the condition instead.
 | FILE-3 | Device flags `0x02` tty, `0x04` block, `0x10` direct; `0x01` unestablished. |
 | FILE-4 | `resolveName` splits `device` `unit` `:` `rest`. |
 | FILE-4a | The unit is parsed in hexadecimal. |
-| FILE-4b | The split point is the trailing hex-digit run, so a device name must not end in one. |
+| FILE-4b | The split point is the trailing hex-digit run; an all-hex name is consumed whole. |
+| FILE-4e | That walk is bounded here; the reference's underruns its buffer. |
 | FILE-4c | A name without `':'` resolves with unit `0`. |
 | FILE-4d | The name buffer is bounded; the reference's overrun is UB and is not reproduced. |
 | FILE-5 | `open` allocates, resolves, fills the block, dispatches, then zeroes the position. |

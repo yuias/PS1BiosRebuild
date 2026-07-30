@@ -16,6 +16,7 @@
 //   * errno is never cleared. It holds the last error from any descriptor, so it means
 //     nothing until a call has already reported failure through its return value.
 
+#include <psx/device.hpp>
 #include <psx/event.hpp>  // PsxTargetAddr
 
 #include <stdint.h>
@@ -87,5 +88,58 @@ void psxSetErrno(int32_t value);
 
 // The table itself, for tests and for whatever eventually walks it.
 PsxFileControlBlock* psxFileTable();
+
+// -- The file functions ---------------------------------------------------------------
+//
+// Implements docs/spec/22-file-functions.md. Every one of these ends in a device-supplied
+// entry point, so none of them can succeed until a device exists.
+
+// FILE-4: split "bu00:\FOO" into device "bu", unit 0 and the remainder "\FOO". Returns
+// the remainder, or null when no device matches -- the reference returns -1 for that.
+//
+// FILE-4a: the unit is HEXADECIMAL. FILE-4b: it is the trailing hex-digit run of the
+// name, so a device whose name ends in one can never be opened.
+const char* psxResolveFileName(const char* name, PsxDevice** device, int32_t* unit);
+
+int32_t psxOpen(const char* name, int32_t mode);      // B0(32h)
+int32_t psxLseek(int32_t fd, int32_t offset, int32_t whence);  // B0(33h)
+int32_t psxRead(int32_t fd, void* buffer, int32_t length);     // B0(34h)
+int32_t psxWrite(int32_t fd, const void* buffer, int32_t length);  // B0(35h)
+int32_t psxClose(int32_t fd);                         // B0(36h)
+int32_t psxIoctl(int32_t fd, int32_t cmd, int32_t arg);  // B0(37h)
+int32_t psxIsatty(int32_t fd);                        // B0(39h)
+
+// C0(16h). FILE-9: read and write each call this FIRST, so a transfer on one descriptor
+// sends 0x6602 to the device of every other open one.
+void psxSyncOpenFiles();
+
+// FILE-9a: the only bit-test of the open flag anywhere. Everything else asks whether the
+// whole word is zero (FD-8), and the two must not be unified.
+inline constexpr uint32_t kPsxFileOpen = 0x1000;
+
+// FILE-10: the one command ioctl answers itself, toggling bit 0x04 of the control
+// block's flags -- a different word from the device flag of the same value.
+inline constexpr int32_t kPsxIoctlSetFlag4 = 0x6601;
+// FILE-9: what the broadcast sends. Meaning unestablished; it reaches device->ioctl.
+inline constexpr int32_t kPsxIoctlSync = 0x6602;
+
+// The caller's buffer in the form the control block stores it. The kernel never
+// dereferences it -- it stores it or passes it straight to the device -- so this only
+// has to round-trip. A cast on the target; tests/ substitutes its own.
+PsxTargetAddr psxBufferAddr(const void* buffer);
+
+// FILE-13: the seven dispatches. Bare target addresses out of a caller-supplied struct,
+// which is DLV-7's problem and gets DLV-7's answer.
+int32_t psxInvokeDeviceOpen(PsxTargetAddr op, PsxFileControlBlock* file, const char* name);
+int32_t psxInvokeDeviceTransfer(PsxTargetAddr op, PsxFileControlBlock* file, int32_t dir);
+int32_t psxInvokeDeviceClose(PsxTargetAddr op, PsxFileControlBlock* file);
+int32_t psxInvokeDeviceIoctl(PsxTargetAddr op, PsxFileControlBlock* file, int32_t cmd,
+                             int32_t arg);
+int32_t psxInvokeDeviceReadWrite(PsxTargetAddr op, PsxFileControlBlock* file,
+                                 PsxTargetAddr buffer, int32_t length);
+
+// FILE-8c: a device advertising kPsxDeviceBlock with a zero block size. The target takes
+// a breakpoint exception, which is what the reference's divu guard does. Never returns.
+[[noreturn]] void psxTrapZeroBlockSize();
 
 }  // extern "C"

@@ -53,6 +53,7 @@ add_executable(bios.elf
     src/kernel/defint_shim.cpp
     src/kernel/device_shim.cpp
     src/kernel/table_publish.cpp
+    src/kernel/file_shim.cpp
     src/kernel/kernel_init.cpp
     src/kernel/self_test.cpp
     src/lib/mem.cpp

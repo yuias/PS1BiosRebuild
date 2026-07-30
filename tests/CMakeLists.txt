@@ -96,7 +96,7 @@ add_executable(test_device test_device.cpp device_stub.cpp)
 target_link_libraries(test_device PRIVATE psx_lib)
 target_compile_options(test_device PRIVATE -Wall -Wextra)
 
-add_executable(test_file test_file.cpp)
+add_executable(test_file test_file.cpp file_stub.cpp device_stub.cpp)
 target_link_libraries(test_file PRIVATE psx_lib)
 target_compile_options(test_file PRIVATE -Wall -Wextra)
 

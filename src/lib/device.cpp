@@ -57,6 +57,16 @@ int32_t psxAddDevice(const PsxDevice* device) {
   return 0;
 }
 
+PsxDevice* psxFindDevice(const char* name) {
+  for (auto& slot : g_devices) {
+    if (slot.name != 0 && nameEquals(name, psxDeviceNameText(slot.name))) {
+      return &slot;
+    }
+  }
+  // FILE-12: the reference prints the name and a not-found message here. Deferred.
+  return nullptr;
+}
+
 int32_t psxRemoveDevice(const char* name) {
   for (auto& slot : g_devices) {
     // DEV-5: string comparison, not pointer identity -- a caller may pass a different

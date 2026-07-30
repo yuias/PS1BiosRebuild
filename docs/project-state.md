@@ -13,8 +13,8 @@ is the front door for running. This is the working document.
 | Table | Implemented | Total |
 | --- | --- | --- |
 | A0 | 47 | 192 |
-| B0 | 25 | 94 |
-| C0 | 12 | 30 |
+| B0 | 32 | 94 |
+| C0 | 13 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
 
@@ -49,6 +49,10 @@ is the front door for running. This is the working document.
   six other file functions funnel through, and the shared `errno` word — plus `B0(54h)`
   `_get_errno` and `B0(55h)` `_get_error`. The first group since the string library with
   no target-only part except the publication below.
+- **The file functions** (`docs/spec/22-file-functions.md`): `open`, `lseek`, `read`,
+  `write`, `close`, `ioctl` and `isatty`, plus `C0(16h)`'s sync broadcast and the
+  filename resolver. Every one ends in a device-supplied entry point, so none of them can
+  succeed until a device exists -- but the dispatch itself now runs on a CPU.
 - **The table publications** (`FD-2b`, `DEV-2a`): the file control block and device
   tables are advertised at `0x140`/`0x144` and `0x150`/`0x154`, the same way low memory
   already advertises the TCB and event tables. Write-only — the kernel's own lookups use
@@ -64,9 +68,8 @@ is the front door for running. This is the working document.
 - **Drivers for the non-timer sources.** `C0(0Ch)` reports CD-ROM, controller and the
   rest as events, but nothing configures that hardware or reads it, so no event can
   actually arrive yet.
-- **The file functions themselves** — `B0(32h)`-`B0(37h)` and `B0(39h)`. The table they
-  all use is in place; what is missing is the device descriptor's operation table, which
-  every one of them dispatches through.
+- **Any device at all.** The seven file functions dispatch correctly and nothing answers.
+  A CD-ROM, memory card or tty driver is what turns them from plumbing into function.
 - **stdio and the character functions** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The
   largest remaining block, and behind the file functions in the order.
 - **Everything outside the self-test's chain is still unexecuted.** `runimage.py` proves
@@ -244,6 +247,18 @@ Do not "fix" these; the tests assert them.
 - `WaitEvent` on an enabled callback-mode event spins forever — `DeliverEvent` never marks
   a callback descriptor delivered, and `WaitEvent` does not check `mode`.
 - `longjmp(buf, 0)` returns 0, not 1.
+- `lseek`'s `whence == 2` is accepted and does **nothing** — it reports the current
+  position, not the end of the file, and only a fourth value is an error.
+- `close` frees the descriptor even when the device's close fails, so a failure loses the
+  handle with nothing to retry.
+- `read`/`write` rewrite the control block's length **in blocks**, truncating, and the
+  caller's byte count is not kept anywhere.
+- Every `read` and every `write` first sends `ioctl(_, 0x6602, 0)` to the device of every
+  *other* open descriptor.
+- A filename's unit number is **hexadecimal**, and it is the trailing hex-digit run of the
+  device name — so a device called `"cd"` could not be opened by any filename.
+- `ioctl` returns `-1`, `1` and `0`, which do not nest: `< 0` misses a device failure and
+  `== 0` misses a bad descriptor.
 - A file control block is free when its flags word is **zero** — and `open` assigns its
   `mode` argument straight into that word, so `open(name, 0)` returns a descriptor the
   allocator will immediately hand out again.
@@ -265,7 +280,7 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, and a B0 call made through the vector | anything the self-test does not exercise — every A-function, and every B/C function outside that chain |
+| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, and a file opened, written and closed through a device on both dispatch paths | anything the self-test does not exercise — every A-function, and every B/C function outside that chain |
 
 ### Known gaps
 
@@ -301,37 +316,26 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **`open`/`read`/`write`/`close`, and `lseek`/`ioctl` with them.** The table underneath
-   them is done (`docs/spec/21-file-descriptor-table.md`), and
-   `docs/analysis/23-file-descriptor-table.md` reads each of them far enough to settle
-   the control block's layout and the validation they all repeat.
+1. **A device.** The seven file functions dispatch and nothing answers, so nothing can be
+   opened. A tty is the smallest useful one and needs no hardware analysis beyond the
+   serial port; the memory card (`bu`, `0x80`-byte blocks) and the CD-ROM (`cdrom`,
+   `0x800`) are the ones that make the block path mean something. `docs/analysis/25`
+   records the entry point each has to supply.
 
-   **The device operation table is settled but not written up.** Read from four real
-   descriptors in the reference ROM — the dummy tty, the serial tty, `cdrom` and `bu`:
+   `A0(99h)` `AddDummyTtyDevice` is the cheapest possible start: sixteen copies of a
+   do-nothing stub, which would let `open("tty:")` succeed and give the self-test a
+   device it does not have to invent.
 
-   | Device offset | Entry point |
-   | --- | --- |
-   | `+0x04` | flag word: `0x02` = tty, `0x04` = block device, `0x10` = direct transfer |
-   | `+0x08` | block size — `0x800` for `cdrom`, `0x80` for `bu`, `1` for `tty` |
-   | `+0x0C` | description string (`"CD-ROM"`, `"MEMORY CARD"`, `"CONSOLE"`) |
-   | `+0x14` | `open(fcb)` |
-   | `+0x18` | `transfer(fcb, dir)` — `1` read, `2` write; the buffered path |
-   | `+0x1C` | `close(fcb)` |
-   | `+0x20` | `ioctl(fcb, cmd, arg)` |
-   | `+0x24` / `+0x28` | `read`/`write(fcb, buf, len)` — the direct path |
-   | `+0x2C`-`+0x44` | seven more, unread; the directory API |
+2. **stdio and the character functions** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`, and
+   `printf` with them. `printf` alone unblocks three deferred diagnostics: `B0(49h)`
+   (`DEV-1`), the full-table message (`FD-5a`) and `lseek`/`read`'s (`FILE-12`).
+   Note `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side
+   comes first.
 
-   The name resolver at `0x31E8` is read too: `"bu00:\FOO"` gives device `"bu"`, unit
-   `0` parsed as **hexadecimal**, and the remainder. Control block `+0x04` is that unit
-   number, confirmed by the predicate at `0x33A4` that compares two descriptors' device
-   and unit. Analysis and spec for both are the next thing to write.
-
-   Then the character functions `A0(3Bh)`-`A0(3Fh)`. Note `C0(1Ch)` aliases the A0
-   entries onto the B0 implementations, so the B0 side comes first.
-2. **Drivers for the sources `C0(0Ch)` now reports** — CD-ROM, controller, memory card.
+3. **Drivers for the sources `C0(0Ch)` now reports** — CD-ROM, controller, memory card.
    The interrupt plumbing is done; what is missing is the hardware setup that makes an
    event arrive at all.
-3. **Exercise the A-functions from the self-test.** None of them has ever run on a CPU;
+4. **Exercise the A-functions from the self-test.** None of them has ever run on a CPU;
    the host tests cover their logic but not their ROM residency, their calling convention
    or their table wiring. Self-test step 8 (`SELF-7`) now does exactly this for two
    B-functions and the helper it uses generalises — an A0 version is the same shape with
@@ -365,7 +369,9 @@ Each is recorded at its site too.
 - File control block words `+0x20` and `+0x24`. `+0x04` is closed — it is the unit
   number the filename's device prefix carried.
 - Device flag bit `0x01`, set on both tty descriptors and on neither of `cdrom`/`bu`.
-- Device entry points `+0x2C` through `+0x44`, and `+0x4C`.
+- Device entry points `+0x2C` through `+0x44`, and `+0x4C` — the directory API.
+- What `ioctl`'s `0x6601` control-block flag bit is for, and what `0x6602` asks a device
+  to do that every `read` and `write` has to ask of every open descriptor.
 - The kernel variables at `0x7480`, `0x8644`, `0x890C` and `0x8910`.
 - Whether `open`'s `mode` bits mean anything beyond "non-zero marks the block in use".
 - `0x6AE0`, `0x6AF0` and `0x2FC8` — the diagnostic path the full-table message and

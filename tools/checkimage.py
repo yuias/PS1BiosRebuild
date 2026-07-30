@@ -138,6 +138,14 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     # the stub: each dispatches through a device entry point that is not established yet.
     0x54: ("psxGetErrno", "FD-1"),
     0x55: ("psxGetError", "FD-1"),
+    # docs/spec/22-file-functions.md, FILE-1. B0(38h) exit is not in the group.
+    0x32: ("psxOpen", "FILE-1"),
+    0x33: ("psxLseek", "FILE-1"),
+    0x34: ("psxRead", "FILE-1"),
+    0x35: ("psxWrite", "FILE-1"),
+    0x36: ("psxClose", "FILE-1"),
+    0x37: ("psxIoctl", "FILE-1"),
+    0x39: ("psxIsatty", "FILE-1"),
     # docs/spec/17-wait-and-undeliver.md, WAIT-1.
     0x0A: ("psxWaitEvent", "WAIT-1"),
     0x20: ("psxUnDeliverEvent", "WAIT-1"),
@@ -166,6 +174,8 @@ PINNED_C0_SLOTS: dict[int, tuple[str, str]] = {
     # docs/spec/19-default-interrupts.md, DEFI-1.
     0x0C: ("psxInitDefInt", "DEFI-1"),
     0x0D: ("psxSetIrqAutoAck", "DEFI-1"),
+    # docs/spec/22-file-functions.md, FILE-1.
+    0x16: ("psxSyncOpenFiles", "FILE-1"),
     # docs/spec/12-threads.md, THR-1.
     0x05: ("psxFindFreeThread", "THR-1"),
     # docs/spec/11-event-descriptors.md, EVT-1.
