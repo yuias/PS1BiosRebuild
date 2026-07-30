@@ -150,7 +150,8 @@
 #define PSX_POST_SELFTEST_TIMER 0xE4
 #define PSX_POST_SELFTEST_DELIVERED 0xE5
 #define PSX_POST_SELFTEST_DEFAULT_DELIVERED 0xE6
-#define PSX_POST_SELFTEST_PASSED 0xE7
+#define PSX_POST_SELFTEST_DEVICE 0xE7
+#define PSX_POST_SELFTEST_PASSED 0xE8
 #define PSX_POST_SELFTEST_FAILED 0xEE
 
 /* Distinct high codes so a stall is immediately distinguishable from progress. */

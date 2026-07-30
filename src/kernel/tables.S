@@ -89,7 +89,10 @@ kB0Table:
     .word kernelSetCustomExitFromException   /* B0(19h) */
     Unimplemented 0x06                  /* B0(1Ah)-B0(1Fh) */
     .word psxUnDeliverEvent             /* B0(20h) */
-    Unimplemented 0x35                  /* B0(21h)-B0(55h) */
+    Unimplemented 0x26                  /* B0(21h)-B0(46h) */
+    .word psxAddDevice                  /* B0(47h) */
+    .word psxRemoveDevice               /* B0(48h) */
+    Unimplemented 0x0D                  /* B0(49h)-B0(55h) */
     .word getC0TableAddr                /* B0(56h) */
     .word getB0TableAddr                /* B0(57h) */
     Unimplemented 0x06                  /* B0(58h)-B0(5Dh) */

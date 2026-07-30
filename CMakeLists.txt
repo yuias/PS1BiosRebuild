@@ -51,6 +51,7 @@ add_executable(bios.elf
     src/kernel/interrupt_shim.cpp
     src/kernel/rcnt_shim.cpp
     src/kernel/defint_shim.cpp
+    src/kernel/device_shim.cpp
     src/kernel/kernel_init.cpp
     src/kernel/self_test.cpp
     src/lib/mem.cpp
@@ -67,6 +68,7 @@ add_executable(bios.elf
     src/lib/interrupt.cpp
     src/lib/rcnt.cpp
     src/lib/defint.cpp
+    src/lib/device.cpp
     src/lib/setjmp.S)
 
 target_include_directories(bios.elf PRIVATE include)

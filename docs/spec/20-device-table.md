@@ -103,6 +103,15 @@ Nothing here touches a hardware register or a low-memory address: it is a table 
 structs, a string compare and two indirect calls. The whole group is portable and
 host-tested — the first group in a while with no target-only half.
 
+### DEV-7a: `memcpy` and `strcmp` are done locally
+
+The reference reaches both through the A0 vector (`DEV-8`). Ours does not: for a fixed
+`0x50`-byte aligned copy and an equality test the results are identical, and a local
+version costs no vector round trip. Nothing observable differs.
+
+`flushCache` cannot be treated the same way — it must run uncached from ROM (`SYS-10`), so
+it keeps its accessor and its vector route.
+
 The two indirect calls are the exception. A device's `init` and `deinit` are target
 addresses in the same sense as an event's callback (`DLV-7`), so they go through the same
 kind of accessor, and `tests/` records the calls instead of making them.
@@ -128,5 +137,6 @@ is why `SYS-11b`'s vector route is the faithful fix rather than a workaround.
 | DEV-4a | The pointless `flushCache` is kept — it is observable, not undefined. |
 | DEV-5 | `RemoveDevice` matches by `strcmp`, calls `deinit`, clears only `name`. |
 | DEV-6 | `1` on success, `0` on failure; no other signal. |
-| DEV-7 | Entirely portable; the two indirect calls go through a test-substitutable accessor. |
+| DEV-7 | Portable apart from the cache flush and the two indirect calls. |
+| DEV-7a | `memcpy`/`strcmp` are local; only `flushCache` keeps the vector route. |
 | DEV-8 | ROM helpers are reached through the A0 vector, as `SYS-11b` requires. |

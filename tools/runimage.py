@@ -46,7 +46,8 @@ EXPECTED = [
     (0xE4, "a root counter was configured and unmasked"),
     (0xE5, "a timer interrupt delivered its event and was acknowledged"),
     (0xE6, "the same tick also arrived through the default interrupt node"),
-    (0xE7, "self-test passed"),
+    (0xE7, "a device was added and removed, and its hooks ran"),
+    (0xE8, "self-test passed"),
     (0xFF, "deliberate halt"),
 ]
 

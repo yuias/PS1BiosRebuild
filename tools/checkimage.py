@@ -130,6 +130,10 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     0x06: ("psxResetRCnt", "RCNT-1"),
     # docs/spec/15-deliver-event.md, DLV-1.
     0x07: ("psxDeliverEvent", "DLV-1"),
+    # docs/spec/20-device-table.md, DEV-1. 0x49 (PrintInstalledDevices) stays on the
+    # stub: it needs printf.
+    0x47: ("psxAddDevice", "DEV-1"),
+    0x48: ("psxRemoveDevice", "DEV-1"),
     # docs/spec/17-wait-and-undeliver.md, WAIT-1.
     0x0A: ("psxWaitEvent", "WAIT-1"),
     0x20: ("psxUnDeliverEvent", "WAIT-1"),

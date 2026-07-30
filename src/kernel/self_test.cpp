@@ -12,6 +12,7 @@
 #if defined(PSX_SELF_TEST)
 
 #include <psx/defint.hpp>
+#include <psx/device.hpp>
 #include <psx/event.hpp>
 #include <psx/interrupt.hpp>
 #include <psx/rcnt.hpp>
@@ -47,6 +48,17 @@ constexpr PsxTargetAddr kDummyGp = 0x80020000;
 // SELF-4: generous enough that a working timer always lands well inside it, small enough
 // that a broken one fails in seconds rather than looking like a hang.
 constexpr uint32_t kDeliveryPollLimit = 1u << 20;
+
+// DEV-7's target-only halves: reaching flushCache through the A0 vector, and casting a
+// descriptor's hook into a call. Neither is reachable from tests/.
+uint32_t g_deviceHookRan;
+
+void deviceHook() { g_deviceHookRan = 1; }
+
+// At file scope, not a local: a zero-initialised local of this size makes clang emit a
+// call to memset, which a freestanding build has no libc to supply. BSS is already
+// cleared by the reset path.
+PsxDevice g_device;
 
 [[noreturn]] void fail() {
   postCode(PSX_POST_SELFTEST_FAILED);
@@ -134,6 +146,24 @@ void runSelfTest() {
         fail();
       }
       postCode(PSX_POST_SELFTEST_DEFAULT_DELIVERED);
+
+      // 7. The device table. Proves psxDeviceFlushCache actually reaches A0(44h) --
+      // a wrong vector number faults rather than failing -- and that a descriptor's
+      // hook can be called from a bare address (DEV-4, DEV-7).
+      g_device.name = reinterpret_cast<PsxTargetAddr>("selftest");
+      g_device.init = reinterpret_cast<PsxTargetAddr>(&deviceHook);
+      g_device.deinit = reinterpret_cast<PsxTargetAddr>(&deviceHook);
+      g_deviceHookRan = 0;
+      if (psxAddDevice(&g_device) != 1 || g_deviceHookRan == 0) {
+        fail();
+      }
+      // DEV-5: matched by text, from a different buffer than the one registered.
+      g_deviceHookRan = 0;
+      if (psxRemoveDevice("selftest") != 1 || g_deviceHookRan == 0) {
+        fail();
+      }
+      postCode(PSX_POST_SELFTEST_DEVICE);
+
       postCode(PSX_POST_SELFTEST_PASSED);
       return;
     }

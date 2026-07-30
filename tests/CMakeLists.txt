@@ -42,7 +42,8 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/syscall.cpp"
     "${PSX_ROOT}/src/lib/interrupt.cpp"
     "${PSX_ROOT}/src/lib/rcnt.cpp"
-    "${PSX_ROOT}/src/lib/defint.cpp")
+    "${PSX_ROOT}/src/lib/defint.cpp"
+    "${PSX_ROOT}/src/lib/device.cpp")
 target_include_directories(psx_lib PUBLIC "${PSX_ROOT}/include")
 target_compile_options(psx_lib PRIVATE -Wall -Wextra)
 
@@ -90,6 +91,10 @@ add_executable(test_interrupt test_interrupt.cpp)
 target_link_libraries(test_interrupt PRIVATE psx_lib)
 target_compile_options(test_interrupt PRIVATE -Wall -Wextra)
 
+add_executable(test_device test_device.cpp device_stub.cpp)
+target_link_libraries(test_device PRIVATE psx_lib)
+target_compile_options(test_device PRIVATE -Wall -Wextra)
+
 add_executable(test_defint test_defint.cpp)
 target_link_libraries(test_defint PRIVATE psx_lib)
 target_compile_options(test_defint PRIVATE -Wall -Wextra)
@@ -110,3 +115,4 @@ add_test(NAME syscall COMMAND test_syscall)
 add_test(NAME interrupt COMMAND test_interrupt)
 add_test(NAME rcnt COMMAND test_rcnt)
 add_test(NAME defint COMMAND test_defint)
+add_test(NAME device COMMAND test_device)
