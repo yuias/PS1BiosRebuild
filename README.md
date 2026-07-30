@@ -1,0 +1,123 @@
+# PS1BiosRebuild
+
+A reimplementation of the PlayStation (PSX) BIOS, written from a specification
+derived by analysing retail ROM images. The target is a 512 KiB image that an
+emulator accepts in place of a retail BIOS.
+
+Status: **boot path and syscall dispatch implemented and verified; BIOS function
+bodies not written.**
+
+## Requirements
+
+| Tool | Version used |
+| --- | --- |
+| clang / LLVM | 22 (`clang-22`, `ld.lld-22`, `llvm-objcopy-22`) |
+| CMake | 3.28+ |
+| Ninja | any |
+| Python | 3.11+ (analysis tooling only) |
+
+LLVM 22 is not a hard floor, but the MIPS-I backend is marked experimental and
+its behaviour around load-delay-slot scheduling has changed between releases, so
+pinning a known-good version is worthwhile.
+
+If `ninja` is missing:
+
+```sh
+sudo apt install ninja-build
+```
+
+## Build
+
+```sh
+cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mipsel-psx.cmake
+cmake --build build
+```
+
+Produces `build/bios.bin`, exactly 524288 bytes.
+
+The build enforces the specifications, so a change that breaks one fails the
+build rather than producing a subtly wrong ROM:
+
+- `src/link/bios.ld` asserts the ABI-fixed addresses — reset stub size, kernel
+  base, jump table locations, A0 table extent, version banner placement.
+- `tools/checkimage.py` runs post-build and checks what the link script cannot
+  see: table contents (no null slots), dispatcher instruction encodings, and that
+  `flushCache` is ROM-resident.
+
+## Tooling
+
+Reference images go in `assets/` (gitignored — see
+[`docs/clean-room-policy.md`](docs/clean-room-policy.md)).
+
+| Tool | Purpose |
+| --- | --- |
+| `tools/romdis.py` | Disassemble a raw image, or a slice of one, at a chosen run-time address. |
+| `tools/findtables.py` | Locate jump tables by scanning for runs of pointer-like words. |
+| `tools/dumpvectors.py` | Dump and diff the A0/B0/C0 tables. Discovers all addresses from the image itself. |
+| `tools/checkimage.py` | Check a built image against `docs/spec/`. |
+
+```sh
+# whole ROM at its reset address
+python3 tools/romdis.py assets/SCPH-7000.bin
+
+# the kernel, which runs from 0x500 rather than where it is stored
+python3 tools/romdis.py assets/SCPH-7000.bin --slice 0x10000 0x8BF0 --vma 0x500 \
+    --range 0x5c4 0x620
+
+# what the syscall layout actually is, per image
+python3 tools/dumpvectors.py assets/SCPH-7000.bin --layout
+python3 tools/dumpvectors.py assets/SCPH-1000.bin --compare assets/SCPH-7000.bin
+```
+
+`romdis.py` works on `build/bios.bin` too, which is how the implementation is
+compared against the reference.
+
+## Layout
+
+```
+assets/                 reference ROM images (not committed)
+cmake/                  toolchain file, build-time checks
+docs/analysis/          observations from the reference images, with repro commands
+docs/spec/              behavioural specifications - the input to src/
+docs/clean-room-policy.md
+include/psx/            hardware definitions shared by C++ and assembly
+src/boot/               reset vector and early init (ROM-resident)
+src/kernel/             kernel, relocated to RAM at boot
+src/link/bios.ld        ROM/RAM split, section placement, size assertions
+tools/                  host-side analysis tooling
+```
+
+## Target notes
+
+The PSX CPU is an R3000A: MIPS-I only, no FPU, GTE on COP2, and no load-delay
+interlock. Three consequences shape the build flags in
+`cmake/toolchain-mipsel-psx.cmake`:
+
+- `-march=mips1` - anything higher emits instructions the CPU treats as
+  reserved.
+- `-mno-check-zero-division` - LLVM otherwise emits `teq`, which is MIPS-II.
+- `-G0` and `-mno-abicalls` - no `$gp`-relative addressing and no GOT, because
+  nothing sets `$gp` up for us.
+
+Linking goes through `ld.lld` directly rather than the clang driver: for
+`mipsel-none-elf` the driver delegates to the host gcc, which then fails on MIPS
+objects.
+
+## Documentation index
+
+- [`docs/analysis/01-rom-layout.md`](docs/analysis/01-rom-layout.md) - 512 KiB
+  map of the three reference images, per-model differences.
+- [`docs/analysis/02-boot-sequence.md`](docs/analysis/02-boot-sequence.md) -
+  annotated reset path.
+- [`docs/analysis/03-syscall-tables.md`](docs/analysis/03-syscall-tables.md) -
+  the A0/B0/C0 dispatch mechanism, table geometry, and per-model differences.
+- [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
+  requirements, `BOOT-1` through `BOOT-11`.
+- [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
+  requirements, `SYS-1` through `SYS-10`.
+- [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
+  enforced, and why the "clean room" label is not yet accurate.
+
+## License
+
+Not yet chosen.
