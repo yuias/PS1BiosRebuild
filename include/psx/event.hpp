@@ -84,6 +84,19 @@ int32_t psxDisableEvent(int32_t handle);
 // func called. A broadcast, not a lookup -- there is no early exit and no return value.
 void psxDeliverEvent(int32_t class_, int32_t spec);
 
+// B0(0Ah). Consumes a delivery, blocking until there is one. Returns 1 once consumed, or
+// 0 immediately if the descriptor is free or disabled.
+//
+// "Blocking" is a spin on the status word, not a scheduler call, so only an interrupt
+// taken on this thread can end it (WAIT-4). Two ways to hang forever, both faithful:
+// nothing enabled to raise an interrupt, or a kPsxEventModeCallback descriptor, which
+// psxDeliverEvent never marks delivered.
+int32_t psxWaitEvent(int32_t handle);
+
+// B0(20h). Cancels an unconsumed delivery on every kPsxEventModeNoCallback descriptor
+// matching class_ and spec -- psxDeliverEvent's walk with the test and store inverted.
+void psxUnDeliverEvent(int32_t class_, int32_t spec);
+
 // Resolves the table out of low memory. Defined per-configuration, as with
 // psxExcChainTable -- see EVT-8.
 PsxEventDescriptor* psxEventTable();

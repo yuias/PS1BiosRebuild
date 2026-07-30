@@ -13,7 +13,7 @@ document.
 | Table | Implemented | Total |
 | --- | --- | --- |
 | A0 | 47 | 192 |
-| B0 | 19 | 94 |
+| B0 | 21 | 94 |
 | C0 | 10 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
@@ -36,15 +36,14 @@ document.
   what makes a timer startable at all — `C0(00h)` masks everything and never re-enables it.
 - **Events and threads**: descriptors and TCBs can be allocated, released and have their
   state changed.
-- **Event delivery**: `DeliverEvent` broadcasts to every matching enabled descriptor,
-  either marking it or calling its callback. The syscall fault path and all four interrupt
-  nodes now notify for real, so a timer tick is observable — by callback immediately, or
-  by polling `TestEvent`.
+- **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
+  matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
+  blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
+  and all four interrupt nodes notify for real, so a timer tick is observable — by
+  callback, by polling `TestEvent`, or by blocking in `WaitEvent`.
 
 ### Not working
 
-- **`WaitEvent` (`B0(0Ah)`)** — the last piece needed before a caller can block on a
-  delivery instead of polling for one.
 - **Interrupt sources other than the timers and VBLANK** — controller, CD-ROM, memory card
   have no nodes at all.
 - **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The largest
@@ -81,7 +80,7 @@ implementation and tests.
 | ID | Convention |
 | --- | --- |
 | `HEAP-0` | Reproduce defects whose effect is an **observable result**; do not reproduce defects whose effect is **undefined behaviour**. Stated in `docs/spec/06-heap-and-random.md` and used everywhere since. |
-| `JMP-6`, `EXC-9` | Assembly groups cannot be host-tested, so `checkimage.py` decodes the built image instead — register save offsets, `rfe` placement, `jmp_buf` layout. |
+| `JMP-6`, `EXC-9`, `WAIT-3a` | What `tests/` cannot reach, `checkimage.py` decodes out of the built image instead — register save offsets, `rfe` placement, `jmp_buf` layout, and that `WaitEvent`'s spin still contains a load. |
 | `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8`, `DLV-7`, `RCNT-10` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
 
 ### Layout
@@ -189,6 +188,8 @@ Do not "fix" these; the tests assert them.
   check's branch delay slot, so it happens before the check that decides the result.
 - `StopRCnt` has no range check and always returns 1, so it is not `StartRCnt`'s mirror.
 - `SetRCnt`'s `mode` bit `0x0001` acts when **clear**, so `mode = 0` is not "no options".
+- `WaitEvent` on an enabled callback-mode event spins forever — `DeliverEvent` never marks
+  a callback descriptor delivered, and `WaitEvent` does not check `mode`.
 - `longjmp(buf, 0)` returns 0, not 1.
 
 ---
@@ -220,23 +221,21 @@ Three layers, none of which is complete:
   both unverified until something runs the image.
 - **No emulator has ever run the image.** The first run should assert, in order: the POST
   register reaches `0x06`, `OpenTh` succeeds, a `syscall` returns, a timer tick is
-  acknowledged, and an event opened on `0xF2000000`/spec `2` sees that tick.
+  acknowledged, and an event opened on `0xF2000000`/spec `2` sees that tick. The last one
+  is now reachable in a single sequence: `OpenEvent`, `EnableEvent`, `SetRCnt`,
+  `StartRCnt`, `WaitEvent`.
 
 ---
 
 ## 5. Next steps, in order
 
-1. **`WaitEvent` (`B0(0Ah)`, kernel `0x1E44`)** — a spin on the descriptor's status rather
-   than a scheduler interaction, so it is smaller than its placement with the thread layer
-   suggests. Take `UnDeliverEvent` (`B0(20h)`, `0x1C5C`) with it: it is `DeliverEvent`'s
-   walk with the status test and store inverted, so the two share everything but four
-   instructions.
+1. **The emulator harness** — PCSX-Redux first, for its GDB server. `README.md` has the
+   Windows notes. Promoted to first: the timer → interrupt → event chain is now complete
+   end to end, and everything below adds more code on top of a base nothing has ever
+   executed.
 2. **The remaining interrupt sources** — controller, CD-ROM, memory card.
 3. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. Note
    `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes first.
-4. **The emulator harness** — PCSX-Redux first, for its GDB server. `README.md` has the
-   Windows notes. Worth pulling forward: with the root counters in, the timer →
-   interrupt → event chain is complete, so there is finally an end-to-end thing to watch.
 
 ### Deferred by choice
 
@@ -259,10 +258,9 @@ Each is recorded at its site too.
 - Why the GTE `EPC` fixup exists (`EXC-4`). The behaviour is certain; the stated reason is
   an inference.
 - `TCB + 0x04`. `OpenTh` writes `0x1000`; nothing analysed reads it.
-- Event descriptor reserved words `+0x14`/`+0x18`. Narrowed, not closed: no function in
-  the event group addresses either word — `DeliverEvent` and `WaitEvent` included — so the
-  earlier guess that they held delivery state is wrong (`DLV-6`). Why the descriptor is
-  `0x1C` bytes rather than `0x14` is unestablished.
+- Event descriptor reserved words `+0x14`/`+0x18`. Narrowed, not closed: every function in
+  the event group is now read, and none addresses either word (`DLV-6`). Why the
+  descriptor is `0x1C` bytes rather than `0x14` is unestablished.
 - Event class `0xF0000010`'s name.
 - What `SetRCnt`'s three `mode` argument bits mean. The mapping onto the counter's mode
   register is exact and tested (`RCNT-4a`); what the resulting hardware bits do is not

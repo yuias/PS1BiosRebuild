@@ -130,6 +130,9 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     0x06: ("psxResetRCnt", "RCNT-1"),
     # docs/spec/15-deliver-event.md, DLV-1.
     0x07: ("psxDeliverEvent", "DLV-1"),
+    # docs/spec/17-wait-and-undeliver.md, WAIT-1.
+    0x0A: ("psxWaitEvent", "WAIT-1"),
+    0x20: ("psxUnDeliverEvent", "WAIT-1"),
     # docs/spec/11-event-descriptors.md, EVT-1.
     0x08: ("psxOpenEvent", "EVT-1"),
     0x09: ("psxCloseEvent", "EVT-1"),
@@ -524,6 +527,49 @@ def checkExceptionEntry(rom: Rom) -> None:
           f"`rfe` is not in the delay slot of the return (got {rfe_word:#010x})")
 
 
+def checkWaitEventSpins(rom: Rom) -> None:
+    """WAIT-3a: every loop in psxWaitEvent must contain a load.
+
+    The spin is ended only by an interrupt writing the descriptor's status, so nothing in
+    tests/ can reach it -- the same position setjmp and the exception entry are in, and
+    the same answer: decode the built image instead (JMP-6, EXC-9).
+
+    A hoisted status read is the failure this exists for, and it leaves a loop body with
+    no memory access in it at all, which is mechanical to spot.
+    """
+    addr = rom.symbols.get("psxWaitEvent")
+    size = rom.symbols_size.get("psxWaitEvent")
+    if addr is None or not size:
+        check(False, "WAIT-3a", "psxWaitEvent is missing or has no size information")
+        return
+
+    words = [rom.kernelWord(addr + off) for off in range(0, size, 4)]
+
+    LOADS = {0x20, 0x21, 0x23, 0x24, 0x25}      # lb, lh, lw, lbu, lhu
+    # I-type conditional branches, plus REGIMM (bltz/bgez), all with a 16-bit word offset
+    # relative to the delay slot. A backward `j` would not be a compiler-emitted loop here.
+    BRANCHES = {0x01, 0x04, 0x05, 0x06, 0x07}
+
+    loops = 0
+    for index, word in enumerate(words):
+        if (word >> 26) not in BRANCHES:
+            continue
+        offset = word & 0xFFFF
+        if offset < 0x8000:                     # forward branch or self
+            continue
+        target = index + 1 + (offset - 0x10000)
+        if target < 0:
+            continue
+        loops += 1
+        # The delay slot executes as part of the loop, so it counts as body.
+        body = words[target:index + 2]
+        check(any((w >> 26) in LOADS for w in body), "WAIT-3a",
+              f"psxWaitEvent loops at +{target * 4:#x} with no load in the body -- "
+              f"the status read has been hoisted and the spin cannot terminate")
+
+    check(loops > 0, "WAIT-3a", "psxWaitEvent contains no loop at all")
+
+
 def checkFlushCacheIsUncached(rom: Rom) -> None:
     # A cache-invalidating routine cannot run from a cached address. ROM is kseg1
     # and never cached, so requiring it to live there is the check.
@@ -550,6 +596,7 @@ def main() -> int:
     checkTables(rom)
     checkSetjmpLayout(rom)
     checkExceptionEntry(rom)
+    checkWaitEventSpins(rom)
     checkFlushCacheIsUncached(rom)
 
     if failures:

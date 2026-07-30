@@ -394,6 +394,114 @@ void testDeliverRespectsTableSize() {
            "DLV-2: an empty table delivers nothing");
 }
 
+// -- WAIT-2: WaitEvent's non-blocking cases --------------------------------------
+//
+// Only these are reachable. An enabled descriptor makes psxWaitEvent spin until an
+// interrupt delivers to it, which nothing here can do -- WAIT-3a covers the loop by
+// decoding the built image instead. Do not call psxWaitEvent on an enabled descriptor.
+
+void testWaitEventAlreadyDelivered() {
+  resetTestEvents();
+
+  const int32_t handle = openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);
+  psxDeliverEvent(7, 3);
+
+  expectEq(psxWaitEvent(handle), 1,
+           "WAIT-2: a delivered event returns 1 without waiting");
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
+           "WAIT-2: ...and is consumed, exactly as TestEvent does");
+  expectEq(psxTestEvent(handle), 0, "WAIT-2: ...so TestEvent no longer sees it");
+}
+
+void testWaitEventRefusesUnwaitable() {
+  resetTestEvents();
+
+  const int32_t handle = psxOpenEvent(7, 3, kPsxEventModeNoCallback, kCallback);
+  // Disabled: OpenEvent leaves it that way (EVT-4).
+  expectEq(psxWaitEvent(handle), 0,
+           "WAIT-2: a disabled descriptor returns 0 rather than blocking");
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventDisabled,
+           "WAIT-2: ...and is left alone");
+
+  psxCloseEvent(handle);
+  expectEq(psxWaitEvent(handle), 0, "WAIT-2: a free descriptor returns 0 too");
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventFree,
+           "WAIT-2: ...and stays free");
+}
+
+// -- WAIT-6: UnDeliverEvent ---------------------------------------------------------
+
+void testUnDeliverEventCancels() {
+  resetTestEvents();
+
+  openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);
+  psxDeliverEvent(7, 3);
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventDelivered,
+           "delivered first");
+
+  psxUnDeliverEvent(7, 3);
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
+           "WAIT-6: the unconsumed delivery is cancelled");
+  expectEq(psxTestEvent(0), 0, "WAIT-6: ...so nothing is left to consume");
+}
+
+void testUnDeliverEventNeedsDelivered() {
+  resetTestEvents();
+
+  openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);   // enabled, not delivered
+  psxOpenEvent(7, 3, kPsxEventModeNoCallback, kCallback);  // disabled
+
+  psxUnDeliverEvent(7, 3);
+
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
+           "WAIT-6: an enabled descriptor is not touched");
+  expectEq(static_cast<long>(g_testEvents[1].status), kPsxEventDisabled,
+           "WAIT-6: nor a disabled one");
+}
+
+void testUnDeliverEventNeedsClassSpecAndMode() {
+  resetTestEvents();
+
+  openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);
+  psxDeliverEvent(7, 3);
+
+  psxUnDeliverEvent(7, 4);
+  psxUnDeliverEvent(8, 3);
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventDelivered,
+           "WAIT-6: class and spec must both match");
+
+  // The mode test is redundant -- DeliverEvent never leaves a callback-mode descriptor
+  // delivered -- so it takes a hand-set state to reach it at all.
+  g_testEvents[0].mode = kPsxEventModeCallback;
+  psxUnDeliverEvent(7, 3);
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventDelivered,
+           "WAIT-6: a mode other than 0x2000 is skipped");
+
+  g_testEvents[0].mode = kPsxEventModeNoCallback;
+  psxUnDeliverEvent(7, 3);
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
+           "WAIT-6: ...and cancelled once the mode matches");
+}
+
+void testUnDeliverEventIsBroadcast() {
+  resetTestEvents();
+
+  openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);
+  openEnabled(7, 3, kPsxEventModeNoCallback, kCallback);
+  openEnabled(7, 9, kPsxEventModeNoCallback, kCallback);
+  psxDeliverEvent(7, 3);
+  psxDeliverEvent(7, 9);
+
+  psxUnDeliverEvent(7, 3);
+
+  expectEq(static_cast<long>(g_testEvents[0].status), kPsxEventEnabled,
+           "WAIT-6: every match is cancelled, not just the first");
+  expectEq(static_cast<long>(g_testEvents[1].status), kPsxEventEnabled,
+           "WAIT-6: ...including the second");
+  expectEq(static_cast<long>(g_testEvents[2].status), kPsxEventDelivered,
+           "WAIT-6: a non-matching delivery survives");
+}
+
 }  // namespace
 
 int main() {
@@ -420,6 +528,13 @@ int main() {
   testDeliverIsBroadcast();
   testDeliverLeavesReservedWords();
   testDeliverRespectsTableSize();
+
+  testWaitEventAlreadyDelivered();
+  testWaitEventRefusesUnwaitable();
+  testUnDeliverEventCancels();
+  testUnDeliverEventNeedsDelivered();
+  testUnDeliverEventNeedsClassSpecAndMode();
+  testUnDeliverEventIsBroadcast();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

@@ -53,7 +53,9 @@ image instead and requires that every backward branch inside `psxWaitEvent` has 
 between its target and itself.
 
 That is a weaker statement than "the spin re-reads the status", but it is the property
-that actually fails — a hoisted load leaves a loop with no memory access in it at all.
+that actually fails. Confirmed by dropping the `volatile` and rebuilding: the compiler
+does not merely hoist the load, it **deletes the loop entirely** — the enabled case
+collapses into an immediate `return 0` — and the check catches it as "no loop at all".
 
 ## WAIT-4: Blocking is spinning, and it can hang
 

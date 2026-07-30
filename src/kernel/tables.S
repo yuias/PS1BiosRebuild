@@ -73,7 +73,7 @@ kB0Table:
     .word psxDeliverEvent               /* B0(07h) */
     .word psxOpenEvent                  /* B0(08h) */
     .word psxCloseEvent                 /* B0(09h) */
-    Unimplemented 0x01                  /* B0(0Ah) WaitEvent: needs the thread layer */
+    .word psxWaitEvent                  /* B0(0Ah) */
     .word psxTestEvent                  /* B0(0Bh) */
     .word psxEnableEvent                /* B0(0Ch) */
     .word psxDisableEvent               /* B0(0Dh) */
@@ -84,7 +84,9 @@ kB0Table:
     .word kernelReturnFromException      /* B0(17h) */
     .word kernelSetDefaultExitFromException  /* B0(18h) */
     .word kernelSetCustomExitFromException   /* B0(19h) */
-    Unimplemented 0x3C                  /* B0(1Ah)-B0(55h) */
+    Unimplemented 0x06                  /* B0(1Ah)-B0(1Fh) */
+    .word psxUnDeliverEvent             /* B0(20h) */
+    Unimplemented 0x35                  /* B0(21h)-B0(55h) */
     .word getC0TableAddr                /* B0(56h) */
     .word getB0TableAddr                /* B0(57h) */
     Unimplemented 0x06                  /* B0(58h)-B0(5Dh) */

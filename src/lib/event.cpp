@@ -68,6 +68,53 @@ void psxDeliverEvent(int32_t class_, int32_t spec) {
   }
 }
 
+int32_t psxWaitEvent(int32_t handle) {
+  PsxEventDescriptor* d = descriptorFor(handle);
+  // WAIT-3: every read goes through volatile. The loop below can only be ended by an
+  // interrupt writing this word, so a load hoisted out of it would spin forever -- and
+  // nothing in tests/ can catch that, which is why WAIT-3a decodes the built image.
+  volatile uint32_t* status = &d->status;
+
+  if (*status != kPsxEventDelivered) {
+    // WAIT-2: free and disabled return 0 instead of blocking. Neither can ever be
+    // delivered to, so waiting on one would be a guaranteed hang.
+    if (*status != kPsxEventEnabled) {
+      return 0;
+    }
+    // WAIT-4: a spin, not a scheduler call -- an interrupt is taken on this thread, a
+    // verifier calls psxDeliverEvent, and ReturnFromException resumes here.
+    // WAIT-5: mode is not checked, so an enabled callback-mode descriptor never leaves
+    // this loop. Reproduced: checking it would return where the console hangs.
+    while (*status != kPsxEventDelivered) {
+    }
+  }
+
+  // The same consume step as psxTestEvent.
+  *status = kPsxEventEnabled;
+  return 1;
+}
+
+void psxUnDeliverEvent(int32_t class_, int32_t spec) {
+  const uint32_t count = descriptorCount();
+  PsxEventDescriptor* table = psxEventTable();
+
+  // WAIT-6: psxDeliverEvent's walk with the status test and the store inverted, so it is
+  // a broadcast with no early exit for the same reasons (DLV-5).
+  for (uint32_t i = 0; i < count; ++i) {
+    PsxEventDescriptor* d = &table[i];
+    if (d->status != kPsxEventDelivered || d->class_ != class_ || d->spec != spec) {
+      continue;
+    }
+    // Redundant -- psxDeliverEvent never puts a callback-mode descriptor into the
+    // delivered state -- but the reference tests it, so it is not a second meaning for
+    // the field and is kept rather than reasoned away.
+    if (d->mode != kPsxEventModeNoCallback) {
+      continue;
+    }
+    d->status = kPsxEventEnabled;
+  }
+}
+
 int32_t psxOpenEvent(int32_t class_, int32_t spec, int32_t mode,
                      PsxTargetAddr func) {
   const int32_t index = psxFindFreeEvent();
