@@ -41,8 +41,24 @@ build rather than producing a subtly wrong ROM:
 - `src/link/bios.ld` asserts the ABI-fixed addresses — reset stub size, kernel
   base, jump table locations, A0 table extent, version banner placement.
 - `tools/checkimage.py` runs post-build and checks what the link script cannot
-  see: table contents (no null slots), dispatcher instruction encodings, and that
-  `flushCache` is ROM-resident.
+  see: table contents (no null slots), dispatcher instruction encodings, which
+  function occupies each pinned syscall slot, and ROM-residency where it matters.
+
+## Tests
+
+Parts of the BIOS are pure functions with no hardware access. Those are built and
+run natively, so they do not have to wait for an emulator:
+
+```sh
+cmake -B build-tests tests -G Ninja
+cmake --build build-tests
+ctest --test-dir build-tests --output-on-failure
+```
+
+This is a separate CMake project because the main one is configured with a
+toolchain file that cross-compiles for mipsel; a single configure cannot produce
+both a ROM image and a host executable. The shared sources under `src/lib/` build
+in both, with `<psx/rom_section.hpp>` collapsing to a no-op off-target.
 
 ## Building on Windows
 
@@ -144,8 +160,12 @@ objects.
   kernel by address to calling it through the ABI.
 - [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
   requirements, `BOOT-1` through `BOOT-13`.
+- [`docs/analysis/05-memory-primitives.md`](docs/analysis/05-memory-primitives.md) -
+  `A0(27h)`-`A0(2Eh)`, including where they deviate from standard C.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
   requirements, `SYS-1` through `SYS-10`.
+- [`docs/spec/03-memory-primitives.md`](docs/spec/03-memory-primitives.md) -
+  memory primitive requirements, `MEM-1` through `MEM-8`.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
