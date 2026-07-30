@@ -4,9 +4,9 @@ A reimplementation of the PlayStation (PSX) BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
-Status: **boot path and syscall dispatch working; 45 of 192 A0 functions
+Status: **boot path and syscall dispatch working; 47 of 192 A0 functions
 implemented** — memory primitives, string functions, character classes, numeric
-conversion, the heap allocator, `rand`, and sorting/searching. The kernel itself, the exception and
+conversion, the heap allocator, `rand`, sorting/searching, and `setjmp`/`longjmp`. The kernel itself, the exception and
 event model, and the drivers are not started. Nothing has been run in an emulator
 yet: verification so far is static analysis plus host-native unit tests.
 
@@ -45,7 +45,8 @@ build rather than producing a subtly wrong ROM:
   base, jump table locations, A0 table extent, version banner placement.
 - `tools/checkimage.py` runs post-build and checks what the link script cannot
   see: table contents (no null slots), dispatcher instruction encodings, which
-  function occupies each pinned syscall slot, and ROM-residency where it matters.
+  function occupies each pinned syscall slot, ROM-residency where it matters, and
+  the `jmp_buf` layout decoded straight out of the image.
 
 ## Tests
 
@@ -62,6 +63,10 @@ This is a separate CMake project because the main one is configured with a
 toolchain file that cross-compiles for mipsel; a single configure cannot produce
 both a ROM image and a host executable. The shared sources under `src/lib/` build
 in both, with `<psx/rom_section.hpp>` collapsing to a no-op off-target.
+
+`src/lib/setjmp.S` is the exception: it is assembly, so the host cannot build it.
+Groups like that are verified statically by `tools/checkimage.py` until the emulator
+harness exists.
 
 ## Building on Windows
 
@@ -177,6 +182,8 @@ objects.
 - [`docs/analysis/09-sort-and-search.md`](docs/analysis/09-sort-and-search.md) -
   `qsort`'s partition scheme and heap dependency, and why the reference `bsearch`
   is not a binary search.
+- [`docs/analysis/10-setjmp-longjmp.md`](docs/analysis/10-setjmp-longjmp.md) - the
+  `jmp_buf` layout, and what the reference does not save.
 - [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
   requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
@@ -192,6 +199,8 @@ objects.
   defects the project reproduces and which it does not.
 - [`docs/spec/07-sort-and-search.md`](docs/spec/07-sort-and-search.md) - sorting and
   searching requirements, `SORT-1` through `SORT-7`.
+- [`docs/spec/08-setjmp-longjmp.md`](docs/spec/08-setjmp-longjmp.md) - non-local jump
+  requirements, `JMP-1` through `JMP-6`. First group that cannot be host-tested.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
