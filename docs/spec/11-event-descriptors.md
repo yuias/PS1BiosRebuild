@@ -1,8 +1,8 @@
 # Specification: Event Descriptors
 
 Derived from `docs/analysis/13-event-descriptors.md`. Covers allocating, releasing and
-changing the state of a descriptor. `DeliverEvent` and `WaitEvent` are specified with
-the thread layer, which they depend on.
+changing the state of a descriptor. `DeliverEvent` is `docs/spec/15-deliver-event.md`;
+`WaitEvent` is specified with the thread layer.
 
 ## EVT-1: Slots
 
@@ -39,12 +39,16 @@ trailing partial descriptor is unreachable, not rounded up into existence.
 | `0x08` | spec |
 | `0x0C` | mode |
 | `0x10` | func |
-| `0x14` | reserved for `DeliverEvent`/`WaitEvent` |
-| `0x18` | reserved for `DeliverEvent`/`WaitEvent` |
+| `0x14` | reserved — unaccounted for, see `DLV-6` |
+| `0x18` | reserved — unaccounted for, see `DLV-6` |
 
 Observable — software indexes the table directly — so both the size and the offsets are
 fixed. The two reserved words must be left alone by everything in this group; they are
 not cleared on open or close, and a reused descriptor inherits them.
+
+These were presumed to be `DeliverEvent`/`WaitEvent` state. They are not: no function in
+the event group addresses either word (`docs/analysis/17-deliver-event.md`). Why the
+descriptor is `0x1C` bytes rather than `0x14` is still unestablished.
 
 ## EVT-4: Status encoding
 

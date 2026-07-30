@@ -100,16 +100,17 @@ Reproduced as observed. It reads as a hook for a caller that wants to acknowledg
 itself rather than as an on/off switch, but that reading is not established, so the
 behaviour is copied rather than rationalised.
 
-## IRQ-7: `DeliverEvent` is not available yet
+## IRQ-7: The delivery
 
-`B0(07h)` is not implemented, so the delivery step is currently dropped, exactly as in the
-syscall handler's fault path (`SYSC-8`).
+`B0(07h)` is `docs/spec/15-deliver-event.md`. The verifier delivers before it returns 1,
+and therefore before the handler acknowledges `I_STAT` — see `DLV-8`.
 
-Registering the nodes is still worth doing without it, and this is the reason: the
-acknowledge is what stops an enabled interrupt from re-firing immediately. With these nodes
-a machine with a timer running keeps executing; without them it wedges on the first tick.
+The two halves are independent and were built in that order on purpose: the acknowledge is
+what stops an enabled interrupt from re-firing immediately, so these nodes bought interrupt
+*survival* before `DeliverEvent` existed and interrupt *notification* once it did.
 
-So this group buys interrupt *survival* now and interrupt *notification* later.
+`IRQ-6c` is unaffected. A disabled source is gated in the handler, not the verifier, so it
+still has its event delivered and then still goes unacknowledged.
 
 ## IRQ-8: Host-testable core, target-only registers
 
@@ -129,5 +130,5 @@ writes the real registers.
 | IRQ-6a | Acknowledge with `I_STAT = ~bit`, never `I_STAT = bit`. |
 | IRQ-6b | A claimed interrupt resumes directly; later nodes are not consulted. |
 | IRQ-6c | The enable flag gates the handler only, so a disabled source goes unacknowledged. |
-| IRQ-7 | Event delivery is dropped until `B0(07h)` exists. |
+| IRQ-7 | The verifier delivers the event before returning 1, so before the acknowledge. |
 | IRQ-8 | Portable decision core; the shim touches the registers. |

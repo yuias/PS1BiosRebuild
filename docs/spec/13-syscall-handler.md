@@ -99,15 +99,9 @@ when something switches back to it.
 Deliver an event with class `0xF0000010` and spec `0x4000`, then return from the
 exception. The thread resumes at `epc + 4` with its `$v0` untouched.
 
-### Not yet wired: the delivery itself
-
-`DeliverEvent` is `B0(07h)` and is not implemented. The dispatch core still selects the
-spec and the tests still assert it, but the shim currently drops it, so a bad syscall or a
-fault reports nothing through the event mechanism.
-
-The consequences are bounded: a bad syscall still resumes correctly, and a fault still
-stops with a POST code. Only the event notification is missing, and connecting it is one
-call once that group lands.
+The dispatch core selects the spec; the shim delivers it. `DeliverEvent` is
+`docs/spec/15-deliver-event.md` — see `DLV-8` for the ordering and `DLV-8a` for why a
+selected spec of `0` means "no event" rather than "spec zero".
 
 ## SYSC-9: Every syscall path ends in `ReturnFromException`
 

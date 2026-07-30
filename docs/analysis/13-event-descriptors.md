@@ -54,6 +54,10 @@ compiler wanted to use here.
 The last two words are presumably where `DeliverEvent`/`WaitEvent` keep their state.
 Left uncharacterised rather than guessed.
 
+> Followed up in `docs/analysis/17-deliver-event.md`: the presumption is wrong. Neither
+> `DeliverEvent` nor `WaitEvent` addresses them, and no other function in the group does
+> either, so the two words are unaccounted for.
+
 ## Handles
 
 `OpenEvent` returns `index | 0xF1000000`. Every consumer recovers the index with
@@ -73,7 +77,7 @@ Determined from all five functions together rather than from any one of them:
 | `0x0000` | free | `CloseEvent` |
 | `0x1000` | allocated, **disabled** | `OpenEvent`, `DisableEvent` |
 | `0x2000` | enabled | `EnableEvent`, `TestEvent` |
-| `0x4000` | delivered, not yet consumed | (`DeliverEvent`, not analysed) |
+| `0x4000` | delivered, not yet consumed | `DeliverEvent` — `docs/analysis/17-deliver-event.md` |
 
 The important consequence: **a freshly opened event is disabled.** `OpenEvent` writes
 `0x1000`, so nothing fires until `EnableEvent` is called. Code that opens an event and
