@@ -38,6 +38,9 @@ void initSyscallHandler();
 // src/kernel/interrupt_shim.cpp
 void initInterruptNodes();
 
+// src/kernel/defint_shim.cpp
+void initDefaultInterrupts();
+
 #if defined(PSX_SELF_TEST)
 // src/kernel/self_test.cpp
 void runSelfTest();
@@ -100,6 +103,11 @@ void postCode(uint32_t code) {
   // enabled interrupt from re-firing immediately -- without them the first timer tick
   // wedges the machine.
   initInterruptNodes();
+
+  // DEFI-7a: after the timer nodes, deliberately. Chains are front-inserted, so this is
+  // consulted first -- registering it earlier would let a timer node claim the exception
+  // and leave every other source unreported.
+  initDefaultInterrupts();
 
   // Publish the kernel's file and character I/O behind their A0 numbers. The A0
   // master that ROM installed holds stubs in those slots; the implementations

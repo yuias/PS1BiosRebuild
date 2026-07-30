@@ -40,7 +40,10 @@ kC0Table:
     .word installExceptionVectors       /* C0(07h) */
     Unimplemented 0x02                  /* C0(08h)-C0(09h) */
     .word psxChangeClearRCnt            /* C0(0Ah) */
-    Unimplemented 0x11                  /* C0(0Bh)-C0(1Bh) */
+    Unimplemented 0x01                  /* C0(0Bh) */
+    .word psxInitDefInt                 /* C0(0Ch) */
+    .word psxSetIrqAutoAck              /* C0(0Dh) */
+    Unimplemented 0x0E                  /* C0(0Eh)-C0(1Bh) */
     .word adjustA0Table                 /* C0(1Ch) */
     Unimplemented 0x01                  /* C0(1Dh) */
 

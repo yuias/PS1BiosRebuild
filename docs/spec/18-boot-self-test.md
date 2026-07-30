@@ -23,8 +23,13 @@ the first thing that broke.
 | 3 | an event descriptor can be opened and armed | `0xE3` |
 | 4 | a root counter can be configured and unmasked — `RCNT-4`, `RCNT-6` | `0xE4` |
 | 5 | a timer interrupt fires, is claimed, delivers its event and is acknowledged | `0xE5` |
-| — | everything above passed | `0xE6` |
+| 6 | the same tick also arrived through the default interrupt node — `DEFI-9` | `0xE6` |
+| — | everything above passed | `0xE7` |
 | — | a step failed | `0xEE` |
+
+Step 6 is a test rather than a wait: the delivery already happened, on the same tick, and
+it fails only if the default node was not consulted (a timer node claimed the exception
+first, `DEFI-7a`) or reported the wrong class.
 
 Step 5 is the one that matters most: it is the only thing that exercises the exception
 entry, the chain walk, a verifier, `DeliverEvent` and `I_STAT = ~bit` together, and none
@@ -89,7 +94,7 @@ nothing today; if a boot path is ever added after it, it must stop the timer fir
 
 | ID | Requirement |
 | --- | --- |
-| SELF-1 | Five ordered steps, one POST code each, `0xE6` pass and `0xEE` fail. |
+| SELF-1 | Six ordered steps, one POST code each, `0xE7` pass and `0xEE` fail. |
 | SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
 | SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
 | SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |

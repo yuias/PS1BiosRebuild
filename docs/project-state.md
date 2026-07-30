@@ -14,7 +14,7 @@ is the front door for running. This is the working document.
 | --- | --- | --- |
 | A0 | 47 | 192 |
 | B0 | 21 | 94 |
-| C0 | 10 | 30 |
+| C0 | 12 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
 
@@ -34,7 +34,9 @@ is the front door for running. This is the working document.
 - **Syscalls**: `syscall` works. Critical sections, thread switching and `ChangeTh`. An
   unrecognised exception stops with POST `0xFE` rather than looping.
 - **Interrupts**: the timer and VBLANK nodes acknowledge their sources, so a machine with a
-  timer running keeps executing.
+  timer running keeps executing. `C0(0Ch)`'s default node covers all eleven `I_STAT`
+  sources — CD-ROM, DMA, GPU, SPU, SIO, PIO and the controller/memory-card line included —
+  reporting each as an event without claiming the exception.
 - **Root counters**: the three counters can be configured, read, reset, started and
   stopped, and `ChangeClearRCnt` sets whether the handler acknowledges a source. This is
   what makes a timer startable at all — `C0(00h)` masks everything and never re-enables it.
@@ -48,11 +50,11 @@ is the front door for running. This is the working document.
 
 ### Not working
 
-- **Interrupt sources other than the timers and VBLANK** — controller, CD-ROM, memory card
-  have no nodes at all.
-- **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The largest
-  remaining block.
-- **Drivers**.
+- **Drivers for the non-timer sources.** `C0(0Ch)` reports CD-ROM, controller and the
+  rest as events, but nothing configures that hardware or reads it, so no event can
+  actually arrive yet.
+- **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The
+  largest remaining block.
 - **Everything outside the self-test's chain is still unexecuted.** `runimage.py` proves
   the boot path, threads, a `syscall`, a timer interrupt and an event delivery. Every
   A-function — the string, memory and conversion library, the heap, sorting — has never
@@ -218,6 +220,10 @@ Do not "fix" these; the tests assert them.
   check's branch delay slot, so it happens before the check that decides the result.
 - `StopRCnt` has no range check and always returns 1, so it is not `StartRCnt`'s mirror.
 - `SetRCnt`'s `mode` bit `0x0001` acts when **clear**, so `mode = 0` is not "no options".
+- The default interrupt node reports **Timer 2 under Timer 1's class** (`0xF0000006`), and
+  nothing ever delivers `0xF0000007`.
+- The default interrupt node's acknowledge clears **nothing** until a source is opted in
+  with `SetIrqAutoAck`, because `I_STAT = ~0` preserves every bit.
 - `WaitEvent` on an enabled callback-mode event spins forever — `DeliverEvent` never marks
   a callback descriptor delivered, and `WaitEvent` does not check `mode`.
 - `longjmp(buf, 0)` returns 0, not 1.
@@ -243,8 +249,9 @@ Four layers, none of which is complete:
 - **`src/kernel/*_table.cpp` and `*_shim.cpp`** — these write absolute low-memory
   addresses or touch hardware, so `tests/` does not build them. Partly covered now:
   whatever the self-test's chain touches is exercised, and a mistake there is caught.
-  Verified by inverting `psxStartRCnt`'s I_MASK store — `checkimage` and all 11 host
-  tests still pass, and only `runimage.py` fails, at `0xE4`.
+  Verified twice, by inverting `psxStartRCnt`'s I_MASK store and by registering the
+  default interrupt node before the timer nodes instead of after: both leave `checkimage`
+  and every host test passing, and both fail only in `runimage.py`, at `0xE4` and `0xE5`.
 - **`src/kernel/rcnt_shim.cpp`** (`RCNT-10`). Every decision the five `B0` entry points
   make is host-tested, but the counter and I_MASK accesses are not — including the field
   offsets and the three-write order `SetRCnt` depends on.
@@ -268,15 +275,16 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **Get the first milestone green** — `OpenTh` succeeds, a `syscall` returns, a timer
-   tick is acknowledged, and an event opened on `0xF2000000`/spec `2` sees that tick.
-   Needs a decision first: drive it from a Lua script through the emulator's API, or add a
-   boot-time self-test to the image itself. Then wrap it as a `-dofile` script ending in
-   `PCSX.quit(0)`/`PCSX.quit(1)`, so the emulator joins `checkimage` and `ctest` as a
-   third gate.
-3. **The remaining interrupt sources** — controller, CD-ROM, memory card.
-4. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. Note
-   `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes first.
+1. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The
+   largest remaining block and the next real subsystem. Note `C0(1Ch)` aliases the A0
+   entries onto the B0 implementations, so the B0 side comes first.
+2. **Drivers for the sources `C0(0Ch)` now reports** — CD-ROM, controller, memory card.
+   The interrupt plumbing is done; what is missing is the hardware setup that makes an
+   event arrive at all.
+3. **Consider exercising the A-functions from the self-test.** None of them has ever run
+   on a CPU; the host tests cover their logic but not their ROM residency, their calling
+   convention or their table wiring. A step that calls a handful through the A0 vector
+   would close that cheaply.
 
 ### Deferred by choice
 

@@ -155,6 +155,9 @@ PINNED_C0_SLOTS: dict[int, tuple[str, str]] = {
     0x01: ("psxEnqueueSyscallHandler", "SYSC-1"),
     # docs/spec/16-root-counters.md, RCNT-1.
     0x0A: ("psxChangeClearRCnt", "RCNT-1"),
+    # docs/spec/19-default-interrupts.md, DEFI-1.
+    0x0C: ("psxInitDefInt", "DEFI-1"),
+    0x0D: ("psxSetIrqAutoAck", "DEFI-1"),
     # docs/spec/12-threads.md, THR-1.
     0x05: ("psxFindFreeThread", "THR-1"),
     # docs/spec/11-event-descriptors.md, EVT-1.

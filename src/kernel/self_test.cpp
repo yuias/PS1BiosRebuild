@@ -11,6 +11,7 @@
 
 #if defined(PSX_SELF_TEST)
 
+#include <psx/defint.hpp>
 #include <psx/event.hpp>
 #include <psx/interrupt.hpp>
 #include <psx/rcnt.hpp>
@@ -92,6 +93,17 @@ void runSelfTest() {
     fail();
   }
   psxEnableEvent(event);
+
+  // DEFI-9: the same tick is reported twice, under two class families (DEFI-7). This one
+  // comes from the default node, which runs first (DEFI-7a) and returns 0, so the timer
+  // node still gets to claim the exception afterwards.
+  const int32_t defaultEvent =
+      psxOpenEvent(psxDefIntEventClass(6), kPsxDefIntEventSpec,
+                   kPsxEventModeNoCallback, 0);
+  if (defaultEvent == -1) {
+    fail();
+  }
+  psxEnableEvent(defaultEvent);
   postCode(PSX_POST_SELFTEST_EVENT);
 
   // 4. SELF-3: mode 0x1001 is counter mode word 0x58 by RCNT-4a. StartRCnt is what
@@ -115,6 +127,13 @@ void runSelfTest() {
   for (uint32_t i = 0; i < kDeliveryPollLimit; ++i) {
     if (psxTestEvent(event) != 0) {
       postCode(PSX_POST_SELFTEST_DELIVERED);
+      // DEFI-9: already delivered by the same tick, so this is a test rather than a wait.
+      // If it is not set, the default node either was not consulted -- a timer node
+      // claimed the exception first -- or it reported the wrong class.
+      if (psxTestEvent(defaultEvent) == 0) {
+        fail();
+      }
+      postCode(PSX_POST_SELFTEST_DEFAULT_DELIVERED);
       postCode(PSX_POST_SELFTEST_PASSED);
       return;
     }
