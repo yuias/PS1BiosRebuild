@@ -41,6 +41,9 @@ void initInterruptNodes();
 // src/kernel/defint_shim.cpp
 void initDefaultInterrupts();
 
+// src/kernel/table_publish.cpp
+void publishTablePointers();
+
 #if defined(PSX_SELF_TEST)
 // src/kernel/self_test.cpp
 void runSelfTest();
@@ -108,6 +111,11 @@ void postCode(uint32_t code) {
   // consulted first -- registering it earlier would let a timer node claim the exception
   // and leave every other source unreported.
   initDefaultInterrupts();
+
+  // FD-2b, DEV-2a: advertise the file and device tables the way low memory already
+  // advertises the TCB and event tables. Order does not matter -- nothing in the kernel
+  // reads these back, and both tables are BSS and therefore already valid.
+  publishTablePointers();
 
   // Publish the kernel's file and character I/O behind their A0 numbers. The A0
   // master that ROM installed holds stubs in those slots; the implementations

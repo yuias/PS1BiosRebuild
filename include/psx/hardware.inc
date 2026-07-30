@@ -104,6 +104,18 @@
 #define PSX_EVENT_TABLE_PTR 0x00000120
 #define PSX_EVENT_TABLE_BYTES_PTR 0x00000124
 
+/*
+ * The same convention again, for the file control block and device tables --
+ * docs/spec/21-file-descriptor-table.md FD-2b and docs/spec/20-device-table.md DEV-2a.
+ *
+ * Unlike the event table's, these are write-only: the kernel's own lookups use their
+ * own base, so repointing either word does not move the table it describes.
+ */
+#define PSX_FILE_TABLE_PTR 0x00000140
+#define PSX_FILE_TABLE_BYTES_PTR 0x00000144
+#define PSX_DEVICE_TABLE_PTR 0x00000150
+#define PSX_DEVICE_TABLE_BYTES_PTR 0x00000154
+
 /* ---- Non-local jumps ----------------------------------------------------- */
 
 /*
@@ -152,7 +164,8 @@
 #define PSX_POST_SELFTEST_DEFAULT_DELIVERED 0xE6
 #define PSX_POST_SELFTEST_DEVICE 0xE7
 #define PSX_POST_SELFTEST_FILE 0xE8
-#define PSX_POST_SELFTEST_PASSED 0xE9
+#define PSX_POST_SELFTEST_TABLES 0xE9
+#define PSX_POST_SELFTEST_PASSED 0xEA
 #define PSX_POST_SELFTEST_FAILED 0xEE
 
 /* Distinct high codes so a stall is immediately distinguishable from progress. */

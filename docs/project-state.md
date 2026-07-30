@@ -48,7 +48,11 @@ is the front door for running. This is the working document.
   `0x2C`-byte blocks, the allocator `open` will draw from, the bounds-checking lookup all
   six other file functions funnel through, and the shared `errno` word — plus `B0(54h)`
   `_get_errno` and `B0(55h)` `_get_error`. The first group since the string library with
-  no target-only part at all.
+  no target-only part except the publication below.
+- **The table publications** (`FD-2b`, `DEV-2a`): the file control block and device
+  tables are advertised at `0x140`/`0x144` and `0x150`/`0x154`, the same way low memory
+  already advertises the TCB and event tables. Write-only — the kernel's own lookups use
+  their own base, so repointing either word moves nothing.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -100,6 +104,7 @@ implementation and tests.
 | --- | --- |
 | `HEAP-0` | Reproduce defects whose effect is an **observable result**; do not reproduce defects whose effect is **undefined behaviour**. Stated in `docs/spec/06-heap-and-random.md` and used everywhere since. |
 | `JMP-6`, `EXC-9`, `WAIT-3a` | What `tests/` cannot reach, `checkimage.py` decodes out of the built image instead — register save offsets, `rfe` placement, `jmp_buf` layout, and that `WaitEvent`'s spin still contains a load. |
+| `DEV-2a`, `FD-2b` | A table's own users are the wrong place to learn who advertises it. Both requirements claimed their table had no low-memory pointer, having read only the functions that consume it; `C0(12h)` publishes both. Read the initialiser too. |
 | `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8`, `DLV-7`, `RCNT-10` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
 
 ### Layout
@@ -140,6 +145,8 @@ locations are fixed as firmly as the calling convention:
 | `0x00000108` | process control block pointer; its first word is the running TCB |
 | `0x00000110`/`0x114` | TCB table base / size **in bytes** |
 | `0x00000120`/`0x124` | event descriptor table base / size **in bytes** |
+| `0x00000140`/`0x144` | file control block table base / size **in bytes** |
+| `0x00000150`/`0x154` | device table base / size **in bytes** |
 | `0x00000200`-`0x4FF` | A0 jump table, 192 entries |
 | `0x00000500` | kernel image base |
 | `0x00000674` | C0 table, 30 entries |
@@ -299,12 +306,25 @@ Four layers, none of which is complete:
    `docs/analysis/23-file-descriptor-table.md` reads each of them far enough to settle
    the control block's layout and the validation they all repeat.
 
-   **The blocker is the device descriptor's operation table.** Five offsets are known to
-   be entry points — device `+0x14` (`open`), `+0x18` (buffered `read`/`write`), `+0x1C`
-   (`close`), `+0x20` (`ioctl`), `+0x24` (direct `read`/`write`) — but their signatures
-   are only partly visible and `DEV-3` still calls all of them reserved. Establishing
-   that is the next analysis, along with the name resolver at `0x31E8` that turns a
-   filename's prefix into a device.
+   **The device operation table is settled but not written up.** Read from four real
+   descriptors in the reference ROM — the dummy tty, the serial tty, `cdrom` and `bu`:
+
+   | Device offset | Entry point |
+   | --- | --- |
+   | `+0x04` | flag word: `0x02` = tty, `0x04` = block device, `0x10` = direct transfer |
+   | `+0x08` | block size — `0x800` for `cdrom`, `0x80` for `bu`, `1` for `tty` |
+   | `+0x0C` | description string (`"CD-ROM"`, `"MEMORY CARD"`, `"CONSOLE"`) |
+   | `+0x14` | `open(fcb)` |
+   | `+0x18` | `transfer(fcb, dir)` — `1` read, `2` write; the buffered path |
+   | `+0x1C` | `close(fcb)` |
+   | `+0x20` | `ioctl(fcb, cmd, arg)` |
+   | `+0x24` / `+0x28` | `read`/`write(fcb, buf, len)` — the direct path |
+   | `+0x2C`-`+0x44` | seven more, unread; the directory API |
+
+   The name resolver at `0x31E8` is read too: `"bu00:\FOO"` gives device `"bu"`, unit
+   `0` parsed as **hexadecimal**, and the remainder. Control block `+0x04` is that unit
+   number, confirmed by the predicate at `0x33A4` that compares two descriptors' device
+   and unit. Analysis and spec for both are the next thing to write.
 
    Then the character functions `A0(3Bh)`-`A0(3Fh)`. Note `C0(1Ch)` aliases the A0
    entries onto the B0 implementations, so the B0 side comes first.
@@ -342,7 +362,11 @@ Each is recorded at its site too.
   the event group is now read, and none addresses either word (`DLV-6`). Why the
   descriptor is `0x1C` bytes rather than `0x14` is unestablished.
 - Event class `0xF0000010`'s name.
-- File control block words `+0x20` and `+0x24`, and what `open` stores at `+0x04`.
+- File control block words `+0x20` and `+0x24`. `+0x04` is closed — it is the unit
+  number the filename's device prefix carried.
+- Device flag bit `0x01`, set on both tty descriptors and on neither of `cdrom`/`bu`.
+- Device entry points `+0x2C` through `+0x44`, and `+0x4C`.
+- The kernel variables at `0x7480`, `0x8644`, `0x890C` and `0x8910`.
 - Whether `open`'s `mode` bits mean anything beyond "non-zero marks the block in use".
 - `0x6AE0`, `0x6AF0` and `0x2FC8` — the diagnostic path the full-table message and
   `lseek`'s bad-`whence` message both use. Needed before `FD-5a` can be closed.

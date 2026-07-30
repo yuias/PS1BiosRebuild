@@ -41,6 +41,12 @@ int32_t criticalSection(int32_t operation) {
   return v0;
 }
 
+// Read a published low-memory word. Through the uncached alias, the way the boot path
+// writes them, so a stale cache line cannot make a missing store look like a present one.
+uint32_t readWord(uint32_t address) {
+  return *reinterpret_cast<volatile uint32_t*>(PSX_KSEG1_BASE + address);
+}
+
 // SELF-7: a B0 call made the way software makes it -- the function number in $t1 and a
 // jump to the vector -- so what runs is the dispatcher and the table entry, not just the
 // function. Calling psxGetError by name would exercise neither.
@@ -203,6 +209,27 @@ void runSelfTest() {
       }
       psxFileTable()[0].flags = 0;
       postCode(PSX_POST_SELFTEST_FILE);
+
+      // 9. FD-2b and DEV-2a. The publication exists only at run time -- checkimage can
+      // see the stores in the image but not their effect, and tests/ cannot make them
+      // at all -- so this is the only layer that can check it.
+      //
+      // Both halves matter: a base that never got written and a size given in entries
+      // rather than bytes are the two ways to get this wrong, and EVT-2 is on record as
+      // the trap for the second.
+      if (readWord(PSX_FILE_TABLE_PTR) !=
+              reinterpret_cast<uint32_t>(psxFileTable()) ||
+          readWord(PSX_FILE_TABLE_BYTES_PTR) !=
+              kPsxFileCount * sizeof(PsxFileControlBlock)) {
+        fail();
+      }
+      if (readWord(PSX_DEVICE_TABLE_PTR) !=
+              reinterpret_cast<uint32_t>(psxDeviceTable()) ||
+          readWord(PSX_DEVICE_TABLE_BYTES_PTR) !=
+              kPsxDeviceCount * sizeof(PsxDevice)) {
+        fail();
+      }
+      postCode(PSX_POST_SELFTEST_TABLES);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

@@ -48,7 +48,8 @@ EXPECTED = [
     (0xE6, "the same tick also arrived through the default interrupt node"),
     (0xE7, "a device was added and removed, and its hooks ran"),
     (0xE8, "B0(54h) and B0(55h) answered through the syscall vector"),
-    (0xE9, "self-test passed"),
+    (0xE9, "the file and device tables are published in low memory"),
+    (0xEA, "self-test passed"),
     (0xFF, "deliberate halt"),
 ]
 

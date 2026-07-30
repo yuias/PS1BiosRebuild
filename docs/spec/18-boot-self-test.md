@@ -26,7 +26,8 @@ the first thing that broke.
 | 6 | the same tick also arrived through the default interrupt node — `DEFI-9` | `0xE6` |
 | 7 | a device was added and removed, and both hooks ran — `DEV-4`, `DEV-7` | `0xE7` |
 | 8 | `B0(54h)` and `B0(55h)` answered through the syscall vector — `FD-1`, `FD-8` | `0xE8` |
-| — | everything above passed | `0xE9` |
+| 9 | the file and device tables are published in low memory — `FD-2b`, `DEV-2a` | `0xE9` |
+| — | everything above passed | `0xEA` |
 | — | a step failed | `0xEE` |
 
 Step 6 is a test rather than a wait: the delivery already happened, on the same tick, and
@@ -47,6 +48,13 @@ A-functions from here is the same idea.
 `checkimage` pins both slots, so a mis-wire is caught earlier and this step is not the
 only thing standing between them and a wrong table entry. What it adds is that the
 function on the other side actually runs and returns.
+
+Step 9 is the **only** layer that can check what it checks. `checkimage` can see the
+stores in the image but not their effect, and `tests/` cannot make a store to an absolute
+address at all. It compares both halves of both pairs, because the two ways to get a
+publication wrong are to omit the base and to give the size in entries rather than bytes
+— and `EVT-2` is already on record as the trap for the second. Publishing an entry count
+was tried: `checkimage` and every host test still pass, and only this step fails.
 
 Step 5 is the one that matters most: it is the only thing that exercises the exception
 entry, the chain walk, a verifier, `DeliverEvent` and `I_STAT = ~bit` together, and none
@@ -121,7 +129,7 @@ dispatched function is free to use it.
 
 | ID | Requirement |
 | --- | --- |
-| SELF-1 | Eight ordered steps, one POST code each, `0xE9` pass and `0xEE` fail. |
+| SELF-1 | Nine ordered steps, one POST code each, `0xEA` pass and `0xEE` fail. |
 | SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
 | SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
 | SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |
