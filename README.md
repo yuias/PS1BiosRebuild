@@ -5,13 +5,14 @@ derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
 Status: **boot path, syscall dispatch and exception entry working; 47 of 192 A0,
-5 of 94 B0 and 5 of 30 C0 functions implemented.**
+10 of 94 B0 and 6 of 30 C0 functions implemented.**
 
 The A0 side covers memory primitives, string functions, character classes, numeric
 conversion, the heap allocator, `rand`, sorting/searching and `setjmp`/`longjmp`. The
 exception handler saves the interrupted thread, dispatches through the four handler
-chains and returns, and nodes can be registered into and removed from those chains;
-the event model that populates them, the thread layer, stdio and the drivers are not
+chains and returns, and nodes can be registered into and removed from those chains.
+Event descriptors can be opened, closed, enabled, disabled and tested; `DeliverEvent`
+and `WaitEvent` wait on the thread layer, which along with stdio and the drivers is not
 started.
 
 Nothing has been run in an emulator yet: verification so far is static analysis plus
@@ -197,6 +198,9 @@ objects.
 - [`docs/analysis/12-exception-chains.md`](docs/analysis/12-exception-chains.md) -
   chain registration, and two paths in `SysDeqIntRP` that look like a wild write but
   are unreachable.
+- [`docs/analysis/13-event-descriptors.md`](docs/analysis/13-event-descriptors.md) -
+  the descriptor layout, the four status values, and why a freshly opened event does
+  not fire.
 - [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
   requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
@@ -218,6 +222,8 @@ objects.
   entry and exit requirements, `EXC-1` through `EXC-9`.
 - [`docs/spec/10-exception-chains.md`](docs/spec/10-exception-chains.md) - chain
   registration requirements, `CHAIN-1` through `CHAIN-7`.
+- [`docs/spec/11-event-descriptors.md`](docs/spec/11-event-descriptors.md) - event
+  descriptor requirements, `EVT-1` through `EVT-8`.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
