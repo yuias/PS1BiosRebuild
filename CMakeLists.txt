@@ -39,6 +39,7 @@ add_executable(bios.elf
     src/kernel/a0_adjust.S
     src/kernel/exception_entry.S
     src/kernel/exception_state.cpp
+    src/kernel/exception_chain_table.cpp
     src/kernel/kernel_init.cpp
     src/lib/mem.cpp
     src/lib/string.cpp
@@ -47,6 +48,7 @@ add_executable(bios.elf
     src/lib/heap.cpp
     src/lib/random.cpp
     src/lib/sort.cpp
+    src/lib/exception_chain.cpp
     src/lib/setjmp.S)
 
 target_include_directories(bios.elf PRIVATE include)

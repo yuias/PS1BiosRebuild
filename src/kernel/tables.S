@@ -30,7 +30,10 @@
     .align 2
     .globl kC0Table
 kC0Table:
-    Unimplemented 0x06                  /* C0(00h)-C0(05h) */
+    Unimplemented 0x02                  /* C0(00h)-C0(01h) */
+    .word psxSysEnqIntRP                /* C0(02h) */
+    .word psxSysDeqIntRP                /* C0(03h) */
+    Unimplemented 0x02                  /* C0(04h)-C0(05h) */
     .word kernelExceptionHandler        /* C0(06h) */
     .word installExceptionVectors       /* C0(07h) */
     Unimplemented 0x14                  /* C0(08h)-C0(1Bh) */

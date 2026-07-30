@@ -128,6 +128,9 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
 }
 
 PINNED_C0_SLOTS: dict[int, tuple[str, str]] = {
+    # docs/spec/10-exception-chains.md, CHAIN-1.
+    0x02: ("psxSysEnqIntRP", "CHAIN-1"),
+    0x03: ("psxSysDeqIntRP", "CHAIN-1"),
     0x06: ("kernelExceptionHandler", "EXC-1"),
     0x07: ("installExceptionVectors", "SYS-10"),
     0x1C: ("adjustA0Table", "SYS-7"),
