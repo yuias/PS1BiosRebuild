@@ -162,10 +162,15 @@ objects.
   requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/analysis/05-memory-primitives.md`](docs/analysis/05-memory-primitives.md) -
   `A0(27h)`-`A0(2Eh)`, including where they deviate from standard C.
+- [`docs/analysis/06-string-functions.md`](docs/analysis/06-string-functions.md) -
+  `A0(15h)`-`A0(24h)`, the signed/unsigned comparison split, and three defects in
+  the reference `strstr`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
   requirements, `SYS-1` through `SYS-10`.
 - [`docs/spec/03-memory-primitives.md`](docs/spec/03-memory-primitives.md) -
   memory primitive requirements, `MEM-1` through `MEM-8`.
+- [`docs/spec/04-string-functions.md`](docs/spec/04-string-functions.md) - string
+  function requirements, `STR-1` through `STR-10`.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
