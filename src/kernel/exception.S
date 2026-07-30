@@ -22,6 +22,14 @@
     .globl kernelExceptionHandler
     .type kernelExceptionHandler, @function
 kernelExceptionHandler:
+    /*
+     * Post before anything else. There is no stack we can trust and no handler
+     * to dispatch to, so the boot-status register is the only way this is ever
+     * going to be visible.
+     */
+    li      $k0, PSX_POST_REGISTER
+    addiu   $k1, $zero, PSX_POST_UNHANDLED_EXCEPTION
+    sb      $k1, 0($k0)
 1:  b       1b
     nop
     .size kernelExceptionHandler, . - kernelExceptionHandler

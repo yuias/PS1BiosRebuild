@@ -6,19 +6,32 @@
 // got us here jumped to a kuseg address, which is what switches over to cached
 // execution.
 
+#include <psx/hardware.inc>
+
+// <stdint.h>, not <cstdint>: the latter is a libc++ header and there is no libc++
+// for this target. clang supplies stdint.h itself for freestanding builds.
+#include <stdint.h>
+
 extern "C" {
-// C0(07h) and C0(1Ch). Called by number rather than directly once the tables are
-// live, but during init the addresses are all we have.
+// C0(07h) and C0(1Ch). Called by address rather than by number because the
+// reference ROMs' own init does the same until the tables are proven live, and
+// because a wrong table entry would otherwise fail here rather than at the call
+// site that has the wrong number.
 void installExceptionVectors();
 void adjustA0Table();
+
+// ROM-resident; see src/boot/post.S.
+void postCode(uint32_t code);
 }
 
 namespace psx {
 namespace {
 
-// Halt in a way that leaves a stable PC for an emulator trace, so it is obvious
-// from a disassembly window whether boot got this far.
-[[noreturn]] void halt() {
+// Halt with a distinguishable POST code. Spinning leaves a stable PC for a
+// debugger, and the code tells anyone watching the boot-status register that the
+// stop was deliberate rather than a crash.
+[[noreturn]] void halt(uint32_t code) {
+  postCode(code);
   for (;;) {
   }
 }
@@ -26,19 +39,25 @@ namespace {
 }  // namespace
 
 [[noreturn]] void kernelInit() {
+  postCode(PSX_POST_KERNEL_ENTERED);
+
   // Exception vectors first. Until they are installed, any exception -- an
   // unaligned access, a reserved instruction, an interrupt that slipped through
-  // -- vectors into uninitialised memory, and the failure is unattributable.
+  // -- vectors into uninitialised memory and the failure is unattributable.
+  //
+  // The reference ROMs run adjustA0Table() before this; neither depends on the
+  // other, and having a handler in place earlier is worth more than matching the
+  // order.
   installExceptionVectors();
+  postCode(PSX_POST_VECTORS_READY);
 
   // Publish the kernel's file and character I/O behind their A0 numbers. The A0
-  // master that ROM installed has stubs in those slots; the real implementations
+  // master that ROM installed holds stubs in those slots; the implementations
   // live in the B0 table.
   adjustA0Table();
 
-  // Nothing further is implemented yet. See docs/spec/02-syscall-layer.md for
-  // what the remaining tables still need.
-  halt();
+  // Nothing further is implemented yet. See docs/spec/02-syscall-layer.md.
+  halt(PSX_POST_HALTED);
 }
 
 }  // namespace psx

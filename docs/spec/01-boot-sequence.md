@@ -157,3 +157,38 @@ Out of scope for this document; see `docs/spec/02-kernel.md`.
 | BOOT-9 | The kernel is copied through the uncached alias of its destination. |
 | BOOT-10 | Copy bounds come from link-script symbols, never literals. |
 | BOOT-11 | A valid `$sp` exists before control reaches any compiled code. |
+| BOOT-12 | Each boot stage writes its code to the boot-status register. |
+| BOOT-13 | Interrupts are masked and kernel mode forced before the kernel is relocated. |
+
+## BOOT-12: Boot status reporting
+
+Every stage writes a one-byte code to `0x1F802041`, the boot-status register in
+the Expansion 2 window. It is the only channel that reports progress with no
+debugger attached: development units drive a display from it and emulators expose
+its value.
+
+Nothing may post before stage 2, because the Expansion 2 window is not mapped
+until then.
+
+| Code | Meaning |
+| --- | --- |
+| `0x01` | Memory controller programmed |
+| `0x02` | Caches initialised |
+| `0x03` | Kernel relocated |
+| `0x04` | Syscall vectors and A0 table installed |
+| `0x05` | Kernel entered |
+| `0x06` | Exception vectors installed |
+| `0xFE` | Exception taken with no handler installed |
+| `0xFF` | Deliberate halt |
+
+The codes are one monotonic sequence. The reference ROMs use two unrelated
+numbering schemes within a single boot, which makes a stalled value ambiguous.
+
+## BOOT-13: Interrupt state during relocation
+
+Kernel mode must be in force and the console's interrupt line masked before the
+kernel image or the exception vectors are written. An interrupt taken partway
+through would vector into whichever of the two is momentarily inconsistent.
+
+The reference ROMs do the minimum — `Status &= ~0x402`, clearing `KUc` and
+`Im[2]`. We clear `Status` entirely during the COP0 quiesce, which subsumes it.

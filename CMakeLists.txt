@@ -29,6 +29,7 @@ set(PSX_LINK_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/src/link/bios.ld")
 add_executable(bios.elf
     src/boot/reset.S
     src/boot/rom_version.S
+    src/boot/post.S
     src/boot/cache.S
     src/boot/syscall_install.S
     src/boot/a0_master.S

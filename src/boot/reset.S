@@ -14,6 +14,17 @@
     .set noreorder
     .set noat
 
+/*
+ * Report a boot stage. Written inline rather than calling postCode() because
+ * most of this file runs with no stack and, before stage 3, no assumption that
+ * $ra is expendable. $t8/$t9 are untouched by everything around the call sites.
+ */
+    .macro Post code
+    li      $t9, PSX_POST_REGISTER
+    addiu   $t8, $zero, \code
+    sb      $t8, 0($t9)
+    .endm
+
 /* -------------------------------------------------------------------------- */
 /* Stage 1: reset stub. Must stay below 0xBFC00100.                           */
 /* -------------------------------------------------------------------------- */
@@ -94,6 +105,12 @@ romBootInit:
      * it, and storing to it changes the timing of the very fetches performing
      * the store.
      */
+
+    /*
+     * First point at which posting is possible: the Expansion 2 window that the
+     * POST register lives in was only just programmed.
+     */
+    Post PSX_POST_MEMCTL_READY
 
     /* ---- Stage 3: clear every GPR --------------------------------------- */
 
@@ -235,6 +252,8 @@ romBootInit:
     li      $t0, PSX_BIU_OPERATIONAL
     sw      $t0, 0($t3)
 
+    Post PSX_POST_CACHE_READY
+
     /* ---- COP0 quiesce ---------------------------------------------------- */
 
     /*
@@ -324,6 +343,7 @@ romBootInit:
     bne     $t2, $zero, 5b
     addiu   $t1, $t1, 4
 6:
+    Post PSX_POST_KERNEL_RELOCATED
 
     /* ---- Stage 6: publish the syscall interface -------------------------- */
 
@@ -338,6 +358,8 @@ romBootInit:
     nop
     jal     installA0Table
     nop
+
+    Post PSX_POST_SYSCALLS_READY
 
     /*
      * Enter the kernel through the uncached alias. The kernel's own first

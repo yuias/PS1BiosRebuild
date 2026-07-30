@@ -22,6 +22,34 @@
 #define PSX_RAM_SIZE_BYTES 0x00200000 /* 2 MiB on retail hardware */
 #define PSX_BOOT_STACK_TOP 0x801FFF00 /* 0x100 bytes of headroom */
 
+/* ---- Boot status (POST) register ----------------------------------------- */
+
+/*
+ * A byte-wide register in the Expansion 2 window. Development units drive a
+ * 7-segment display from it and emulators expose its value, which makes it the
+ * only way to observe boot progress without a debugger attached.
+ *
+ * Writes are only meaningful once EXP2_BASE and EXP2_DELAY have been programmed,
+ * so nothing may post before stage 2 of the reset path.
+ */
+#define PSX_POST_REGISTER 0x1F802041
+
+/*
+ * Our own stage numbering. The reference ROMs use two unrelated schemes in the
+ * same boot (0x0F/0x0E then 0x01..0x06); one monotonic sequence is easier to read
+ * off a stalled console.
+ */
+#define PSX_POST_MEMCTL_READY 0x01
+#define PSX_POST_CACHE_READY 0x02
+#define PSX_POST_KERNEL_RELOCATED 0x03
+#define PSX_POST_SYSCALLS_READY 0x04
+#define PSX_POST_KERNEL_ENTERED 0x05
+#define PSX_POST_VECTORS_READY 0x06
+
+/* Distinct high codes so a stall is immediately distinguishable from progress. */
+#define PSX_POST_UNHANDLED_EXCEPTION 0xFE
+#define PSX_POST_HALTED 0xFF
+
 /* ---- Syscall layer ------------------------------------------------------- */
 
 /*
