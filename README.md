@@ -139,8 +139,11 @@ objects.
   annotated reset path.
 - [`docs/analysis/03-syscall-tables.md`](docs/analysis/03-syscall-tables.md) -
   the A0/B0/C0 dispatch mechanism, table geometry, and per-model differences.
+- [`docs/analysis/04-rom-init-sequence.md`](docs/analysis/04-rom-init-sequence.md) -
+  the ordered ROM-side init, POST codes, and where ROM switches from calling the
+  kernel by address to calling it through the ABI.
 - [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
-  requirements, `BOOT-1` through `BOOT-11`.
+  requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
   requirements, `SYS-1` through `SYS-10`.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
