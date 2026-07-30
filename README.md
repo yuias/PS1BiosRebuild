@@ -4,11 +4,17 @@ A reimplementation of the PlayStation (PSX) BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
-Status: **boot path and syscall dispatch working; 47 of 192 A0 functions
-implemented** — memory primitives, string functions, character classes, numeric
-conversion, the heap allocator, `rand`, sorting/searching, and `setjmp`/`longjmp`. The kernel itself, the exception and
-event model, and the drivers are not started. Nothing has been run in an emulator
-yet: verification so far is static analysis plus host-native unit tests.
+Status: **boot path, syscall dispatch and exception entry working; 47 of 192 A0 and
+5 of 94 B0 functions implemented.**
+
+The A0 side covers memory primitives, string functions, character classes, numeric
+conversion, the heap allocator, `rand`, sorting/searching and `setjmp`/`longjmp`. The
+exception handler saves the interrupted thread, dispatches through the four handler
+chains and returns; the event model that fills those chains, the thread layer, stdio
+and the drivers are not started.
+
+Nothing has been run in an emulator yet: verification so far is static analysis plus
+host-native unit tests.
 
 ## Requirements
 
@@ -184,6 +190,9 @@ objects.
   is not a binary search.
 - [`docs/analysis/10-setjmp-longjmp.md`](docs/analysis/10-setjmp-longjmp.md) - the
   `jmp_buf` layout, and what the reference does not save.
+- [`docs/analysis/11-exception-entry.md`](docs/analysis/11-exception-entry.md) - the
+  register save area, the GTE `EPC` fixup, the handler chains, and why the exit path
+  is a hand-built jump into `ReturnFromException`.
 - [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
   requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
@@ -201,6 +210,8 @@ objects.
   searching requirements, `SORT-1` through `SORT-7`.
 - [`docs/spec/08-setjmp-longjmp.md`](docs/spec/08-setjmp-longjmp.md) - non-local jump
   requirements, `JMP-1` through `JMP-6`. First group that cannot be host-tested.
+- [`docs/spec/09-exception-entry.md`](docs/spec/09-exception-entry.md) - exception
+  entry and exit requirements, `EXC-1` through `EXC-9`.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
