@@ -148,6 +148,49 @@ reserves for the kernel.
 After installing, the cache must be flushed: the vectors were just written as
 data and may be stale in the instruction cache.
 
+## SYS-11: Direct jumps may not cross the ROM/kernel boundary
+
+`j` and `jal` encode a 26-bit word target and take the top four address bits from the
+current PC. ROM is at `0xBFC00000`; the relocated kernel is at `0x00000500` (`SYS-1`) and
+is entered during boot through its uncached alias at `0xA0000500`. **No direct jump can
+cross between them**, in either direction.
+
+The linker does not diagnose this. It wraps the target and emits a call to an address that
+holds nothing, so the failure appears at run time as a reserved-instruction exception with
+no obvious connection to the call site. `docs/emulator-harness.md` §4 records the first
+occurrence — fifteen sites, undetected by the link script, `checkimage` and the host tests
+alike.
+
+### SYS-11a: ROM residency is a property of the translation unit
+
+Marking individual functions cannot work: `namespace {}` helpers and compiler-generated
+code get no marker, land in the kernel, and every call between them and their own group
+then crosses the boundary. That is how eleven of the fifteen arose.
+
+So a source file is *wholly* ROM-resident or *wholly* kernel-resident, declared once at the
+top of the file. Files must not mix A-functions with B/C-functions; today none do.
+
+### SYS-11b: The kernel reaches ROM code through the vectors, or not at all
+
+Two legitimate needs remain once `SYS-11a` holds:
+
+- **A ROM function the kernel must call.** Call it through its syscall vector. The vectors
+  live in low memory, so a `jal` reaches them, and the trampoline crosses into ROM with
+  `lui`/`addiu`/`jr` (`SYS-9`). This is what the vectors are for, and what the reference
+  does with its cross-vector thunks (`SYS-8`).
+- **A ROM helper with no slot.** Give the kernel its own copy, unless the function has a
+  residency requirement of its own — `flushCache` must run uncached from ROM (`SYS-10`),
+  so it takes the vector route via `A0(44h)` rather than being duplicated.
+
+### SYS-11c: Enforced by decoding the image
+
+`checkimage.py` decodes every `j`/`jal` in a code section, computes the target the CPU
+would actually use, and requires it to land in the same region. Data must be excluded —
+`.kernel` holds both code and constants, and a constant decodes as a plausible jump.
+
+Same convention as `JMP-6` and `EXC-9`: what neither the linker nor `tests/` can see, the
+image check sees.
+
 ## Requirements summary
 
 | ID | Requirement |
@@ -162,3 +205,7 @@ data and may be stale in the instruction cache.
 | SYS-8 | Cross-vector thunks use `$t2` and set `$t1` in the delay slot. |
 | SYS-9 | Dispatcher trampolines copied to `0xA0` reading through the uncached alias. |
 | SYS-10 | Exception trampolines at `0x0` and `0x80` use `$k0`; cache flushed after. |
+| SYS-11 | No `j`/`jal` may cross between ROM and the kernel; the linker will not say so. |
+| SYS-11a | ROM residency is declared per translation unit, not per function. |
+| SYS-11b | The kernel reaches ROM code through a vector, or keeps its own copy. |
+| SYS-11c | `checkimage.py` decodes every jump and requires it to stay in its region. |
