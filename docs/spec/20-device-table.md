@@ -51,9 +51,13 @@ So this is a write at init and nothing more.
 | `0x48` | `deinit`, called before the slot is released |
 
 The rest are the per-operation entry points that `open`/`read`/`write` dispatch through.
-The analysis did not enumerate them, so they are **reserved**: the struct must be `0x50`
-bytes and the three known offsets must land where they do, and nothing may assume anything
-about the others.
+The analysis did not enumerate them, so they were **reserved**: the struct must be `0x50`
+bytes and the three known offsets must land where they do.
+
+> **Widened by `FILE-2`.** `docs/analysis/25-file-functions.md` maps the whole descriptor
+> from four real devices in the reference ROM: four data words, then sixteen entry points
+> from `+0x10` to `+0x4C`. Every offset above stays where it was, so this adds fields
+> rather than moving any. Seven of the sixteen are still reserved — the directory API.
 
 The size and offsets are observable — a device is supplied by the caller, so its layout is
 an interface — which is why the struct is fixed even though the table's address is not.
@@ -147,7 +151,7 @@ is why `SYS-11b`'s vector route is the faithful fix rather than a workaround.
 | DEV-1 | `B0(47h)` and `B0(48h)`; `B0(49h)` stays unimplemented pending `printf`. |
 | DEV-2 | Table of `0x50`-byte slots with a stored count; free means `name == 0`. |
 | DEV-2a | The base and byte size are published at `0x150`/`0x154`, write-only. |
-| DEV-3 | `0x50`-byte descriptor; `name` at `0`, `init` at `0x10`, `deinit` at `0x48`. |
+| DEV-3 | `0x50`-byte descriptor; `name` at `0`, `init` at `0x10`, `deinit` at `0x48`. Widened by `FILE-2`. |
 | DEV-4 | `AddDevice` copies the descriptor, flushes, then calls `init`. |
 | DEV-4a | The pointless `flushCache` is kept — it is observable, not undefined. |
 | DEV-5 | `RemoveDevice` matches by `strcmp`, calls `deinit`, clears only `name`. |
