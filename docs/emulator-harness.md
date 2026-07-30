@@ -1,0 +1,229 @@
+# The Emulator Harness
+
+How to actually execute a built image, what it needs, and what the first run found.
+
+Until 2026-07-30 nothing had ever run the image; verification was `src/link/bios.ld`
+assertions, `tools/checkimage.py` and the host tests in `tests/`. This document exists
+because that gap closed, and because it closed by finding a defect all three layers were
+blind to (§4).
+
+---
+
+## 1. Verdict: WSL is enough
+
+**PCSX-Redux runs headless under WSL with no display server involved.** Verified on this
+machine by unsetting `DISPLAY` and `WAYLAND_DISPLAY` and running anyway.
+
+`-cli` (equivalently `-no-ui`) selects the emulator's text UI instead of the ImGui one, so
+no OpenGL context is created and WSLg, `/dev/dri` and GPU passthrough are all irrelevant.
+Everything the harness needs is available in that mode: the GDB server, Lua scripting,
+`-stdout` logging, and the emulator's own BIOS trace.
+
+A native Windows session is **not** required. It is worth having only if you want the
+graphical debugger — the memory/disassembly/breakpoint windows — which is a real
+convenience for a stubborn bug but is not on the critical path.
+
+### Why the README's advice is out of date here
+
+`README.md` suggests building under WSL and reaching the image from Windows at
+`\\wsl.localhost\<distro>\...`. On this machine that indirection is unnecessary: the
+working tree lives on a Windows drive, mounted into WSL, and both sides see the same
+bytes.
+
+| View | Path |
+| --- | --- |
+| WSL | `/mnt/x/PS1BiosRebuild` |
+| WSL (second mount of the same inode) | `/home/user/projects/PS1BiosRebuild` |
+| Windows | `X:\PS1BiosRebuild` |
+
+Confirmed with `stat -c '%d %i'` on both WSL paths (same device, same inode) and
+`cmd.exe /c dir X:\PS1BiosRebuild\build\bios.bin` from inside WSL.
+
+So a Windows-side emulator can load `X:\PS1BiosRebuild\build\bios.bin` directly from a WSL
+build, with no copying and no UNC path.
+
+---
+
+## 2. Setup
+
+### Under WSL
+
+```sh
+curl -L -o redux.zip https://distrib.app/pub/org/pcsx-redux/project/dev-linux-x64/latest
+unzip redux.zip                     # -> PCSX-Redux-HEAD-x86_64.AppImage
+chmod +x PCSX-Redux-HEAD-x86_64.AppImage
+./PCSX-Redux-HEAD-x86_64.AppImage -version
+```
+
+The AppImage runs directly — this distro has FUSE. If a future image or distro does not,
+`./PCSX-Redux-HEAD-x86_64.AppImage --appimage-extract` unpacks it to `squashfs-root/` and
+`./squashfs-root/AppRun` behaves identically. Both were tried here and both work.
+
+Nothing else needs installing. In particular there is no dependency on a display, a GPU,
+or WSLg.
+
+### On Windows, if you want the GUI debugger
+
+| Download | Link |
+| --- | --- |
+| GUI build | <https://distrib.app/pub/org/pcsx-redux/project/dev-win-x64> |
+| CLI-only build | <https://distrib.app/pub/org/pcsx-redux/project/dev-win-cli-x64> |
+
+Both are zips, no installer. The CLI build is the same emulator without the graphical
+front end, and is the one to use if the Windows session is only there to run the harness.
+
+Nothing else is required for the harness itself — no MSVC, no Windows SDK, and no MIPS
+toolchain, since the image is built under WSL. Optional extras:
+
+- **A MIPS-capable GDB**, only if you want source-level stepping rather than the
+  emulator's own debugger. The upstream project ships `mips.ps1`
+  (<https://bit.ly/mips-ps1>), which installs a MIPS toolchain including `gdb`:
+  `mips install 16.1.0`. Under WSL the equivalent is the `gdb-multiarch` package — note
+  this WSL has **no** `gdb` at all today, only `lldb-22`.
+- **The full LLVM/CMake/Ninja set**, only if you also want to *build* on Windows.
+  `README.md` §"Building on Windows" already covers that, and it remains optional.
+
+---
+
+## 3. Running the image
+
+```sh
+PCSX-Redux-HEAD-x86_64.AppImage \
+    -cli -stdout -interpreter \
+    -bios /mnt/x/PS1BiosRebuild/build/bios.bin \
+    -run < /dev/null
+```
+
+Flags that matter, all read out of `src/main/main.cc` upstream rather than from
+documentation:
+
+| Flag | Effect |
+| --- | --- |
+| `-cli`, `-no-ui` | text UI instead of ImGui; **no GL context** |
+| `-bios <path>` | load this image |
+| `-run` | start executing rather than sitting paused |
+| `-interpreter` / `-dynarec` | choose the CPU core; the interpreter traces better |
+| `-stdout` | log to stdout |
+| `-logfile <path>` | log to a file |
+| `-gdb`, `-gdb-port <n>` | enable the GDB server |
+| `-dofile <a.lua>` | run a Lua file before the main loop; repeatable |
+| `-exec "<lua>"` | run a Lua string before the main loop; repeatable |
+
+`PCSX.quit(code)` from Lua exits the emulator with that status, which is what makes an
+automated pass/fail harness possible: `-dofile` a script that installs a breakpoint or
+polls memory, then quits with 0 or 1. The upstream repo's own `tests/pcsxrunner/` is
+built this way and is the model to copy.
+
+Redirecting stdin from `/dev/null` keeps the text UI from waiting on input.
+
+### Reading the output
+
+PCSX-Redux prints every write to the POST register as `BIOS Trace1: 0xNN`, which lines up
+directly with `BOOT-12`'s codes. That is the cheapest possible progress indicator and it
+worked immediately.
+
+---
+
+## 4. What the first run found
+
+```
+Loaded BIOS: .../build/bios.bin
+Unknown bios loaded (b976f733)
+BIOS Trace1: 0x01
+BIOS Trace1: 0x02
+BIOS Trace1: 0x03
+BIOS Trace1: 0x04
+32-bit read from unknown address: 0fc004a0
+Encountered reserved opcode from 0x0fc004a0, firing an exception
+First chance exception: ReservedInstruction from 0x0fc004a0
+```
+
+POST reaches `0x04`, the boot path jumps into the relocated kernel, and the kernel's first
+call into ROM lands on nothing.
+
+### The defect: `jal` cannot leave its 256 MB region
+
+`0x0FC004A0` is the emulator's masked report of `0xAFC004A0`. The intended target was
+`0xBFC004A0` — `postCode`, in ROM.
+
+MIPS `j`/`jal` encode a 26-bit word target and take the top four bits of the address from
+the **current PC**. The relocated kernel runs at `0x00000500` (kuseg — `SYS-1`) and
+during boot is entered through its uncached alias at `0xA0000500`. Either way the top
+nibble is not `0xB`, so every `jal` from kernel code to a ROM address is silently
+retargeted into a region that holds nothing.
+
+The linker did not object; it wrapped the target and carried on. Decoding the built image
+finds **eight** such sites:
+
+| Caller | Site | Emitted | Intended | Callee |
+| --- | --- | --- | --- | --- |
+| `installExceptionVectors` | `0x000A48` | `0x0FC004B4` | `0xBFC004B4` | `flushCache` |
+| `psx::kernelInit` | `0x001538` | `0x0FC004A0` | `0xBFC004A0` | `postCode` |
+| `psx::kernelInit` | `0x001560` | `0x0FC004A0` | `0xBFC004A0` | `postCode` |
+| `psx::halt` | `0x001590` | `0x0FC004A0` | `0xBFC004A0` | `postCode` |
+| `scan` (`convert.cpp`) | `0x001730` | `0x0FC00E5C` | `0xBFC00E5C` | `psxTodigit` |
+| `swapElements` (`sort.cpp`) | `0x0019B4` | `0x0FC0067C` | `0xBFC0067C` | `psxMemcpy` |
+| `swapElements` | `0x0019D0` | `0x0FC0067C` | `0xBFC0067C` | `psxMemcpy` |
+| `swapElements` | `0x0019E0` | `0x0FC0067C` | `0xBFC0067C` | `psxMemcpy` |
+
+Reproduce with:
+
+```sh
+python3 - <<'EOF'
+import sys, subprocess, re, pathlib, bisect
+sys.path.insert(0, 'tools'); import checkimage as ci
+syms = ci.readSymbols(pathlib.Path('build/bios.elf'))
+items = sorted((v, k) for k, v in syms.items()); addrs = [a for a, _ in items]
+owner = lambda a: items[bisect.bisect_right(addrs, a) - 1][1]
+out = subprocess.run([ci.toolPath("llvm-objdump"), '-d', 'build/bios.elf'],
+                     capture_output=True, text=True).stdout
+for line in out.splitlines():
+    m = re.match(r'\s+([0-9a-f]+): [0-9a-f ]+\t(jal|j)\t0x([0-9a-f]+)', line)
+    if not m: continue
+    src, tgt = int(m.group(1), 16), int(m.group(3), 16)
+    if src < 0x10000 and tgt >= 0x0F000000:
+        print(f"{owner(src):<40} {src:#08x} -> {tgt:#010x} (meant {tgt|0xB0000000:#010x} "
+              f"{owner(tgt|0xB0000000)})")
+EOF
+```
+
+### This is architectural, not a typo
+
+The rule it breaks is "kernel code must not call ROM code with a direct jump", and the
+reference obeys it — `docs/analysis/15-syscall-handler.md` records the cross-vector thunk
+at `0x6A80` (`addiu $t2, $zero, 0xa0` / `jr $t2` / `addiu $t1, $zero, 0x40`), which exists
+precisely because the kernel cannot reach `A0(40h)` any other way.
+
+Three plausible fixes, not yet chosen:
+
+1. **Route through the syscall vectors**, as the reference does. Most faithful; costs a
+   vector round trip and only works for functions that have a slot. `postCode` and
+   `flushCache` are ROM-internal helpers, so this does not cover them by itself.
+2. **A register-jump thunk** — `lui`/`ori`/`jalr` — for kernel→ROM calls. Cheap and
+   general, and mirrors what `trampolineA0` already does correctly.
+3. **Move the callee into the kernel.** Right for `psxMemcpy` and `psxTodigit` if the
+   duplication is acceptable; wrong for `flushCache`, which must run uncached from ROM
+   (`SYS-10`).
+
+Whichever is chosen, the check belongs in `tools/checkimage.py`: **no `j`/`jal` in the
+kernel region may have a target outside it.** The scan above is already the check; it just
+needs a requirement ID and a home. That would have caught this before the emulator existed,
+which is the point of §4 of `docs/project-state.md`.
+
+---
+
+## 5. What to do next
+
+1. Add the static check above, so the failure has a name and cannot come back.
+2. Pick a fix and apply it to all eight sites.
+3. Get POST past `0x04` and on to `0x06`.
+4. Then the sequence `docs/project-state.md` §4 asks for: `OpenTh` succeeds, a `syscall`
+   returns, a timer tick is acknowledged, and an event opened on class `0xF2000000` /
+   spec `2` sees that tick — reachable in one script via `OpenEvent`, `EnableEvent`,
+   `SetRCnt`, `StartRCnt`, `WaitEvent`.
+5. Wrap it as a `-dofile` Lua script that ends in `PCSX.quit(0)` or `PCSX.quit(1)`, so it
+   can join `checkimage` and `ctest` as a third gate.
+
+Do not delete `checkimage.py` coverage as the emulator grows: it runs in a second, needs
+no download, and catches things — including, in hindsight, this one — before anything has
+to boot.

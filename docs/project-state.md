@@ -3,8 +3,8 @@
 Read this first when picking the project up. It records where the implementation stands,
 how the work is done, what the verification does and does not cover, and what is next.
 
-`README.md` is the front door for building and running things. This is the working
-document.
+`README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
+is the front door for running. This is the working document.
 
 ---
 
@@ -49,8 +49,12 @@ document.
 - **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The largest
   remaining block.
 - **Drivers**.
-- **Nothing has ever run in an emulator.** Verification is static analysis plus host-native
-  unit tests. See §4.
+- **Boot stops at POST `0x04`.** The first emulator run (2026-07-30) found that every
+  `jal` from the relocated kernel into ROM is silently retargeted by the linker —
+  `j`/`jal` take their top four address bits from the PC, and the kernel does not run in
+  ROM's region. Eight sites. Full diagnosis and the reproduce command are in
+  [`docs/emulator-harness.md`](emulator-harness.md) §4. **This blocks everything below
+  it**: nothing past `kernelInit`'s second POST write has ever executed.
 
 ---
 
@@ -129,6 +133,21 @@ Base `0x00000500`, not `0x80000500`. Table entries are absolute addresses softwa
 back, and the reference publishes them as bare `0x0000xxxx`. The R3000A here has no TLB, so
 kuseg is direct-mapped and cached.
 
+### …so kernel code cannot `jal` into ROM
+
+`j`/`jal` encode a 26-bit word target and take the top four address bits from the current
+PC. The kernel runs at `0x00000500`, and is entered during boot through its uncached alias
+at `0xA0000500`; ROM is at `0xBFC00000`. No direct jump can cross that.
+
+**The linker does not complain — it wraps the target and carries on.** That is how eight
+of them shipped undetected through the link script, `checkimage` and the host tests. The
+reference has the same constraint and answers it with cross-vector thunks
+(`docs/analysis/15-syscall-handler.md`, `0x6A80`); `trampolineA0` already does the right
+thing with `lui`/`addiu`/`jr`.
+
+Anything in `src/kernel/` or `src/lib/` that calls something in `src/boot/` hits this. See
+[`docs/emulator-harness.md`](emulator-harness.md) §4.
+
 ### A TCB *contains* the exception save area
 
 `$k0 = TCB + 8`, register `N` at `N * 4` from there, then EPC/`$hi`/`$lo`/`Status`/`Cause`.
@@ -196,13 +215,14 @@ Do not "fix" these; the tests assert them.
 
 ## 4. What verification covers, and what it misses
 
-Three layers, none of which is complete:
+Four layers, none of which is complete:
 
 | Layer | Covers | Blind to |
 | --- | --- | --- |
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
+| PCSX-Redux, headless | anything that only exists at run time | whatever the image has not reached yet — currently everything past POST `0x04` |
 
 ### Known gaps
 
@@ -219,22 +239,32 @@ Three layers, none of which is complete:
   cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
   verifier delivers before it acknowledges" and "a callback is actually reachable" are
   both unverified until something runs the image.
-- **No emulator has ever run the image.** The first run should assert, in order: the POST
-  register reaches `0x06`, `OpenTh` succeeds, a `syscall` returns, a timer tick is
-  acknowledged, and an event opened on `0xF2000000`/spec `2` sees that tick. The last one
-  is now reachable in a single sequence: `OpenEvent`, `EnableEvent`, `SetRCnt`,
-  `StartRCnt`, `WaitEvent`.
+- **Region-crossing jumps.** Neither the link script nor `checkimage` noticed eight
+  `jal`s from the kernel to ROM that the linker had silently wrapped, and the host tests
+  cannot see call targets at all. An emulator found it in four seconds. The check is a
+  ten-line scan of the built image and is described in
+  [`docs/emulator-harness.md`](emulator-harness.md) §4 — write it before fixing the
+  sites, so the failure has a name.
+- **Everything past POST `0x04`.** The image now runs, but only that far, so every
+  requirement below the boot path is still verified by static analysis and host tests
+  alone. The intended first milestone remains: POST reaches `0x06`, `OpenTh` succeeds, a
+  `syscall` returns, a timer tick is acknowledged, and an event opened on
+  `0xF2000000`/spec `2` sees that tick — reachable in one sequence via `OpenEvent`,
+  `EnableEvent`, `SetRCnt`, `StartRCnt`, `WaitEvent`.
 
 ---
 
 ## 5. Next steps, in order
 
-1. **The emulator harness** — PCSX-Redux first, for its GDB server. `README.md` has the
-   Windows notes. Promoted to first: the timer → interrupt → event chain is now complete
-   end to end, and everything below adds more code on top of a base nothing has ever
-   executed.
-2. **The remaining interrupt sources** — controller, CD-ROM, memory card.
-3. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. Note
+1. **Fix the region-crossing `jal`s**, and add the static check that catches them.
+   [`docs/emulator-harness.md`](emulator-harness.md) §4 lists all eight sites, three
+   candidate fixes and the scan to turn into a `checkimage` requirement. Nothing else is
+   worth starting first — the image stops at POST `0x04` until this is done.
+2. **Get the first milestone green** — the sequence in §4 above, as a `-dofile` Lua script
+   ending in `PCSX.quit(0)`/`PCSX.quit(1)`, so the emulator joins `checkimage` and `ctest`
+   as a third gate.
+3. **The remaining interrupt sources** — controller, CD-ROM, memory card.
+4. **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. Note
    `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes first.
 
 ### Deferred by choice

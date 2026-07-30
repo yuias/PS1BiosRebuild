@@ -85,8 +85,10 @@ both a ROM image and a host executable. The shared sources under `src/lib/` buil
 in both, with `<psx/rom_section.hpp>` collapsing to a no-op off-target.
 
 `src/lib/setjmp.S` is the exception: it is assembly, so the host cannot build it.
-Groups like that are verified statically by `tools/checkimage.py` until the emulator
-harness exists.
+Groups like that are verified statically by `tools/checkimage.py`.
+
+To actually execute a built image, see [`docs/emulator-harness.md`](docs/emulator-harness.md).
+PCSX-Redux runs it headless — no display, no GPU, and WSL is enough.
 
 ## Building on Windows
 
@@ -110,11 +112,11 @@ would fail late and confusingly:
 llvm-objdump --version    # look for "mips" in the registered targets
 ```
 
-**Consider not moving the build at all.** Building under WSL and running the
-emulator natively works today with no porting risk — the image is reachable from
-Windows at `\\wsl.localhost\<distro>\<path-to-build>\bios.bin`, and emulators are
-happy to load it from there. Native Windows builds are worth having for
-portability, but they are not a prerequisite for emulator testing.
+**Consider not moving the build at all.** Native Windows builds are worth having
+for portability, but they are not a prerequisite for emulator testing: the
+emulator runs headless under WSL against the WSL build.
+[`docs/emulator-harness.md`](docs/emulator-harness.md) covers both sides,
+including how to reach a WSL-built image from a Windows-side emulator.
 
 ## Tooling
 
