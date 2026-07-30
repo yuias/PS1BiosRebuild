@@ -44,6 +44,34 @@ build rather than producing a subtly wrong ROM:
   see: table contents (no null slots), dispatcher instruction encodings, and that
   `flushCache` is ROM-resident.
 
+## Building on Windows
+
+The toolchain file probes for both versioned (`clang-22`, Debian/Ubuntu) and
+unversioned (`clang`, official installers) LLVM binaries, so the same configure
+command works on Windows. Pin a version with `-DPSX_LLVM_SUFFIX=-22` when several
+are installed.
+
+```powershell
+winget install LLVM.LLVM Kitware.CMake Ninja-build.Ninja Python.Python.3.13
+# then, with the LLVM bin directory on PATH:
+cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mipsel-psx.cmake
+cmake --build build
+```
+
+No MSVC or Windows SDK is needed: nothing links against the host runtime. Do
+check that the LLVM build has the MIPS backend registered, since a trimmed build
+would fail late and confusingly:
+
+```powershell
+llvm-objdump --version    # look for "mips" in the registered targets
+```
+
+**Consider not moving the build at all.** Building under WSL and running the
+emulator natively works today with no porting risk — the image is reachable from
+Windows at `\\wsl.localhost\<distro>\<path-to-build>\bios.bin`, and emulators are
+happy to load it from there. Native Windows builds are worth having for
+portability, but they are not a prerequisite for emulator testing.
+
 ## Tooling
 
 Reference images go in `assets/` (gitignored — see

@@ -7,15 +7,40 @@
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR mipsel)
 
-set(PSX_LLVM_SUFFIX "-22" CACHE STRING "Suffix of the LLVM tool binaries")
+# Debian and Ubuntu ship versioned binaries (clang-22, ld.lld-22); the official
+# Windows and macOS installers do not. Probe rather than assume, so the same
+# toolchain file works on all of them. Override -DPSX_LLVM_SUFFIX=... to pin a
+# particular version when several are installed.
+if(NOT DEFINED PSX_LLVM_SUFFIX)
+  find_program(PSX_PROBE_VERSIONED_CLANG clang-22)
+  if(PSX_PROBE_VERSIONED_CLANG)
+    set(PSX_LLVM_SUFFIX "-22")
+  else()
+    set(PSX_LLVM_SUFFIX "")
+  endif()
+endif()
+set(PSX_LLVM_SUFFIX "${PSX_LLVM_SUFFIX}"
+    CACHE STRING "Version suffix of the LLVM tool binaries")
 
-set(CMAKE_C_COMPILER "clang${PSX_LLVM_SUFFIX}")
-set(CMAKE_CXX_COMPILER "clang++${PSX_LLVM_SUFFIX}")
-set(CMAKE_ASM_COMPILER "clang${PSX_LLVM_SUFFIX}")
-set(CMAKE_AR "llvm-ar${PSX_LLVM_SUFFIX}")
-set(CMAKE_RANLIB "llvm-ranlib${PSX_LLVM_SUFFIX}")
-set(PSX_OBJCOPY "llvm-objcopy${PSX_LLVM_SUFFIX}" CACHE STRING "llvm-objcopy binary")
-set(PSX_OBJDUMP "llvm-objdump${PSX_LLVM_SUFFIX}" CACHE STRING "llvm-objdump binary")
+# Resolve to absolute paths. On Windows the build tool does not necessarily
+# inherit the PATH that configured the project.
+function(psxFindTool out_var name)
+  find_program(${out_var} NAMES "${name}${PSX_LLVM_SUFFIX}" "${name}" REQUIRED)
+endfunction()
+
+psxFindTool(PSX_CC clang)
+psxFindTool(PSX_CXX clang++)
+psxFindTool(PSX_AR llvm-ar)
+psxFindTool(PSX_RANLIB llvm-ranlib)
+psxFindTool(PSX_LD ld.lld)
+psxFindTool(PSX_OBJCOPY llvm-objcopy)
+psxFindTool(PSX_OBJDUMP llvm-objdump)
+
+set(CMAKE_C_COMPILER "${PSX_CC}")
+set(CMAKE_CXX_COMPILER "${PSX_CXX}")
+set(CMAKE_ASM_COMPILER "${PSX_CC}")
+set(CMAKE_AR "${PSX_AR}")
+set(CMAKE_RANLIB "${PSX_RANLIB}")
 
 set(CMAKE_C_COMPILER_TARGET mipsel-none-elf)
 set(CMAKE_CXX_COMPILER_TARGET mipsel-none-elf)
@@ -67,7 +92,7 @@ set(CMAKE_CXX_FLAGS_INIT
 # the host GNU ld and fails on MIPS objects; -fuse-ld=lld does not help because
 # the delegation happens first. Invoking the linker ourselves also means link
 # flags are plain ld flags with no -Wl, wrapping.
-set(CMAKE_LINKER "ld.lld${PSX_LLVM_SUFFIX}")
+set(CMAKE_LINKER "${PSX_LD}")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "--build-id=none")
 
 set(PSX_LINK_RULE

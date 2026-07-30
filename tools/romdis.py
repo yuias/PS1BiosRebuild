@@ -50,9 +50,11 @@ def toolPath(name: str) -> str:
 def buildWrapperElf(blob: pathlib.Path, vma: int,
                     workdir: pathlib.Path) -> pathlib.Path:
     stub = workdir / "wrap.S"
+    # as_posix(): a Windows path's backslashes would be read as escapes inside the
+    # assembler string literal. Forward slashes work on every host.
     stub.write_text(
         '.section .image, "ax"\n'
-        f'.incbin "{blob.resolve()}"\n'
+        f'.incbin "{blob.resolve().as_posix()}"\n'
     )
 
     # An explicit output-section address keeps lld from reserving space for the
