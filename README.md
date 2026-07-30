@@ -4,8 +4,8 @@ A reimplementation of the PlayStation (PSX) BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
-Status: **boot path, syscall dispatch and exception entry working; 47 of 192 A0,
-12 of 94 B0 and 7 of 30 C0 functions implemented.**
+Status: **boot path, syscall dispatch and exceptions working; 47 of 192 A0, 13 of 94 B0
+and 8 of 30 C0 functions implemented.**
 
 The A0 side covers memory primitives, string functions, character classes, numeric
 conversion, the heap allocator, `rand`, sorting/searching and `setjmp`/`longjmp`. The
@@ -14,10 +14,13 @@ chains and returns, and nodes can be registered into and removed from those chai
 Event descriptors can be opened, closed, enabled, disabled and tested, and thread
 control blocks can be allocated and released.
 
-**No exception is handled yet**, because nothing is registered in the chains. An
-interrupt is survivable; any fault — a syscall, a break, an address error — loops. That
-is why `ChangeTh`, which works by raising a syscall, is deliberately left unimplemented,
-and why a syscall chain handler is the next thing needed. `DeliverEvent` and `WaitEvent`,
+The syscall chain handler is registered, so `syscall`, critical sections and thread
+switching all work — `ChangeTh` raises a syscall and the exception path performs the
+switch. An unrecognised exception stops with a POST code rather than looping.
+
+**Interrupts are still not handled**: the syscall node declines them and nothing else is
+registered, so an interrupt saves state, finds no taker and resumes. That means no timer,
+no controller, no CD-ROM until the interrupt verifier lands. `DeliverEvent`, `WaitEvent`,
 stdio and the drivers are not started.
 
 Nothing has been run in an emulator yet: verification so far is static analysis plus
@@ -209,6 +212,9 @@ objects.
 - [`docs/analysis/14-threads.md`](docs/analysis/14-threads.md) - the TCB layout and how
   it contains the exception save area, and why `ChangeTh` is a `syscall` rather than a
   call.
+- [`docs/analysis/15-syscall-handler.md`](docs/analysis/15-syscall-handler.md) - the only
+  node the reference registers by default, the four syscall numbers, and why critical
+  sections manipulate `IEp` rather than `IEc`.
 - [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
   requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
@@ -235,6 +241,8 @@ objects.
 - [`docs/spec/12-threads.md`](docs/spec/12-threads.md) - thread control block
   requirements, `THR-1` through `THR-8`. `THR-6` records a verification gap that needs
   an emulator.
+- [`docs/spec/13-syscall-handler.md`](docs/spec/13-syscall-handler.md) - syscall handler
+  requirements, `SYSC-1` through `SYSC-12`.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
