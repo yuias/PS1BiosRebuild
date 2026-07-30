@@ -9,6 +9,7 @@
 #include <psx/console.hpp>
 
 #include <psx/file.hpp>
+#include <psx/stdio.hpp>
 
 namespace {
 
@@ -41,6 +42,8 @@ void psxInitConsole(int32_t console) {
   // installing one implies deinitialising the other -- which is also what makes them
   // mutually exclusive without a check.
   psxRemoveDevice("tty");
+  // CHR-2: the reference clears the column here too, next to the console it belongs to.
+  psxResetTerminalColumn();
 
   switch (console) {
     case kPsxConsoleDummy:

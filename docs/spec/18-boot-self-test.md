@@ -29,7 +29,8 @@ the first thing that broke.
 | 9 | the file and device tables are published in low memory — `FD-2b`, `DEV-2a` | `0xE9` |
 | 10 | a file was opened, written and closed through a device — `FILE-5`, `FILE-8`, `FILE-13` | `0xEA` |
 | 11 | the boot's own console answers on `stdin` and `stdout` — `CON-5`, `CON-2a` | `0xEB` |
-| — | everything above passed | `0xEC` |
+| 12 | `putchar` expanded a tab, sent CRLF and tracked its column — `CHR-3` | `0xEC` |
+| — | everything above passed | `0xED` |
 | — | a step failed | `0xEE` |
 
 Step 6 is a test rather than a wait: the delivery already happened, on the same tick, and
@@ -71,6 +72,13 @@ observable: without it the second run's `stdin` and `stdout` take fresh slots an
 numbering drifts. `CON-7a` is why steps 8 and 10 had to move off descriptors `0` and `1`
 when this landed -- descriptor `0` is `stdin` now, and clearing its flags would have
 closed the console.
+
+Step 12 checks the column rather than the output, because on the target the bytes go into
+the dummy console and vanish (`CON-2b`). The column is the group's only state and it
+survives, so a tab that stops at the wrong multiple, a newline that fails to reset, or a
+`putc` that wrongly went through `putchar` all show up in it. Turning `CHR-3a`'s do-while
+into a while was tried: the host test and this step both fail, which is the intended
+overlap rather than redundancy — one sees the bytes, the other sees them on a CPU.
 
 Step 5 is the one that matters most: it is the only thing that exercises the exception
 entry, the chain walk, a verifier, `DeliverEvent` and `I_STAT = ~bit` together, and none
@@ -145,7 +153,7 @@ dispatched function is free to use it.
 
 | ID | Requirement |
 | --- | --- |
-| SELF-1 | Eleven ordered steps, one POST code each, `0xEC` pass and `0xEE` fail. |
+| SELF-1 | Twelve ordered steps, one POST code each, `0xED` pass and `0xEE` fail. |
 | SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
 | SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
 | SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |

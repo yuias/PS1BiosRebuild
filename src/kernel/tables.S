@@ -103,7 +103,13 @@ kB0Table:
     .word psxIoctl                      /* B0(37h) */
     Unimplemented 0x01                  /* B0(38h) */
     .word psxIsatty                     /* B0(39h) */
-    Unimplemented 0x0D                  /* B0(3Ah)-B0(46h) */
+    .word psxGetc                       /* B0(3Ah) */
+    .word psxPutc                       /* B0(3Bh) */
+    .word psxGetchar                    /* B0(3Ch) */
+    .word psxPutchar                    /* B0(3Dh) */
+    Unimplemented 0x01                  /* B0(3Eh) gets: deferred, see CHR-8 */
+    .word psxPuts                       /* B0(3Fh) */
+    Unimplemented 0x07                  /* B0(40h)-B0(46h) */
     .word psxAddDevice                  /* B0(47h) */
     .word psxRemoveDevice               /* B0(48h) */
     Unimplemented 0x0B                  /* B0(49h)-B0(53h) */

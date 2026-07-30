@@ -148,6 +148,12 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     0x36: ("psxClose", "FILE-1"),
     0x37: ("psxIoctl", "FILE-1"),
     0x39: ("psxIsatty", "FILE-1"),
+    # docs/spec/24-character-io.md, CHR-1. 0x3E (gets) stays on the stub, see CHR-8.
+    0x3A: ("psxGetc", "CHR-1"),
+    0x3B: ("psxPutc", "CHR-1"),
+    0x3C: ("psxGetchar", "CHR-1"),
+    0x3D: ("psxPutchar", "CHR-1"),
+    0x3F: ("psxPuts", "CHR-1"),
     # docs/spec/17-wait-and-undeliver.md, WAIT-1.
     0x0A: ("psxWaitEvent", "WAIT-1"),
     0x20: ("psxUnDeliverEvent", "WAIT-1"),

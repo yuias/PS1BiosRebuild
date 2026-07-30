@@ -12,8 +12,8 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 48 | 192 |
-| B0 | 32 | 94 |
+| A0 | 54 | 192 |
+| B0 | 37 | 94 |
 | C0 | 15 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
@@ -57,6 +57,10 @@ is the front door for running. This is the working document.
   whose sixteen entry points all return 0, `C0(1Bh)` installs it, and `C0(12h)` runs the
   whole file-system init. `kernelInit` calls it, so the machine now boots with `stdin` on
   descriptor `0` and `stdout` on `1`, and `open("tty00:")` succeeds.
+- **Character I/O** (`docs/spec/24-character-io.md`): `getc`, `putc`, `getchar`,
+  `putchar` and `puts`, published under six A0 slots as well. `putchar` is a terminal --
+  it expands tabs to an eight-column stop, sends CRLF and tracks a column. `gets` is
+  deferred (`CHR-8`).
 - **The table publications** (`FD-2b`, `DEV-2a`): the file control block and device
   tables are advertised at `0x140`/`0x144` and `0x150`/`0x154`, the same way low memory
   already advertises the TCB and event tables. Write-only — the kernel's own lookups use
@@ -75,8 +79,9 @@ is the front door for running. This is the working document.
 - **Any device that does something.** The console exists but every operation returns 0
   and writes nothing. A real console (`A0(98h)`, over SIO), the memory card (`A0(97h)`)
   and the CD-ROM (`A0(96h)`) are all unwritten.
-- **stdio and the character functions** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The
-  largest remaining block, and behind the file functions in the order.
+- **`printf`** — `A0(3Fh)`. The character I/O it emits through now exists; the engine
+  itself, 718 instructions at `0xBFC00DA0`, is unwritten. It is what still blocks the
+  diagnostics `DEV-1`, `FD-5a` and `FILE-12` defer.
 - **Everything outside the self-test's chain is still unexecuted.** `runimage.py` proves
   the boot path, threads, a `syscall`, a timer interrupt and an event delivery. Every
   A-function — the string, memory and conversion library, the heap, sorting — has never
@@ -252,6 +257,13 @@ Do not "fix" these; the tests assert them.
 - `WaitEvent` on an enabled callback-mode event spins forever — `DeliverEvent` never marks
   a callback descriptor delivered, and `WaitEvent` does not check `mode`.
 - `longjmp(buf, 0)` returns 0, not 1.
+- `putchar` expands a tab to the next eight-column stop and **never writes the tab**; a
+  tab already at a stop still costs a full eight spaces.
+- `putchar('\n')` emits `'\r'` first. `putc` does none of this — it is one `write`.
+- `getchar` masks to **seven bits** and ignores the read's result, so it can never report
+  end of input and is not `getc(0)`.
+- `getc` sign-extends, so a data byte of `0xFF` is indistinguishable from failure.
+- `puts` adds **no** newline and prints `"<NULL>"` for a null pointer.
 - The dummy console is a `"tty"` that `isatty` **denies** — its flag word is `0x01` and
   `isatty` tests `0x02`. The serial console sets `0x03`. Two devices of the same name
   disagree.
@@ -335,11 +347,10 @@ Four layers, none of which is complete:
    `docs/analysis/26` the descriptor's shape. All three need hardware analysis, which
    nothing in the project has needed since the root counters.
 
-2. **stdio and the character functions** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`, and
-   `printf` with them. `printf` alone unblocks three deferred diagnostics: `B0(49h)`
-   (`DEV-1`), the full-table message (`FD-5a`) and `lseek`/`read`'s (`FILE-12`).
-   Note `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side
-   comes first.
+2. **`printf`.** `A0(3Fh)` is a thin wrapper on a `vprintf(fd, fmt, args)` engine at
+   `0xBFC00DA0` -- 718 instructions with a jump table, the largest single function in the
+   project so far. It emits through `B0(3Dh)`, which now exists, so nothing else blocks
+   it. Landing it unblocks `DEV-1`, `FD-5a` and `FILE-12`.
 
 3. **Drivers for the sources `C0(0Ch)` now reports** — CD-ROM, controller, memory card.
    The interrupt plumbing is done; what is missing is the hardware setup that makes an

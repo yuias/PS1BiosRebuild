@@ -8,12 +8,23 @@ RecordedOp g_ops[kMaxRecordedOps];
 uint32_t g_opCount = 0;
 int32_t g_opResult = 0;
 uint32_t g_zeroBlockTraps = 0;
+char g_writtenBytes[kMaxWrittenBytes];
+uint32_t g_writtenCount = 0;
+int32_t g_lastWriteFd = -1;
 
 namespace {
 
 constexpr uint32_t kMaxBuffers = 32;
 const void* g_buffers[kMaxBuffers];
 uint32_t g_bufferCount = 0;
+
+// Copy what a write is carrying while the caller's buffer is still in scope.
+void captureWrite(PsxFileControlBlock* file, const void* buffer, int32_t length) {
+  g_lastWriteFd = file->descriptor;
+  for (int32_t i = 0; i < length && g_writtenCount < kMaxWrittenBytes; ++i) {
+    g_writtenBytes[g_writtenCount++] = static_cast<const char*>(buffer)[i];
+  }
+}
 
 int32_t record(PsxTargetAddr op, PsxFileControlBlock* file, int32_t a1, int32_t a2,
                const char* name) {
@@ -34,6 +45,10 @@ PsxTargetAddr testBuffer(const void* pointer) {
   return ++g_bufferCount;
 }
 
+const void* testBufferPointer(PsxTargetAddr address) {
+  return (address == 0 || address > g_bufferCount) ? nullptr : g_buffers[address - 1];
+}
+
 void resetTestFileOps() {
   for (auto& op : g_ops) {
     op = RecordedOp{};
@@ -42,6 +57,8 @@ void resetTestFileOps() {
   g_opResult = 0;
   g_zeroBlockTraps = 0;
   g_bufferCount = 0;
+  g_writtenCount = 0;
+  g_lastWriteFd = -1;
 }
 
 extern "C" {
@@ -74,6 +91,9 @@ int32_t psxInvokeDeviceOpen(PsxTargetAddr op, PsxFileControlBlock* file,
 }
 
 int32_t psxInvokeDeviceTransfer(PsxTargetAddr op, PsxFileControlBlock* file, int32_t dir) {
+  if (dir == 2) {
+    captureWrite(file, testBufferPointer(file->buffer), file->length);
+  }
   return record(op, file, dir, 0, nullptr);
 }
 

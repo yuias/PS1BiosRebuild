@@ -62,16 +62,23 @@ emits one. The `'\t'` byte never reaches `write`.
 `kCtypeSpace`, which the mask rejects, so the carriage return does not advance the column
 — then the column is reset and the `'\n'` is written.
 
-### CHR-3c: The advance mask is `0x97`
+### CHR-3c: The advance mask is exactly "printable"
 
-`upper | lower | digit | punct | 0x80`. Space is `kCtypeSpace | kCtypePunct`, so it
-advances, which is what terminates `CHR-3a`'s loop.
+The reference tests `ctype[c] & 0x97` — `upper | lower | digit | punct | 0x80`. Checked
+against all 256 entries of the reference table, that selects exactly `0x20`-`0x7E`.
+Space is `kCtypeSpace | kCtypePunct`, so it advances, which is what terminates `CHR-3a`'s
+loop; `0x7F` is control and does not.
 
-`0x80` is a `ctype` bit `docs/spec/05` never named and nothing else tests. No entry in
-`0x00`-`0x7F` sets it, so over ASCII the mask is effectively `0x17` and our table gives
-the same answers. It differs only in `0x80`-`0xFE`, which `CVT-2a` classifies as zero
-here and the reference does not — one column of drift on a path already recorded as a
-deviation. Not worth reopening `CVT-2a` for.
+Two things follow, and both were worth checking rather than assuming:
+
+- `0x80` is a `ctype` bit `docs/spec/05` never named and nothing else tests. **No entry
+  anywhere in the table sets it**, so it contributes nothing at all.
+- **No entry in `0x80`-`0xFF` sets any of the mask's bits either.** So `CVT-2a`'s
+  deviation — we classify the high half as zero and the reference does not — is invisible
+  here. `putchar` behaves identically across the whole byte range.
+
+The range test is therefore not an ASCII-only approximation of the table, as most such
+substitutions are. It agrees on all 256 values.
 
 ### CHR-3d: Output is always descriptor 1
 
@@ -181,7 +188,7 @@ what makes `CHR-3`'s expansion observable without a target.
 | CHR-3 | `putchar` expands tabs, emits CRLF, and tracks the column. |
 | CHR-3a | A tab becomes at least one space and is never written. |
 | CHR-3b | `'\n'` emits `'\r'` first and resets the column. |
-| CHR-3c | The advance mask is `0x97`; `0x80` is inert over ASCII. |
+| CHR-3c | The advance mask selects exactly `0x20`-`0x7E`, on all 256 entries. |
 | CHR-3d | `putchar` always writes to descriptor 1. |
 | CHR-3e | The signed remainder is codegen, not behaviour. |
 | CHR-4 | `getc` returns the sign-extended byte, or `-1`. |

@@ -33,4 +33,19 @@ extern uint32_t g_zeroBlockTraps;
 // Register a buffer address a test can recognise coming back out.
 PsxTargetAddr testBuffer(const void* pointer);
 
+// The reverse: what psxBufferAddr was given for this address. Null if it was never
+// registered.
+//
+// Only valid DURING a dispatch. Callers like psxPutchar hand psxWrite the address of a
+// local, so by the time a test inspects the recorded op that pointer is dangling -- which
+// is why the bytes are captured below at dispatch time instead.
+const void* testBufferPointer(PsxTargetAddr address);
+
+// Bytes a write dispatch was actually carrying, copied while the caller's buffer is still
+// alive. This is what makes CHR-3's tab expansion and CRLF observable without a target.
+inline constexpr uint32_t kMaxWrittenBytes = 256;
+extern char g_writtenBytes[kMaxWrittenBytes];
+extern uint32_t g_writtenCount;
+extern int32_t g_lastWriteFd;
+
 void resetTestFileOps();

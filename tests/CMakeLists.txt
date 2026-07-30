@@ -46,6 +46,7 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/device.cpp"
     "${PSX_ROOT}/src/lib/file.cpp"
     "${PSX_ROOT}/src/lib/console.cpp"
+    "${PSX_ROOT}/src/lib/stdio.cpp"
     "${PSX_ROOT}/src/boot/tty_device.cpp")
 target_include_directories(psx_lib PUBLIC "${PSX_ROOT}/include")
 target_compile_options(psx_lib PRIVATE -Wall -Wextra)
@@ -106,6 +107,10 @@ add_executable(test_console test_console.cpp console_stub.cpp device_stub.cpp fi
 target_link_libraries(test_console PRIVATE psx_lib)
 target_compile_options(test_console PRIVATE -Wall -Wextra)
 
+add_executable(test_stdio test_stdio.cpp console_stub.cpp device_stub.cpp file_stub.cpp)
+target_link_libraries(test_stdio PRIVATE psx_lib)
+target_compile_options(test_stdio PRIVATE -Wall -Wextra)
+
 add_executable(test_defint test_defint.cpp)
 target_link_libraries(test_defint PRIVATE psx_lib)
 target_compile_options(test_defint PRIVATE -Wall -Wextra)
@@ -129,3 +134,4 @@ add_test(NAME defint COMMAND test_defint)
 add_test(NAME device COMMAND test_device)
 add_test(NAME file COMMAND test_file)
 add_test(NAME console COMMAND test_console)
+add_test(NAME stdio COMMAND test_stdio)

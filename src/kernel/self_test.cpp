@@ -18,6 +18,7 @@
 #include <psx/file.hpp>
 #include <psx/interrupt.hpp>
 #include <psx/rcnt.hpp>
+#include <psx/stdio.hpp>
 #include <psx/thread.hpp>
 
 #include <psx/hardware.inc>
@@ -407,6 +408,47 @@ void runSelfTest() {
       // Put the machine back the way the boot left it.
       psxInitFileSystem(kPsxConsoleDummy);
       postCode(PSX_POST_SELFTEST_CONSOLE);
+
+      // 12. CHR-3. The column is the only state in the character group, and it is what
+      // makes the expansion checkable without capturing the output: on the target the
+      // bytes go into the dummy console and vanish, but the column does not.
+      psxResetTerminalColumn();
+      psxPutchar('a');
+      psxPutchar('b');
+      psxPutchar('c');
+      // CHR-3a: to the next multiple of eight, and the tab is never written.
+      psxPutchar('\t');
+      if (psxTerminalColumn() != 8) {
+        fail();
+      }
+      // CHR-3b: the carriage return does not advance, and the newline resets.
+      psxPutchar('\n');
+      if (psxTerminalColumn() != 0) {
+        fail();
+      }
+      // CHR-3a: a tab at a stop still costs a full one.
+      psxPutchar('\t');
+      if (psxTerminalColumn() != 8) {
+        fail();
+      }
+      // CHR-6a: putc is not putchar -- no expansion, and the column is untouched.
+      psxPutc('\t', 1);
+      if (psxTerminalColumn() != 8) {
+        fail();
+      }
+      // CHR-7: through putchar, so "ab" advances two and nothing is appended.
+      psxResetTerminalColumn();
+      psxPuts("ab");
+      if (psxTerminalColumn() != 2) {
+        fail();
+      }
+      // CHR-7: and a null pointer prints six characters rather than faulting.
+      psxResetTerminalColumn();
+      psxPuts(nullptr);
+      if (psxTerminalColumn() != 6) {
+        fail();
+      }
+      postCode(PSX_POST_SELFTEST_STDIO);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

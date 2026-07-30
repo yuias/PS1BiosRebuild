@@ -76,6 +76,7 @@ add_executable(bios.elf
     src/lib/device.cpp
     src/lib/file.cpp
     src/lib/console.cpp
+    src/lib/stdio.cpp
     src/lib/setjmp.S)
 
 target_include_directories(bios.elf PRIVATE include)
