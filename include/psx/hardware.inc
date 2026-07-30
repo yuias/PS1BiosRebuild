@@ -67,6 +67,23 @@
  */
 #define PSX_COP2_OP_TAG 0x4A
 
+/* ---- Interrupt controller and root counters ------------------------------ */
+
+#define PSX_IRQ_BASE 0x1F801070
+#define PSX_IRQ_STAT_OFF 0x00
+#define PSX_IRQ_MASK_OFF 0x04
+
+/*
+ * Three root counters, 0x10 apart. VBLANK is not one of them, despite being reported under
+ * the fourth root counter's event class -- see docs/spec/14-interrupt-nodes.md, IRQ-3.
+ */
+#define PSX_RCNT_BASE 0x1F801100
+#define PSX_RCNT_STRIDE 0x10
+#define PSX_RCNT_COUNT 3
+#define PSX_RCNT_COUNT_OFF 0x00
+#define PSX_RCNT_MODE_OFF 0x04
+#define PSX_RCNT_TARGET_OFF 0x08
+
 /* ---- Thread control blocks ----------------------------------------------- */
 
 /*

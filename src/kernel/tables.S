@@ -30,7 +30,7 @@
     .align 2
     .globl kC0Table
 kC0Table:
-    Unimplemented 0x01                  /* C0(00h) */
+    .word psxEnqueueTimerAndVblankIrqs   /* C0(00h) */
     .word psxEnqueueSyscallHandler       /* C0(01h) */
     .word psxSysEnqIntRP                /* C0(02h) */
     .word psxSysDeqIntRP                /* C0(03h) */

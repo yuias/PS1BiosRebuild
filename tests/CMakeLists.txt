@@ -39,7 +39,8 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/exception_chain.cpp"
     "${PSX_ROOT}/src/lib/event.cpp"
     "${PSX_ROOT}/src/lib/thread.cpp"
-    "${PSX_ROOT}/src/lib/syscall.cpp")
+    "${PSX_ROOT}/src/lib/syscall.cpp"
+    "${PSX_ROOT}/src/lib/interrupt.cpp")
 target_include_directories(psx_lib PUBLIC "${PSX_ROOT}/include")
 target_compile_options(psx_lib PRIVATE -Wall -Wextra)
 
@@ -83,6 +84,10 @@ add_executable(test_syscall test_syscall.cpp)
 target_link_libraries(test_syscall PRIVATE psx_lib)
 target_compile_options(test_syscall PRIVATE -Wall -Wextra)
 
+add_executable(test_interrupt test_interrupt.cpp)
+target_link_libraries(test_interrupt PRIVATE psx_lib)
+target_compile_options(test_interrupt PRIVATE -Wall -Wextra)
+
 add_test(NAME mem COMMAND test_mem)
 add_test(NAME string COMMAND test_string)
 add_test(NAME convert COMMAND test_convert)
@@ -92,3 +97,4 @@ add_test(NAME chain COMMAND test_chain)
 add_test(NAME event COMMAND test_event)
 add_test(NAME thread COMMAND test_thread)
 add_test(NAME syscall COMMAND test_syscall)
+add_test(NAME interrupt COMMAND test_interrupt)

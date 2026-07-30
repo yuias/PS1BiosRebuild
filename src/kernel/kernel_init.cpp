@@ -38,6 +38,9 @@ void initThreadTable();
 // src/kernel/syscall_shim.cpp
 void initSyscallHandler();
 
+// src/kernel/interrupt_shim.cpp
+void initInterruptNodes();
+
 namespace {
 
 // Halt with a distinguishable POST code. Spinning leaves a stable PC for a
@@ -80,6 +83,11 @@ namespace {
   // Register the syscall node. Until this runs no exception is handled at all: a fault
   // returns to the same instruction and loops, because nothing advances EPC.
   initSyscallHandler();
+
+  // The timer and VBLANK nodes. These acknowledge their sources, which is what stops an
+  // enabled interrupt from re-firing immediately -- without them the first timer tick
+  // wedges the machine.
+  initInterruptNodes();
 
   // Publish the kernel's file and character I/O behind their A0 numbers. The A0
   // master that ROM installed holds stubs in those slots; the implementations
