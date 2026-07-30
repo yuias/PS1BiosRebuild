@@ -5,7 +5,8 @@ path and all four interrupt nodes were built around, so landing it turns three "
 available yet" clauses into working notifications.
 
 `docs/spec/11-event-descriptors.md` said this would be specified with the thread layer.
-It is not: `DeliverEvent` never touches a TCB. `WaitEvent` still belongs with that group.
+It is not: `DeliverEvent` never touches a TCB. Neither does `WaitEvent` — see
+`docs/spec/17-wait-and-undeliver.md`.
 
 ## DLV-1: Slot
 

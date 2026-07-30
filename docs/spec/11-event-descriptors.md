@@ -2,7 +2,7 @@
 
 Derived from `docs/analysis/13-event-descriptors.md`. Covers allocating, releasing and
 changing the state of a descriptor. `DeliverEvent` is `docs/spec/15-deliver-event.md`;
-`WaitEvent` is specified with the thread layer.
+`WaitEvent` and `UnDeliverEvent` are `docs/spec/17-wait-and-undeliver.md`.
 
 ## EVT-1: Slots
 
