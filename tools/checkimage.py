@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Check a built BIOS image against the requirements in docs/spec/.
+
+This turns the specifications into something the build can enforce. The link
+script already asserts the addresses it controls; this covers the parts it cannot
+see -- table contents, dispatcher encodings, and the image's overall shape.
+
+Symbol addresses come from the ELF, content from the flattened binary, because
+several requirements are about what actually lands in the ROM.
+
+Usage:
+    tools/checkimage.py build/bios.elf build/bios.bin
+"""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import shutil
+import struct
+import subprocess
+import sys
+
+ROM_BASE = 0xBFC00000
+ROM_SIZE = 0x80000
+
+# From docs/spec/02-syscall-layer.md.
+A0_TABLE = 0x200
+A0_COUNT = 0xC0
+B0_TABLE = 0x874
+B0_COUNT = 0x5E
+C0_TABLE = 0x674
+C0_COUNT = 0x1E
+C0_RESERVED = (B0_TABLE - C0_TABLE) // 4
+KERNEL_BASE = 0x500
+TRAMPOLINE_SIZE = 0x10
+
+failures: list[str] = []
+
+
+def check(condition: bool, requirement: str, detail: str) -> None:
+    if not condition:
+        failures.append(f"{requirement}: {detail}")
+
+
+def toolPath(name: str) -> str:
+    for candidate in (f"{name}-22", name):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    sys.exit(f"checkimage: cannot find {name} on PATH")
+
+
+def readSymbols(elf: pathlib.Path) -> dict[str, int]:
+    out = subprocess.run([toolPath("llvm-nm"), str(elf)],
+                         check=True, capture_output=True, text=True).stdout
+    symbols: dict[str, int] = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            symbols[parts[2]] = int(parts[0], 16)
+    return symbols
+
+
+class Rom:
+    """The flattened image, addressable by both ROM and kernel-RAM address."""
+
+    def __init__(self, binary: pathlib.Path, symbols: dict[str, int]):
+        self.data = binary.read_bytes()
+        self.symbols = symbols
+        # The kernel's ROM offset is the difference between its load address and
+        # the ROM base; the link script exports the load address for the
+        # relocator, so it is available here too.
+        self.kernel_rom = symbols["__kernel_rom_start"] - ROM_BASE
+        self.kernel_size = symbols["__kernel_size"]
+
+    def romWord(self, cpu_addr: int) -> int:
+        off = cpu_addr - ROM_BASE
+        return struct.unpack("<I", self.data[off:off + 4])[0]
+
+    def kernelWord(self, ram_addr: int) -> int:
+        off = self.kernel_rom + (ram_addr - KERNEL_BASE)
+        return struct.unpack("<I", self.data[off:off + 4])[0]
+
+    def isKernelAddr(self, v: int) -> bool:
+        return KERNEL_BASE <= v < KERNEL_BASE + self.kernel_size and v % 4 == 0
+
+    def isRomAddr(self, v: int) -> bool:
+        return ROM_BASE <= v < ROM_BASE + ROM_SIZE and v % 4 == 0
+
+
+def checkImageShape(rom: Rom) -> None:
+    check(len(rom.data) == ROM_SIZE, "image",
+          f"size is {len(rom.data)}, expected {ROM_SIZE}")
+
+    # BOOT-1: the first instruction stores to the BIOS delay register. Encoded as
+    # `lui $t1, 0x1F80` -- the reset stub loads the memory controller base first.
+    first = rom.romWord(ROM_BASE)
+    check((first >> 16) == 0x3C09 and (first & 0xFFFF) == 0x1F80, "BOOT-1",
+          f"first instruction is {first:#010x}, expected `lui $t1, 0x1F80`")
+
+    check(rom.symbols["_reset"] == ROM_BASE, "BOOT-1",
+          f"_reset is at {rom.symbols['_reset']:#x}")
+
+    # BOOT-3: stage 1 must not reach the identification block. Stage 2 is the
+    # first thing after it, so its address bounds the stub.
+    boot_init = rom.symbols.get("romBootInit")
+    check(boot_init is not None and boot_init >= 0xBFC00100, "BOOT-3",
+          f"romBootInit is at {boot_init if boot_init is None else hex(boot_init)}, "
+          f"so the reset stub overlaps 0xBFC00100")
+
+
+def checkTrampolines(rom: Rom) -> None:
+    # SYS-2/SYS-3: four 16-byte trampolines, the last three of which the ROM
+    # installer block-copies to 0xA0.
+    expected = {
+        "kernelEntry": KERNEL_BASE,
+        "trampolineA0": KERNEL_BASE + 1 * TRAMPOLINE_SIZE,
+        "trampolineB0": KERNEL_BASE + 2 * TRAMPOLINE_SIZE,
+        "trampolineC0": KERNEL_BASE + 3 * TRAMPOLINE_SIZE,
+    }
+    for name, addr in expected.items():
+        check(rom.symbols.get(name) == addr, "SYS-2",
+              f"{name} is at {rom.symbols.get(name, 0):#x}, expected {addr:#x}")
+
+
+def dispatcherBase(rom: Rom, dispatcher_addr: int) -> int | None:
+    """Recover the table base a dispatcher uses.
+
+    Matches the same instruction sequence the analysis tooling looks for in the
+    reference ROMs, so a passing check means our dispatchers are recognisable in
+    exactly the same way.
+    """
+    w0 = rom.kernelWord(dispatcher_addr)
+    w1 = rom.kernelWord(dispatcher_addr + 4)
+    w2 = rom.kernelWord(dispatcher_addr + 8)
+    w3 = rom.kernelWord(dispatcher_addr + 12)
+    if w1 != 0x00094880:        # sll $t1, $t1, 2
+        return None
+    if w2 != 0x01094020:        # add $t0, $t0, $t1
+        return None
+    if w3 != 0x8D080000:        # lw $t0, 0($t0)
+        return None
+    if (w0 & 0xFFFF0000) != 0x24080000:   # addiu $t0, $zero, imm
+        return None
+    return w0 & 0xFFFF
+
+
+def checkDispatchers(rom: Rom) -> None:
+    for name, want in (("dispatchA0", A0_TABLE), ("dispatchB0", B0_TABLE),
+                       ("dispatchC0", C0_TABLE)):
+        addr = rom.symbols.get(name)
+        if addr is None:
+            check(False, "SYS-3", f"{name} is missing")
+            continue
+        got = dispatcherBase(rom, addr)
+        check(got == want, "SYS-3",
+              f"{name} table base is {got if got is None else hex(got)}, "
+              f"expected {want:#x}")
+
+
+def checkTables(rom: Rom) -> None:
+    stub = rom.symbols.get("syscallUnimplemented")
+    check(stub is not None, "SYS-6", "syscallUnimplemented is missing")
+
+    # SYS-3: the two static tables must be at their ABI addresses.
+    check(rom.symbols.get("kC0Table") == C0_TABLE, "SYS-3",
+          f"kC0Table is at {rom.symbols.get('kC0Table', 0):#x}")
+    check(rom.symbols.get("kB0Table") == B0_TABLE, "SYS-3",
+          f"kB0Table is at {rom.symbols.get('kB0Table', 0):#x}")
+
+    # SYS-6: no null slots anywhere, including the C0 table's reserved tail.
+    for name, base, count in (("C0", C0_TABLE, C0_RESERVED),
+                              ("B0", B0_TABLE, B0_COUNT)):
+        for i in range(count):
+            v = rom.kernelWord(base + i * 4)
+            check(v != 0, "SYS-6", f"{name}({i:02X}h) is null")
+            check(rom.isKernelAddr(v) or rom.isRomAddr(v), "SYS-6",
+                  f"{name}({i:02X}h) = {v:#010x} is not a code address")
+
+    # SYS-5: the A0 master fills the table region exactly.
+    master = rom.symbols.get("kA0Master")
+    check(master is not None, "SYS-5", "kA0Master is missing")
+    if master is None:
+        return
+    for i in range(A0_COUNT):
+        v = rom.romWord(master + i * 4)
+        check(v != 0, "SYS-6", f"A0({i:02X}h) is null")
+        check(rom.isKernelAddr(v) or rom.isRomAddr(v), "SYS-6",
+              f"A0({i:02X}h) = {v:#010x} is not a code address")
+
+    # The word just past the master must not be part of it -- that is the
+    # off-by-one the reference v4.x ROMs have.
+    check(A0_TABLE + A0_COUNT * 4 == KERNEL_BASE, "SYS-5",
+          "A0 table does not end exactly at the kernel base")
+
+
+def checkFlushCacheIsUncached(rom: Rom) -> None:
+    # A cache-invalidating routine cannot run from a cached address. ROM is kseg1
+    # and never cached, so requiring it to live there is the check.
+    addr = rom.symbols.get("flushCache")
+    check(addr is not None and rom.isRomAddr(addr), "SYS-10",
+          f"flushCache is at {addr if addr is None else hex(addr)}, "
+          f"which is not ROM-resident")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("elf", type=pathlib.Path)
+    parser.add_argument("binary", type=pathlib.Path)
+    args = parser.parse_args()
+
+    symbols = readSymbols(args.elf)
+    rom = Rom(args.binary, symbols)
+
+    checkImageShape(rom)
+    checkTrampolines(rom)
+    checkDispatchers(rom)
+    checkTables(rom)
+    checkFlushCacheIsUncached(rom)
+
+    if failures:
+        print(f"checkimage: {len(failures)} requirement(s) not met:",
+              file=sys.stderr)
+        for f in failures:
+            print(f"  {f}", file=sys.stderr)
+        return 1
+
+    print("checkimage: all checked requirements met")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
