@@ -277,11 +277,18 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The rest of the file abstraction** — the file descriptor table (16 entries of `0x2C`
-   bytes, in the reference at `0x8648` with `errno` at `0x8640`), then
-   `open`/`read`/`write`/`close`, then the character functions `A0(3Bh)`-`A0(3Fh)`. Note
-   `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes
-   first. Reconnaissance only so far — none of this is analysed.
+1. **The rest of the file abstraction.** `docs/analysis/22-errno-and-file-table.md`
+   records what is settled: the table is 16 entries of `0x2C` bytes at `0x8648`, `errno`
+   is the word at `0x8640`, `EBADF` is `9`, and five control-block fields are named.
+   Nothing is specified or implemented yet.
+
+   **Read `0x30C8` first** — the descriptor-to-control-block helper that `_get_error` and
+   `read` both funnel through. It defines what a valid descriptor is, so every file
+   function depends on it and none can be specified without it.
+
+   Then `open`/`read`/`write`/`close`, then the character functions `A0(3Bh)`-`A0(3Fh)`.
+   Note `C0(1Ch)` aliases the A0 entries onto the B0 implementations, so the B0 side comes
+   first.
 2. **Drivers for the sources `C0(0Ch)` now reports** — CD-ROM, controller, memory card.
    The interrupt plumbing is done; what is missing is the hardware setup that makes an
    event arrive at all.
