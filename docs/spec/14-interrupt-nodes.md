@@ -116,6 +116,12 @@ what stops an enabled interrupt from re-firing immediately, so these nodes bough
 `IRQ-6c` is unaffected. A disabled source is gated in the handler, not the verifier, so it
 still has its event delivered and then still goes unacknowledged.
 
+## IRQ-7a: These are not the only sources
+
+`C0(0Ch)` registers a second node covering all eleven `I_STAT` bits, including the four
+here. A timer tick therefore produces two deliveries under two class families — see
+`docs/spec/19-default-interrupts.md`, `DEFI-7`.
+
 ## IRQ-8: Host-testable core, target-only registers
 
 Same split as `SYSC-12`. The decision — which source, is it masked, is it pending, what to
@@ -135,4 +141,5 @@ writes the real registers.
 | IRQ-6b | A claimed interrupt resumes directly; later nodes are not consulted. |
 | IRQ-6c | The enable flag gates the handler only, so a disabled source goes unacknowledged; `RCNT-9` is its setter. |
 | IRQ-7 | The verifier delivers the event before returning 1, so before the acknowledge. |
+| IRQ-7a | `C0(0Ch)`'s node covers these sources too, under a second class family. |
 | IRQ-8 | Portable decision core; the shim touches the registers. |
