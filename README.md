@@ -4,8 +4,8 @@ A reimplementation of the PlayStation (PSX) BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
-Status: **boot path, syscall dispatch and exceptions working; 47 of 192 A0, 13 of 94 B0
-and 8 of 30 C0 functions implemented.**
+Status: **boot path, syscall dispatch, exceptions and interrupts working; 47 of 192 A0,
+13 of 94 B0 and 9 of 30 C0 functions implemented.**
 
 The A0 side covers memory primitives, string functions, character classes, numeric
 conversion, the heap allocator, `rand`, sorting/searching and `setjmp`/`longjmp`. The
@@ -18,10 +18,14 @@ The syscall chain handler is registered, so `syscall`, critical sections and thr
 switching all work — `ChangeTh` raises a syscall and the exception path performs the
 switch. An unrecognised exception stops with a POST code rather than looping.
 
-**Interrupts are still not handled**: the syscall node declines them and nothing else is
-registered, so an interrupt saves state, finds no taker and resumes. That means no timer,
-no controller, no CD-ROM until the interrupt verifier lands. `DeliverEvent`, `WaitEvent`,
-stdio and the drivers are not started.
+The timer and VBLANK interrupt nodes are registered, so those four sources are
+acknowledged and a machine with a timer running keeps executing instead of wedging on the
+first tick.
+
+`DeliverEvent` is not implemented, so interrupts are *survived* but not yet *reported* —
+nothing can observe a tick. That is the next piece, along with `WaitEvent`. The controller,
+CD-ROM and memory card sources have no nodes at all, and stdio and the drivers are not
+started.
 
 Nothing has been run in an emulator yet: verification so far is static analysis plus
 host-native unit tests.
@@ -212,9 +216,11 @@ objects.
 - [`docs/analysis/14-threads.md`](docs/analysis/14-threads.md) - the TCB layout and how
   it contains the exception save area, and why `ChangeTh` is a `syscall` rather than a
   call.
-- [`docs/analysis/15-syscall-handler.md`](docs/analysis/15-syscall-handler.md) - the only
-  node the reference registers by default, the four syscall numbers, and why critical
-  sections manipulate `IEp` rather than `IEc`.
+- [`docs/analysis/15-syscall-handler.md`](docs/analysis/15-syscall-handler.md) - the
+  syscall node, the four syscall numbers, and why critical sections manipulate `IEp`
+  rather than `IEc`.
+- [`docs/analysis/16-interrupt-nodes.md`](docs/analysis/16-interrupt-nodes.md) - the timer
+  and VBLANK nodes, and why acknowledging writes the complement of a bit.
 - [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
   requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
@@ -243,6 +249,8 @@ objects.
   an emulator.
 - [`docs/spec/13-syscall-handler.md`](docs/spec/13-syscall-handler.md) - syscall handler
   requirements, `SYSC-1` through `SYSC-12`.
+- [`docs/spec/14-interrupt-nodes.md`](docs/spec/14-interrupt-nodes.md) - interrupt node
+  requirements, `IRQ-1` through `IRQ-8`.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
