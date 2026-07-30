@@ -4,8 +4,9 @@ A reimplementation of the PlayStation (PSX) BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
-Status: **boot path and syscall dispatch working; 23 of 192 A0 functions
-implemented** (memory primitives and string functions). The kernel itself, the
+Status: **boot path and syscall dispatch working; 35 of 192 A0 functions
+implemented** (memory primitives, string functions, character classes and numeric
+conversion). The kernel itself, the
 exception and event model, and the drivers are not started. Nothing has been run
 in an emulator yet — verification so far is static analysis plus host-native unit
 tests.
@@ -168,6 +169,9 @@ objects.
 - [`docs/analysis/06-string-functions.md`](docs/analysis/06-string-functions.md) -
   `A0(15h)`-`A0(24h)`, the signed/unsigned comparison split, and three defects in
   the reference `strstr`.
+- [`docs/analysis/07-numeric-conversion.md`](docs/analysis/07-numeric-conversion.md) -
+  the shared character classification table, and how far the reference `strtol`
+  departs from C.
 - [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
   requirements, `BOOT-1` through `BOOT-13`.
 - [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
@@ -176,6 +180,8 @@ objects.
   memory primitive requirements, `MEM-1` through `MEM-8`.
 - [`docs/spec/04-string-functions.md`](docs/spec/04-string-functions.md) - string
   function requirements, `STR-1` through `STR-10`.
+- [`docs/spec/05-numeric-conversion.md`](docs/spec/05-numeric-conversion.md) -
+  classification and conversion requirements, `CVT-1` through `CVT-10`.
 - [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
