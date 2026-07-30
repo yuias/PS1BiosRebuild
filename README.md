@@ -88,7 +88,16 @@ in both, with `<psx/rom_section.hpp>` collapsing to a no-op off-target.
 Groups like that are verified statically by `tools/checkimage.py`.
 
 To actually execute a built image, see [`docs/emulator-harness.md`](docs/emulator-harness.md).
-PCSX-Redux runs it headless — no display, no GPU, and WSL is enough.
+PCSX-Redux runs it headless — no display, no GPU, and WSL is enough:
+
+```sh
+PCSX_REDUX=~/PCSX-Redux-HEAD-x86_64.AppImage python3 tools/runimage.py build/bios.bin
+```
+
+That boots the image and checks its POST trace, including the boot self-test
+([`docs/spec/18-boot-self-test.md`](docs/spec/18-boot-self-test.md)) that exercises a
+`syscall`, a timer interrupt and an event delivery — none of which the host tests can
+reach. Build with `-DPSX_SELF_TEST=OFF` to leave it out.
 
 ## Building on Windows
 
@@ -129,6 +138,7 @@ Reference images go in `assets/` (gitignored — see
 | `tools/findtables.py` | Locate jump tables by scanning for runs of pointer-like words. |
 | `tools/dumpvectors.py` | Dump and diff the A0/B0/C0 tables. Discovers all addresses from the image itself. |
 | `tools/checkimage.py` | Check a built image against `docs/spec/`. |
+| `tools/runimage.py` | Boot a built image in PCSX-Redux and check its POST trace. |
 
 ```sh
 # whole ROM at its reset address

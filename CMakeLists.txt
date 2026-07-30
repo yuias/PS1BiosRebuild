@@ -22,6 +22,11 @@ endif()
 
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
 
+# docs/spec/18-boot-self-test.md, SELF-5. On by default: there is no release path yet,
+# and a diagnostic that only runs when someone remembers to ask for it decays. Turn it
+# off for a release image; nothing ABI-visible moves either way.
+option(PSX_SELF_TEST "Build the boot self-test into the image" ON)
+
 set(PSX_ROM_SIZE 524288)
 set(PSX_ROM_BASE 0xBFC00000)
 set(PSX_LINK_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/src/link/bios.ld")
@@ -46,6 +51,7 @@ add_executable(bios.elf
     src/kernel/interrupt_shim.cpp
     src/kernel/rcnt_shim.cpp
     src/kernel/kernel_init.cpp
+    src/kernel/self_test.cpp
     src/lib/mem.cpp
     src/lib/string.cpp
     src/lib/ctype.cpp
@@ -66,6 +72,9 @@ target_include_directories(bios.elf PRIVATE include)
 # Selects the ROM-placement attribute in <psx/rom_section.hpp>. tests/ leaves it
 # undefined so the same sources build natively.
 target_compile_definitions(bios.elf PRIVATE PSX_TARGET=1)
+if(PSX_SELF_TEST)
+  target_compile_definitions(bios.elf PRIVATE PSX_SELF_TEST=1)
+endif()
 
 target_compile_options(bios.elf PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-Wall>

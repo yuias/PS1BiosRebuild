@@ -266,27 +266,59 @@ BIOS Trace1: 0xff      deliberate halt -- kernelInit ran to its end
 initialised, exception vectors installed, syscall and interrupt nodes registered, the A0
 table adjusted.
 
-## 6. What to do next
+## 6. The gate
 
-That proves initialisation and nothing else. The milestone `docs/project-state.md` §4 asks
-for is still open: `OpenTh` succeeds, a `syscall` returns, a timer tick is acknowledged,
-and an event opened on class `0xF2000000` / spec `2` sees that tick — one sequence of
-`OpenEvent`, `EnableEvent`, `SetRCnt`, `StartRCnt`, `WaitEvent`.
+`tools/runimage.py` boots the image and checks the whole POST trace, including the
+self-test's (`docs/spec/18-boot-self-test.md`). It is the third verification gate, after
+the link script and `checkimage.py`.
 
-There is a decision to make first, because the two routes have different costs:
+```sh
+PCSX_REDUX=~/PCSX-Redux-HEAD-x86_64.AppImage python3 tools/runimage.py build/bios.bin
+```
 
-- **Drive it from Lua.** Set a breakpoint at the halt, then call into the image or poke
-  memory from the script. Keeps test code out of the shipped ROM, but means writing
-  against the emulator's Lua API rather than the BIOS's own ABI.
-- **Put a self-test in the image.** A block in `kernelInit` before the halt that runs the
-  sequence and posts a distinct code per step. Simple, uses the real ABI, and readable
-  straight off the POST trace — but it is test code in the ROM, and would need excluding
-  from a release build.
+```
+  0x01  memory controller ready
+  ...
+  0xe5  a timer interrupt delivered its event and was acknowledged
+  0xe6  self-test passed
+  0xff  deliberate halt
+runimage: the image boots and its self-test passes
+```
 
-Either way it ends as a `-dofile` script calling `PCSX.quit(0)`/`PCSX.quit(1)` so the
-emulator joins `checkimage` and `ctest` as a third gate.
+Under a second, and exit status is the answer.
+
+Two things about the emulator shape this tool, and both cost an afternoon to rediscover:
+
+- **The image ends by spinning, on purpose**, so the emulator never exits by itself. The
+  run has to be stopped once a terminal POST code appears.
+- **Its stdout is fully buffered when it is not a terminal.** A pipe stays completely
+  empty for the whole run — 15 seconds of reading returned zero bytes — so streaming
+  stdout does not work. `-logfile` is written promptly and is what `runimage.py` polls.
+  (`-stdout` plus `SIGTERM` also works, because the flush happens on a graceful exit, but
+  it means waiting a fixed time on every success.)
+
+### It earns its place
+
+Verified by inverting `psxStartRCnt`'s I_MASK store — a one-character change in
+`src/kernel/rcnt_shim.cpp`, which `tests/` does not build:
+
+| Gate | Result |
+| --- | --- |
+| `src/link/bios.ld` | passes |
+| `tools/checkimage.py` | passes |
+| `tests/` (11 suites) | all pass |
+| `tools/runimage.py` | **fails**, reaching `0xE4` then `0xEE` |
+
+Building with `-DPSX_SELF_TEST=OFF` is caught too, as a trace that is missing its middle.
+
+## 7. What to do next
+
+The self-test covers its own chain and nothing else. Every A-function — strings, memory,
+conversion, the heap, sorting — has still never run on a CPU: the host tests cover their
+logic, but not their ROM residency, their calling convention, or their table wiring. A
+self-test step that calls a handful of them through the A0 vector would close that
+cheaply, and is the obvious next addition.
 
 Do not let `checkimage.py` coverage rot as the emulator grows: it runs in a second, needs
-no download, and catches things — including, in hindsight, this one — before anything has
-to boot.
-
+no download, and catches things — including the region-crossing jumps above — before
+anything has to boot.

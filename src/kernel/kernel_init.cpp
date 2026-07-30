@@ -38,6 +38,11 @@ void initSyscallHandler();
 // src/kernel/interrupt_shim.cpp
 void initInterruptNodes();
 
+#if defined(PSX_SELF_TEST)
+// src/kernel/self_test.cpp
+void runSelfTest();
+#endif
+
 namespace {
 
 // SYS-11b: the kernel's own copy of src/boot/post.S's postCode, rather than a call to
@@ -100,6 +105,13 @@ void postCode(uint32_t code) {
   // master that ROM installed holds stubs in those slots; the implementations
   // live in the B0 table.
   adjustA0Table();
+
+#if defined(PSX_SELF_TEST)
+  // SELF-6: last, so a failure cannot disturb anything above it. Exercises the syscall
+  // round trip, a timer interrupt and an event delivery -- none of which tests/ can
+  // reach. See docs/spec/18-boot-self-test.md.
+  runSelfTest();
+#endif
 
   // Nothing further is implemented yet. See docs/spec/02-syscall-layer.md.
   halt(PSX_POST_HALTED);

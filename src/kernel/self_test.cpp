@@ -1,0 +1,127 @@
+// The boot self-test.
+//
+// Implements docs/spec/18-boot-self-test.md.
+//
+// Not a reimplementation of anything: the reference ROMs have no equivalent. This exists
+// because tests/ cannot reach a `syscall`, an `rfe`, a hardware register or an interrupt,
+// and until this ran, nothing ever had.
+//
+// Compiled only when PSX_SELF_TEST is defined (SELF-5). Kernel-resident: it calls B/C
+// functions and touches the exception path.
+
+#if defined(PSX_SELF_TEST)
+
+#include <psx/event.hpp>
+#include <psx/interrupt.hpp>
+#include <psx/rcnt.hpp>
+#include <psx/thread.hpp>
+
+#include <psx/hardware.inc>
+
+#include <stdint.h>
+
+namespace psx {
+namespace {
+
+void postCode(uint32_t code) {
+  *reinterpret_cast<volatile uint8_t*>(PSX_POST_REGISTER) =
+      static_cast<uint8_t>(code & 0xFF);
+}
+
+// SELF-2: the same syscalls a game uses, raised the way psxChangeTh raises its own.
+// $a0 selects the operation; $v0 is only meaningful for `enter`, which reports the
+// previous state.
+int32_t criticalSection(int32_t operation) {
+  register int32_t v0 __asm__("$2");
+  register int32_t a0 __asm__("$4") = operation;
+  __asm__ volatile("syscall" : "=r"(v0) : "r"(a0) : "memory");
+  return v0;
+}
+
+// Plausible values for a thread we never switch to -- OpenTh only stores them.
+constexpr PsxTargetAddr kDummyPc = 0x80010000;
+constexpr PsxTargetAddr kDummySp = 0x801FFF00;
+constexpr PsxTargetAddr kDummyGp = 0x80020000;
+
+// SELF-4: generous enough that a working timer always lands well inside it, small enough
+// that a broken one fails in seconds rather than looking like a hang.
+constexpr uint32_t kDeliveryPollLimit = 1u << 20;
+
+[[noreturn]] void fail() {
+  postCode(PSX_POST_SELFTEST_FAILED);
+  for (;;) {
+  }
+}
+
+}  // namespace
+
+// SELF-6: runs last. It leaves the timer running and interrupts enabled, which costs
+// nothing while the halt is the next thing to happen -- anything added after this must
+// stop the timer first.
+void runSelfTest() {
+  postCode(PSX_POST_SELFTEST_STARTED);
+
+  // 1. Threads. Mostly a check on THR-6: a table initialised to 0 instead of 0x1000 has
+  // no free entries and this returns -1 forever, which neither tests/ nor checkimage sees.
+  // Compared against -1, not `< 0`: a successful handle is `index | 0xFF000000` (THR-5),
+  // which is negative as an int32_t. The event handles have the same shape.
+  const int32_t thread = psxOpenTh(kDummyPc, kDummySp, kDummyGp);
+  if (thread == -1) {
+    fail();
+  }
+  psxCloseTh(thread);
+  postCode(PSX_POST_SELFTEST_THREAD);
+
+  // 2. A syscall round trip. Reaching the next instruction at all proves the exception
+  // entry saved state, the chain walk found the syscall node, the verifier advanced EPC
+  // past the `syscall` (SYSC-5), and ReturnFromException restored through `rfe` (EXC-8).
+  //
+  // SELF-2: `exit` is also what turns interrupts on, by setting IEp|Im[2] in the saved
+  // Status and letting `rfe` pop IEp into IEc. Writing Status here directly would work
+  // and would prove nothing.
+  criticalSection(1);
+  criticalSection(2);
+  postCode(PSX_POST_SELFTEST_SYSCALL);
+
+  // 3. An event on timer 0's class and spec, armed. OpenEvent leaves it disabled (EVT-4),
+  // so the EnableEvent is not optional.
+  const int32_t event =
+      psxOpenEvent(psxIrqEventClass(kPsxIrqTimer0), kPsxIrqEventSpec,
+                   kPsxEventModeNoCallback, 0);
+  if (event == -1) {
+    fail();
+  }
+  psxEnableEvent(event);
+  postCode(PSX_POST_SELFTEST_EVENT);
+
+  // 4. SELF-3: mode 0x1001 is counter mode word 0x58 by RCNT-4a. StartRCnt is what
+  // unmasks the source -- C0(00h) deliberately never re-enables anything (IRQ-4).
+  if (psxSetRCnt(kPsxIrqTimer0, 0x100, 0x1001) == 0) {
+    fail();
+  }
+  psxResetRCnt(kPsxIrqTimer0);
+  if (psxStartRCnt(kPsxIrqTimer0) == 0) {
+    fail();
+  }
+  postCode(PSX_POST_SELFTEST_TIMER);
+
+  // 5. The whole chain in one observation: the timer raises an interrupt, the exception
+  // entry saves the thread, the chain walk reaches the timer verifier, the verifier
+  // delivers the event, and the handler acknowledges with I_STAT = ~bit so the next tick
+  // can arrive. Nothing here is reachable from tests/.
+  //
+  // SELF-4: bounded. psxWaitEvent expresses this better and is deliberately not used --
+  // it cannot fail, only hang, and a gate that hangs reports nothing.
+  for (uint32_t i = 0; i < kDeliveryPollLimit; ++i) {
+    if (psxTestEvent(event) != 0) {
+      postCode(PSX_POST_SELFTEST_DELIVERED);
+      postCode(PSX_POST_SELFTEST_PASSED);
+      return;
+    }
+  }
+  fail();
+}
+
+}  // namespace psx
+
+#endif  // PSX_SELF_TEST

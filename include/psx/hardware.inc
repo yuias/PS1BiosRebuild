@@ -139,6 +139,19 @@
 #define PSX_POST_KERNEL_ENTERED 0x05
 #define PSX_POST_VECTORS_READY 0x06
 
+/*
+ * The boot self-test's own block -- docs/spec/18-boot-self-test.md, SELF-1. Each step
+ * depends on the ones before it, so the last code seen names the first thing that broke.
+ */
+#define PSX_POST_SELFTEST_STARTED 0xE0
+#define PSX_POST_SELFTEST_THREAD 0xE1
+#define PSX_POST_SELFTEST_SYSCALL 0xE2
+#define PSX_POST_SELFTEST_EVENT 0xE3
+#define PSX_POST_SELFTEST_TIMER 0xE4
+#define PSX_POST_SELFTEST_DELIVERED 0xE5
+#define PSX_POST_SELFTEST_PASSED 0xE6
+#define PSX_POST_SELFTEST_FAILED 0xEE
+
 /* Distinct high codes so a stall is immediately distinguishable from progress. */
 #define PSX_POST_UNHANDLED_EXCEPTION 0xFE
 #define PSX_POST_HALTED 0xFF

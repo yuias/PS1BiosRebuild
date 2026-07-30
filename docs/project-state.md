@@ -21,7 +21,10 @@ is the front door for running. This is the working document.
 ### Working
 
 - **Boot**: reset stub, memory controller, cache init, kernel relocation, POST codes.
-  **Runs in an emulator**, reaching POST `0x06` and then the deliberate `0xFF` halt.
+- **The self-test** (`docs/spec/18-boot-self-test.md`): the image proves, on a CPU, that
+  `OpenTh` allocates, a `syscall` is dispatched and returns through `rfe`, an event arms,
+  a root counter starts, and a timer interrupt delivers its event and is acknowledged.
+  `tools/runimage.py` turns that into a pass/fail gate in under a second.
 - **Syscall dispatch**: the A0/B0/C0 trampolines, tables and the ABI-fixed addresses.
 - **Library functions**: memory primitives, string functions, character classes, numeric
   conversion, the heap allocator, `rand`, sorting/searching, `setjmp`/`longjmp`.
@@ -50,10 +53,10 @@ is the front door for running. This is the working document.
 - **stdio and the file abstraction** — `A0(00h)`-`A0(09h)`, `A0(3Bh)`-`A0(3Fh)`. The largest
   remaining block.
 - **Drivers**.
-- **Nothing beyond `kernelInit` has been exercised.** The boot path runs end to end in an
-  emulator — POST `0x01` through `0x06` and then the deliberate `0xFF` halt, with no
-  exception taken — but that only proves initialisation. `OpenTh`, a `syscall` round trip,
-  a timer tick and an event delivery are still verified by host tests alone.
+- **Everything outside the self-test's chain is still unexecuted.** `runimage.py` proves
+  the boot path, threads, a `syscall`, a timer interrupt and an event delivery. Every
+  A-function — the string, memory and conversion library, the heap, sorting — has never
+  run on a CPU.
 
 ---
 
@@ -71,7 +74,8 @@ this and it is worth keeping.
 3. **Implement** from the spec, citing requirement IDs in comments where the reason is not
    obvious from the code.
 4. **Test.** Host-native tests in `tests/` for anything portable; a static check in
-   `tools/checkimage.py` for anything that is not.
+   `tools/checkimage.py` for anything that is not; and, for anything that only exists at
+   run time, a step in the boot self-test that `tools/runimage.py` gates on.
 5. **Pin the slot** in `checkimage.py`'s `PINNED_A0_SLOTS` / `PINNED_B0_SLOTS` /
    `PINNED_C0_SLOTS`, so wiring a function to the wrong number fails the build.
 
@@ -229,15 +233,18 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| PCSX-Redux, headless | anything that only exists at run time | whatever the image has not reached yet — currently everything past `kernelInit` |
+| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge | anything the self-test does not exercise — every A-function, and every B/C function outside that chain |
 
 ### Known gaps
 
-- **`THR-6`** — the TCB table's init value. Setting every status to `0` instead of `0x1000`
-  leaves both the host tests and `checkimage` passing, confirmed by trying it. A wrong
-  value here makes `OpenTh` silently always fail.
-- **Everything in `src/kernel/*_table.cpp` and `*_shim.cpp`** — these write absolute
-  low-memory addresses or touch hardware, so `tests/` does not build them.
+- **`THR-6`** — the TCB table's init value. Setting every status to `0` instead of
+  `0x1000` still leaves the host tests and `checkimage` passing, but `runimage.py` now
+  catches it: the self-test's first step is an `OpenTh`, and it posts `0xE0` then `0xEE`.
+- **`src/kernel/*_table.cpp` and `*_shim.cpp`** — these write absolute low-memory
+  addresses or touch hardware, so `tests/` does not build them. Partly covered now:
+  whatever the self-test's chain touches is exercised, and a mistake there is caught.
+  Verified by inverting `psxStartRCnt`'s I_MASK store — `checkimage` and all 11 host
+  tests still pass, and only `runimage.py` fails, at `0xE4`.
 - **`src/kernel/rcnt_shim.cpp`** (`RCNT-10`). Every decision the five `B0` entry points
   make is host-tested, but the counter and I_MASK accesses are not — including the field
   offsets and the three-write order `SetRCnt` depends on.

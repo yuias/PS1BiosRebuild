@@ -37,3 +37,7 @@ assets/*
 
 # Third-party dependencies (managed via git submodules in externals/)
 # Build artifacts from externals are ignored via build/ rule
+
+# Byte-compiled tools/, from importing checkimage.py as a module.
+__pycache__/
+*.pyc
