@@ -110,12 +110,15 @@ is the front door for running. This is the working document.
 
 ### Not working
 
-- **Drivers for the non-timer sources.** `C0(0Ch)` reports CD-ROM, controller and the
-  rest as events, but nothing configures that hardware or reads it, so no event can
-  actually arrive yet.
-- **The memory card (`A0(97h)`) and the CD-ROM (`A0(96h)`).** Both are unwritten, and
-  both need their own hardware analysis. The serial console is done; the boot still
-  installs the dummy one, because the machines this runs on have no DUART.
+- **Drivers for most of the non-timer sources.** `C0(0Ch)` reports CD-ROM, DMA, GPU, SPU
+  and the rest as events, and nothing configures that hardware. The controller port
+  (`I_STAT` bit 7) is the exception: the memory card transport claims it and drives it.
+- **The `"bu"` file system and the CD-ROM (`A0(96h)`).** The card's transport is done and
+  its file system is not, so `A0(97h)` is still unpublished and `open("bu00:")` still
+  resolves to nothing. The CD-ROM is untouched.
+- **Any of it against real hardware.** Nothing this project drives — the DUART, the
+  controller port — is emulated here, so every device's register sequence is verified
+  against a fake in `tests/` and by nothing else.
 - **Most A-functions are still unexecuted.** `printf` now runs on a CPU (`SELF-8`), but
   the string, memory and conversion library, the heap and sorting have never been called
   there — only host-tested.
@@ -395,6 +398,11 @@ Four layers, none of which is complete:
   cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
   verifier delivers before it acknowledges" and "a callback is actually reachable" are
   both unverified until something runs the image.
+- **Every device's register sequence.** The DUART (`SIO-13a`) and the controller port
+  (`PROTO-10`) are both driven against a fake part in `tests/` and against nothing else —
+  see `docs/emulator-harness.md` §5a for why, and read it before writing a self-test step
+  that touches hardware. What the self-test *does* prove for the card (`PROTO-11`) is the
+  chain around the protocol: queue, schedule, register, step, time out, report.
 - **The serial console's data paths** (`SIO-13a`). The self-test installs it and opens
   both descriptors on a CPU, so `A0(98h)`, the descriptor, `SIO-5`'s and `SIO-6`'s whole
   register sequence and `FILE-8`'s dispatch into a real entry point are all exercised.
@@ -440,9 +448,9 @@ Four layers, none of which is complete:
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
    are unread. Smaller than anything above it.
 
-3. **Drivers for the sources `C0(0Ch)` now reports** — CD-ROM, controller, memory card.
+3. **Drivers for the sources `C0(0Ch)` still only reports** — CD-ROM, DMA, GPU, SPU.
    The interrupt plumbing is done; what is missing is the hardware setup that makes an
-   event arrive at all.
+   event arrive at all. The controller port is no longer on this list.
 4. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
    calls `printf` through the A0 vector, so the shape exists and the first A-function has
    run on a CPU. Every other one — the string, memory and conversion library, the heap,
