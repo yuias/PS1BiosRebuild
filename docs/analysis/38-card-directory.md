@@ -79,16 +79,24 @@ for each of the 15 entries, taking the first `blocks` free ones:
     the first:      state = 0x51, size = requested, name = the filename (0x14 bytes)
     each next:      the previous entry's next = this index
                     state = 0x52
-    if only one:    state = 0x53
     the last:       next = 0xFFFF
-writeDirectory(fcb->unit)               # 0xBFC098A8
+                    state = 0x53, but only if two or more blocks were claimed
+writeDirectory(fcb->unit, marks)        # 0xBFC098A8
 if (writeDirectory failed):
     walk the chain back, marking every entry free again
     fcb->error = 0x10
     return 1
 ```
 
-Four things.
+`marks` is a local array of fifteen words, one per directory entry: `0x51` on the head,
+`0x52` on each continuation block, `0` on everything untouched. It is how the write is told
+which frames changed — see [`39-card-directory-io.md`](39-card-directory-io.md) §7.
+
+Five things.
+
+- **A one-block file's entry stays `0x51`.** `0x53` is written over the *last* entry only
+  when two or more blocks were claimed. Corrected in `39` §5; the earlier reading here was
+  the other way round, and the directory load's reachability pass depends on it.
 
 - **The size lives in `open`'s `mode`.** The high sixteen bits are a block count, so
   `open("bu00:name", 0x00020200 | ...)` asks for two blocks. This is the first meaning
@@ -99,18 +107,22 @@ Four things.
 - **The blocks need not be contiguous.** The chain is built through `+0x08` as free
   entries are found, so a fragmented card still allocates.
 - **A failed directory write is rolled back.** The chain is walked and every entry
-  returned to `0xA0`. That is the only rollback anywhere in this subsystem.
+  returned to `0xA0`. That is the only rollback anywhere in this subsystem — and as
+  written it does not terminate, because the walk stores `0xFFFF` into the link it is
+  about to follow and then reads it back. `39` §7 has the instruction sequence and the
+  `HEAP-0` judgement.
 
 ### The three errno values
 
 | Value | Set when |
 | --- | --- |
 | `0x10` | on entry, and after a failed directory write |
-| `0x11` | the lookup path's failure |
+| `0x11` | creating a file whose name a live entry already has |
 | `0x1C` | not enough free blocks |
 
 `0x1C` is `ENOSPC` by convention. `0x10` and `0x11` do not match the conventional
-numbering the four in `FD-6` do, so no name is assigned to them.
+numbering the four in `FD-6` do, so no name is assigned to them. The open-an-existing-file
+path has a fourth, `2`, for "not found" (`39` §8).
 
 ## `close(fcb)` and `deinit()`
 
@@ -138,12 +150,15 @@ deinit():
 Settled: the directory's layout, the four entry states, the block geometry, `open`'s
 create path, `mode`'s size field, control block `+0x20`, `close` and `deinit`.
 
-Not settled:
+Not settled here, all four closed in [`39-card-directory-io.md`](39-card-directory-io.md):
 
 - `0xBFC09C58`, the open-an-existing-file path, and `0xBFC0A754`, the name lookup.
 - `0xBFC089C0`, the directory read, and `0xBFC098A8`, the directory write. Both go through
   the card layer this project already has.
-- `read` (`0xBFC09D3C`) and `write` (`0xBFC0A080`) — group 3b.
 - What the directory's own block holds, and where the checksum a real card keeps in each
   frame is verified.
 - `0xBFC0C354`, and the five words `resetState` clears.
+
+Still open:
+
+- `read` (`0xBFC09D3C`) and `write` (`0xBFC0A080`) — group 3b.
