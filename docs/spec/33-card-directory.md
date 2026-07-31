@@ -57,7 +57,10 @@ block size (`DIR-12`).
 | `63` | the write test (`DIR-6a`) |
 
 Only the first four bytes of each frame in `16`-`35` are kept, and nothing in this group
-reads the cache back. Both facts are reproduced; neither is explained.
+reads the cache back. Both facts are reproduced. Group 3b explains them: slot `i` names a
+frame that has been retired, its replacement is frame `36 + i`, and every transfer `read`
+and `write` make is remapped through the cache (`docs/analysis/40` §3). Which is also why
+`DIR-5b`'s invalidation fills it with `-1` rather than zero -- `-1` matches no frame.
 
 ## DIR-3: Every frame is checksummed
 

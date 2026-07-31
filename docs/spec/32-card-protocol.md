@@ -167,7 +167,10 @@ the call sites are left where they belong.
   undelivers, so unlike every other card event it stays delivered until someone consumes
   it. One bit from `0x8000`; whether that is deliberate is unestablished. Reproduced.
 - **`0x0200`** is undelivered every frame and delivered by nothing in the entire
-  subsystem. Left undelivered here too.
+  subsystem. Left undelivered here too. Its **consumer** is now known: the card's `write`
+  path treats it as "this frame could not be written", retires the frame into the
+  broken-sector list and rewrites the data into a spare (`docs/analysis/40` §4). What
+  delivers it is still not established.
 
 ## PROTO-10: Target-only in one more place
 
