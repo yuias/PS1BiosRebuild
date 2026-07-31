@@ -95,12 +95,15 @@ if (ring->read >= end of data) ring->read = start of data
 return c
 ```
 
-### RING-5a: Underflow is diagnosed and then performed anyway
+### RING-5a: Underflow is fatal
 
-`ioabort` returns (`CON-8`), so the pop happens: a stale byte comes back and the read
-pointer advances past the write pointer, leaving the ring 255 characters full instead of
-empty. Not repaired — the caller is expected to test emptiness first, and the reference's
-own driver does.
+**Corrected by `ABORT-3a`.** This originally read "diagnosed and then performed anyway",
+on the belief that `ioabort` returns. It does not, so the pop never happens and the
+described end state -- a stale byte returned and the ring left 255 characters full -- does
+not exist. `_circgetc` cannot underflow; it stops the machine instead.
+
+The caller is still expected to test emptiness first, and the reference's own driver
+does.
 
 ### RING-5b: The byte is unsigned
 
@@ -166,29 +169,26 @@ against `0x890C`.
 
 ```
 printf("ioabort exit:%s %s\n", a, b)
-abort()
+A0(B2h)(1)
 ```
 
 Promoted from the open-coded copy `FD-5a` left in the file group's allocator, which now
-calls this instead. Same text, same arguments, same return: `ioabort` returns to its
-caller, so nothing about a caller's result changes.
+calls this instead. Same text, same arguments — and, per `ABORT-3`, **no return**: every
+caller's code after the call is unreachable.
 
-### RING-8a: The abort itself stays deferred
+### RING-8a: Withdrawn — the abort is not deferred
 
-`A0(B2h)`, which both `ioabort` and `RING-6`'s Ctrl-C end in, is still unread
-(`CON-8`). It is a single internal entry point here, called from both sites, that returns
-without doing anything — so the diagnostics are emitted, the decisions are reproduced, and
-what `A0(B2h)` does is one function away when it is read.
-
-It is **not** published at `A0(B2h)`. That slot keeps the unimplemented stub, because
-claiming the slot would claim an implementation.
+This deferred `A0(B2h)` as unread and left the slot on the stub. `docs/spec/28-io-abort.md`
+reads it: it is a `longjmp`, the slot is claimed (`ABORT-1`), and `ioabort` does not return
+(`ABORT-3`). `RING-6`'s Ctrl-C branch reaches the same entry point and does not return
+either.
 
 ## RING-9: Nothing is target-only
 
 Ring manipulation is pointer arithmetic and a flag word, and the diagnostic goes through
 `psxKernelPrintf`, which `FILE-13` has already split. So `tests/` builds all of it and
 the whole group is host-testable — including `RING-5a`'s underflow, which a test can
-provoke and observe.
+provoke and observe through `ABORT-5`'s host `longjmp`.
 
 The one thing `tests/` cannot check is the slot wiring, which `checkimage.py` pins as
 usual (`RING-1`).
@@ -206,7 +206,7 @@ usual (`RING-1`).
 | RING-4 | `_circputc` stores at the write end. |
 | RING-4a | A full ring drops the character with no report. |
 | RING-5 | `_circgetc` pops from the read end. |
-| RING-5a | Underflow diagnoses, then pops anyway. |
+| RING-5a | Underflow is fatal; the pop never happens (`ABORT-3a`). |
 | RING-5b | The byte is unsigned, unlike `getc`'s. |
 | RING-5c | The diagnostic's second argument is undefined; ours is `""`. |
 | RING-6 | `_cdevinput` is the line discipline. |
@@ -215,6 +215,6 @@ usual (`RING-1`).
 | RING-6c | Ctrl-C is stored as well as acted on. |
 | RING-6d | Neither XON nor XOFF is stored. |
 | RING-7 | The flow-control kill switch is a variable cleared with the console. |
-| RING-8 | `_ioabort` becomes a slot, and the file group's copy calls it. |
-| RING-8a | `A0(B2h)` stays deferred and unpublished. |
+| RING-8 | `_ioabort` becomes a slot, and does not return (`ABORT-3`). |
+| RING-8a | Withdrawn — `A0(B2h)` is read and claimed (`ABORT-1`). |
 | RING-9 | No target-only part; `checkimage` pins the slots. |

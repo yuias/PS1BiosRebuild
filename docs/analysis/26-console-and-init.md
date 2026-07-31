@@ -158,8 +158,12 @@ Two of these settle open questions:
   has a name.
 - **`FD-5a`'s message is not just a message.** `ioabort` prints
   `"ioabort exit:%s %s\n"` and then calls `A0(B2h)` with `1`. So running out of file
-  descriptors goes through an abort path, not a `printf`. What `A0(B2h)` does is unread,
-  and `ioabort` does return, so the allocator's `0` still reaches its caller.
+  descriptors goes through an abort path, not a `printf`.
+
+  **Correction, from `docs/analysis/31`:** this paragraph originally added "and `ioabort`
+  does return, so the allocator's `0` still reaches its caller", on the strength of the
+  `jr $ra` at the end of `0x2FC8`. That is wrong. `A0(B2h)` is a `longjmp`, so `ioabort`
+  never comes back and the `jr $ra` is dead code.
 
 `"boundry"` is the reference's spelling.
 

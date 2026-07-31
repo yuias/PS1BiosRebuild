@@ -284,10 +284,9 @@ ioabort("tty(s2681) bad function", direction)
 The second argument is the direction formatted as `%s`, which in the reference reads a
 string from address `3`. `HEAP-0`: ours passes `""`, as `RING-5c` does.
 
-The **return value is unestablished**. `ioabort` ends in `A0(B2h)` (`RING-8a`) and returns
-whatever that left behind, so what `read` or `write` reports for a bad direction depends
-on an unread function. Ours returns `0`, recorded here rather than presented as
-reproduced.
+**There is no return value.** This first said it was unestablished, because `A0(B2h)`
+was unread. `ABORT-3` reads it: `ioabort` is a `longjmp` and `transfer` never comes back,
+so a bad direction is fatal rather than a result `read` or `write` could report.
 
 ### SIO-7f: The unit is not bounds-checked
 
@@ -497,7 +496,7 @@ against `tests/`'s fake part and by nothing else. That is a **known gap**, recor
 | SIO-7b | `mode` bit `0x04` is non-blocking. |
 | SIO-7c | `mode` bit `0x02` is writable; bit `0x01` is still unread. |
 | SIO-7d | A write leaves the length at `-1`. |
-| SIO-7e | Any other direction aborts; the result is unestablished. |
+| SIO-7e | Any other direction aborts and does not return (`ABORT-3`). |
 | SIO-7f | The unit is not bounds-checked, and cannot be reached out of range. |
 | SIO-8 | Four `ioctl` commands and an `EINVAL` default. |
 | SIO-8a | `0x6602` is "service your hardware". |

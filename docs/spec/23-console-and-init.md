@@ -191,9 +191,12 @@ makes the numbering meaningful rather than incidental.
 They still are not printed, because `printf` still does not exist.
 
 One correction to record: `FD-5a` called its message a print. It is `ioabort`, which
-formats two strings and then calls `A0(B2h)`. The return value is unaffected — `ioabort`
-returns and the allocator's `0` reaches its caller — so the deferral is still safe, but
-the eventual implementation is an abort path and not a `printf` call.
+formats two strings and then calls `A0(B2h)`.
+
+**And a correction to the correction (`ABORT-3`).** This said "the return value is
+unaffected — `ioabort` returns and the allocator's `0` reaches its caller". It does not
+return: `A0(B2h)` is a `longjmp`. The `jr $ra` at the end of `ioabort` is dead code, and
+believing it was the same class of mistake `DEV-2a` is the convention for.
 
 ## CON-9: Target-only in one place
 

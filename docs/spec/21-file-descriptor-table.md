@@ -126,10 +126,10 @@ meaningful.
 The reference prints a two-string message before returning `0`. Ours does not, because
 `printf` does not exist yet (`DEV-1`, `STR-9`).
 
-This is a **deviation**, recorded rather than silently dropped: the message is
-observable, so `HEAP-0` would normally require it. It is deferred, not rejected — when
-the diagnostic path exists, this requirement is where the message goes. The return value
-is unaffected either way, which is why deferring it is safe.
+**Superseded twice.** `PRN-1` supplied the `printf` this deferred, and `ABORT-3a`
+corrects what it says about the return value: `ioabort` does not come back, so the `0`
+below is unreachable and `open` never reports `EMFILE` for a full table. The machine
+stops instead.
 
 ## FD-6: `errno`
 
