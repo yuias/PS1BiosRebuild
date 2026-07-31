@@ -11,4 +11,15 @@ extern uint32_t g_cardIrqMask;
 extern uint32_t g_cardCriticalDepth;
 extern uint32_t g_cardCriticalEnters;
 
+// SCHED-5: I_STAT, and the controller port's three halfword registers as a log.
+extern uint32_t g_cardIrqStat;
+
+inline constexpr uint32_t kMaxPortWrites = 16;
+struct CardPortWrite {
+  uint32_t reg;
+  uint16_t value;
+};
+extern CardPortWrite g_cardPortWrites[kMaxPortWrites];
+extern uint32_t g_cardPortWriteCount;
+
 void resetTestCard();

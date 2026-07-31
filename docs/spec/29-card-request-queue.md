@@ -174,6 +174,10 @@ store pad
 The chain node's handler and verifier, and the two callbacks, are all group 2's code. This
 group allocates the node and leaves them unset.
 
+**Half superseded by `SCHED-1`**, which supplies the handler and the verifier — and with
+them the VBLANK acknowledge that `CARD-7c` was waiting for. The two callbacks
+`InitCard` installs are still group 2b's.
+
 ### CARD-6b: The exception-entry patch is not reproduced
 
 The reference copies four instructions over its own exception entry and calls
@@ -228,18 +232,19 @@ It does not re-mask VBLANK, does not undo `ChangeClearPad`, and does not stop th
 controller port. Preserved. `StartRCnt`/`StopRCnt` are asymmetric in the same way
 (`RCNT-7`), so this is the reference's habit rather than an accident here.
 
-### CARD-7c: Nothing may call `StartCard` yet — hazard
+### CARD-7c: Nothing may call `StartCard` yet — hazard, since answered
 
 `StartCard` unmasks VBLANK **and** takes the acknowledge away from the timer node. Until
-group 2's node acknowledges it, the first frame interrupt is never cleared and the machine
-takes it again immediately, forever.
+group 2's node acknowledged it, the first frame interrupt was never cleared and the
+machine took it again immediately, forever.
 
-So this group implements `StartCard` and nothing calls it: not `kernelInit`, and no
-self-test step. `tests/` exercises it, where `I_MASK` is a variable and no interrupt
-arrives.
+**Answered by `SCHED-1`**: the node's handler acknowledges VBLANK, gated on the flag
+`StartCard` itself sets (`SCHED-1c`). `StartCard` is safe to call.
 
-This is a deliberate incomplete state, named here so that group 2 knows the first thing it
-has to make true.
+Still nothing calls it, for a different and smaller reason: a started card has no
+transport, so it would alternate channels every frame and do nothing (`SCHED-3b`). The
+self-test step to write is the one that watches a request complete, and that belongs to
+the group that can make it complete (`SCHED-5a`).
 
 ## CARD-8: `_new_card` and `ChangeClearPad`
 

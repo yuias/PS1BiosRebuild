@@ -84,12 +84,14 @@ is the front door for running. This is the working document.
   anything unwinds to it — a file table with no free block, a ring popped empty, or a
   device handed a direction it does not have.
 - **The card request queue** (`docs/spec/29-card-request-queue.md`): `InitCard`,
-  `StartCard`, `StopCard`, the three `_card_*` requests, and the state readers. Group 1
-  of four for the memory card, and inert on its own — a request records itself and sets a
-  pending bit, and the transport that acts on it is group 2. **Nothing calls `StartCard`
-  yet** (`CARD-7c`): it unmasks VBLANK and takes the acknowledge away from the timer
-  node, so until group 2's chain node acknowledges it the first frame interrupt would
-  never clear.
+  `StartCard`, `StopCard`, the three `_card_*` requests, and the state readers. A request
+  records itself and sets a pending bit; a channel takes one request at a time.
+- **The card scheduler and watchdog** (`docs/spec/30-card-scheduler.md`): the driver's
+  VBLANK chain node. It acknowledges the frame interrupt — which is what `StartCard`'s
+  `ChangeClearRCnt(3, 0)` takes away from the timer node — undelivers all five card
+  events every frame, alternates the serviced channel, and abandons a transfer that has
+  not finished within one frame. **Starting a transfer is still deferred** (`SCHED-3b`),
+  so a started card notices a pending request and does nothing with it.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -324,6 +326,13 @@ Do not "fix" these; the tests assert them.
 - A full console ring drops the character silently. An empty one is **fatal**: the
   diagnostic is an `ioabort`, which `longjmp`s out of the kernel, so `_circgetc` cannot
   underflow and the file allocator has no "table full" result at all.
+- The memory card driver is a **VBLANK client**: it takes the frame interrupt's
+  acknowledge away from the timer node so that its own node can service one channel per
+  frame. A transfer that has not finished by the next frame is abandoned, and that one
+  frame is the entire timeout.
+- The card driver undelivers all five of its events at the top of every frame, so a
+  reader has exactly one frame to notice one. `DeliverEvent` not queueing (`DLV-2`) is
+  what forces that.
 - An XOFF discards everything typed until the XON, not just what is being printed — the
   same bit gates input and output. Both are matched on seven bits, so `0x93` stops the
   console too.
@@ -396,10 +405,11 @@ Four layers, none of which is complete:
 1. **The memory card, groups 2 to 4.** `docs/analysis/32-memory-card-survey.md` maps the
    whole subsystem and splits it; group 1 is done. What is left:
 
-   - **Group 2, the transport.** The three SIO0 state machines, the two callbacks
-     `InitCard` installs, and the completion events. `CARD-7c` is the first thing it has
-     to make true, and `CARD-6b` — the reference patches its own exception entry, which
-     we cannot do literally — is the design question it opens with.
+   - **Group 2b, the transport.** The three SIO0 state machines, the two callbacks
+     `InitCard` installs, the SIO chain node on priority 1, and four of the five event
+     specs. `SCHED-3b` is the hole it fills. `CARD-6b` — the reference patches its own
+     exception entry, which we cannot do literally — is the design question it opens
+     with.
    - **Group 3, the `"bu"` file system.** `A0(97h)`, the descriptor, and open/close/
      read/write. The first device to set `kPsxDeviceBlock` and `kPsxDeviceDirect`, so
      `FILE-8`'s block arithmetic finally runs against something.

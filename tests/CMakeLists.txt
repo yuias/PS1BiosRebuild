@@ -126,7 +126,7 @@ add_executable(test_console test_console.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_console PRIVATE psx_lib)
 target_compile_options(test_console PRIVATE -Wall -Wextra)
 
-add_executable(test_card test_card.cpp card_stub.cpp chain_table_stub.cpp)
+add_executable(test_card test_card.cpp card_stub.cpp chain_table_stub.cpp event_table_stub.cpp)
 target_link_libraries(test_card PRIVATE psx_lib)
 target_compile_options(test_card PRIVATE -Wall -Wextra)
 

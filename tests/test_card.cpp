@@ -2,9 +2,11 @@
 
 #include "card_stub.hpp"
 #include "chain_table_stub.hpp"
+#include "event_table_stub.hpp"
 
 #include <psx/card.hpp>
 #include <psx/exception_chain.hpp>
+#include <psx/event.hpp>
 #include <psx/interrupt.hpp>
 #include <psx/rcnt.hpp>
 
@@ -31,8 +33,12 @@ void expectEq(long actual, long expected, std::string_view what) {
 }
 
 void reset() {
+  // InitCard does not clear the running flag -- only StopCard does -- so a previous
+  // test's StartCard would otherwise leak into this one.
+  psxStopCard();
   resetTestCard();
   resetTestChains();
+  resetTestEvents();
   psxInitCard(0);
 }
 
@@ -48,9 +54,9 @@ void testInitMarksBothChannels() {
   }
   expectEq(psxCardStep(), 0, "CARD-6: the step is cleared");
   expectEq(psxCardServicedChannel(), 0, "CARD-6: no channel is being serviced");
-  // CARD-6a: group 2's, so they stay unset.
-  expect(psxCardNode()->handler == nullptr, "CARD-6a: no handler yet");
-  expect(psxCardNode()->verifier == nullptr, "CARD-6a: no verifier yet");
+  // CARD-6a said these stayed unset; SCHED-1 supplies them. testInitInstallsTheNode
+  // owns the positive check.
+  expect(psxCardNode()->handler != nullptr, "SCHED-1: the node has a handler");
 }
 
 void testInitStoresThePadArgument() {
@@ -220,6 +226,156 @@ void testNewCardAndChangeClearPad() {
   expectEq(psxChangeClearPad(9), 5, "CARD-8: and again");
 }
 
+// -- SCHED-1: the node ----------------------------------------------------------
+
+void testVerifierClaimsVblank() {
+  reset();
+  g_cardIrqMask = 0;
+  g_cardIrqStat = 0;
+  expectEq(psxCardVerifier(), 0, "SCHED-1a: masked and not pending");
+  g_cardIrqStat = kPsxCardIrqVblank;
+  expectEq(psxCardVerifier(), 0, "SCHED-1a: pending but masked");
+  g_cardIrqMask = kPsxCardIrqVblank;
+  expectEq(psxCardVerifier(), 1, "SCHED-1a: pending and unmasked");
+  g_cardIrqStat = kPsxCardIrqPort;
+  expectEq(psxCardVerifier(), 0, "SCHED-1a: another source is not ours");
+}
+
+void testInitInstallsTheNode() {
+  reset();
+  // CARD-6a as answered by SCHED-1.
+  expect(psxCardNode()->verifier == psxCardVerifier, "SCHED-1: the verifier");
+  expect(psxCardNode()->handler == psxCardHandler, "SCHED-1: the handler");
+}
+
+void testHandlerAcknowledgesOnlyWhenThePadFlagIsSet() {
+  reset();
+  psxStartCard();
+  g_cardIrqStat = kPsxCardIrqVblank;
+  psxCardHandler(0);
+  // SCHED-1c: StartCard set the flag, so the handler clears VBLANK.
+  expectEq(g_cardIrqStat & kPsxCardIrqVblank, 0, "SCHED-1c: acknowledged");
+
+  psxChangeClearPad(0);
+  g_cardIrqStat = kPsxCardIrqVblank;
+  psxCardHandler(0);
+  // The reference leaves it asserted, with the timer node already told not to clear it.
+  expectEq(g_cardIrqStat & kPsxCardIrqVblank, kPsxCardIrqVblank,
+           "SCHED-1c: and does not, with the flag clear");
+}
+
+void testTheTickOnlyRunsWhileStarted() {
+  reset();
+  const int32_t before = psxCardServicedChannel();
+  psxCardHandler(0);
+  expectEq(psxCardServicedChannel(), before, "SCHED-2: a stopped card does not tick");
+
+  psxStartCard();
+  psxCardHandler(0);
+  expectEq(psxCardServicedChannel(), 1 - before, "SCHED-2: a started one does");
+}
+
+// -- SCHED-2, SCHED-3: the frame ------------------------------------------------
+
+void testEveryEventIsUndeliveredEachFrame() {
+  // SCHED-2b: DLV-2 means a marked descriptor swallows the next delivery, so all five
+  // are cleared whether or not anyone read them.
+  //
+  // One spec at a time: the event table stub holds four descriptors and there are five
+  // specs, which is itself the point -- a program cannot watch all of them at once with
+  // a table this size.
+  for (const int32_t spec : kPsxCardEventSpecs) {
+    reset();
+    const int32_t handle = psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass), spec,
+                                        kPsxEventModeNoCallback, 0);
+    psxEnableEvent(handle);
+    psxDeliverEvent(static_cast<int32_t>(kPsxCardEventClass), spec);
+    expectEq(psxTestEvent(handle), 1, "SCHED-2b: delivered to start with");
+
+    psxCardTick();
+
+    expectEq(psxTestEvent(handle), 0, "SCHED-2b: and undelivered by the tick");
+    psxCloseEvent(handle);
+  }
+}
+
+void testTheChannelAlternates() {
+  reset();
+  // SCHED-3a: unconditionally, whether or not either channel has work.
+  expectEq(psxCardServicedChannel(), 0, "SCHED-3: starts at 0");
+  psxCardTick();
+  expectEq(psxCardServicedChannel(), 1, "SCHED-3: then 1");
+  psxCardTick();
+  expectEq(psxCardServicedChannel(), 0, "SCHED-3: then 0 again");
+}
+
+void testAnIdleChannelIsLeftAlone() {
+  reset();
+  psxCardRead(0x00, 5, g_buffer);
+  // SCHED-3a: channel 1 is serviced first, so the request on channel 0 waits a frame.
+  psxCardTick();
+  expectEq(psxCardChannel(0)->state, kPsxCardReadPending, "SCHED-3a: still queued");
+  psxCardTick();
+  // SCHED-3b: and then noticed and left alone, because starting it is group 2b.
+  expectEq(psxCardChannel(0)->state, kPsxCardReadPending, "SCHED-3b: still queued");
+  expectEq(psxCardInFlight(), 0, "SCHED-3b: and nothing is in flight");
+}
+
+// -- SCHED-4: the watchdog ------------------------------------------------------
+
+void testTheWatchdog() {
+  reset();
+  psxCardRead(0x00, 5, g_buffer);
+  psxCardTick();                       // serviced becomes 1
+  psxCardTick();                       // serviced becomes 0, the request is noticed
+
+  // What group 2b will do when it starts a transfer.
+  psxSetCardInFlight(1);
+  g_cardIrqStat = kPsxCardIrqPort | kPsxCardIrqVblank;
+  g_cardIrqMask = kPsxCardIrqPort | kPsxCardIrqVblank;
+  g_cardPortWriteCount = 0;
+
+  const int32_t handle = psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass),
+                                      kPsxCardEventTimeout, kPsxEventModeNoCallback, 0);
+  psxEnableEvent(handle);
+
+  psxCardTick();
+
+  expectEq(psxCardInFlight(), 0, "SCHED-4: no longer in flight");
+  // SCHED-4: bit 7, the controller line -- and it is masked as well as acknowledged.
+  expectEq(g_cardIrqStat & kPsxCardIrqPort, 0, "SCHED-4: IRQ 7 acknowledged");
+  expectEq(g_cardIrqMask & kPsxCardIrqPort, 0, "SCHED-4: and masked");
+  // SCHED-4b: usable again, and flagged.
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent | kPsxCardError,
+           "SCHED-4b: present | error");
+  expectEq(psxCardPort(), 0x00, "SCHED-4: and B0(58h) now names this channel");
+  expectEq(psxTestEvent(handle), 1, "SCHED-4: the timeout event was delivered");
+  psxCloseEvent(handle);
+
+  // SCHED-4d: stop, then reset, baud, mode, stop -- in that order.
+  expectEq(g_cardPortWriteCount, 5, "SCHED-4d: five port writes");
+  expectEq(g_cardPortWrites[0].value, 0x00, "SCHED-4d: control cleared first");
+  expectEq(g_cardPortWrites[1].value, 0x40, "SCHED-4d: then reset");
+  expectEq(g_cardPortWrites[2].reg, 0x0E, "SCHED-4d: then baud");
+  expectEq(g_cardPortWrites[2].value, 0x88, "SCHED-4d: 0x88");
+  expectEq(g_cardPortWrites[3].reg, 0x08, "SCHED-4d: then mode");
+  expectEq(g_cardPortWrites[3].value, 0x0D, "SCHED-4d: 0x0D");
+  expectEq(g_cardPortWrites[4].value, 0x00, "SCHED-4d: and control cleared again");
+}
+
+void testTheErrorFlagSurvivesUntilTheNextRequest() {
+  reset();
+  psxSetCardInFlight(1);
+  psxCardTick();
+  const int32_t chan = psxCardServicedChannel();
+  expectEq(psxCardState(chan), kPsxCardPresent | kPsxCardError, "SCHED-4b: flagged");
+  // SCHED-4b: nothing clears it, and the next request assigns over it (CARD-3a).
+  psxCardTick();
+  expectEq(psxCardState(chan), kPsxCardPresent | kPsxCardError, "SCHED-4b: still flagged");
+  expectEq(psxCardRead(chan * 0x10, 1, g_buffer), 1, "SCHED-4b: and still usable");
+  expectEq(psxCardState(chan), kPsxCardReadPending, "SCHED-4b: assigned over");
+}
+
 }  // namespace
 
 int main() {
@@ -237,6 +393,15 @@ int main() {
   testStartCardIsIdempotent();
   testStopCardIsNotTheMirror();
   testNewCardAndChangeClearPad();
+  testVerifierClaimsVblank();
+  testInitInstallsTheNode();
+  testHandlerAcknowledgesOnlyWhenThePadFlagIsSet();
+  testTheTickOnlyRunsWhileStarted();
+  testEveryEventIsUndeliveredEachFrame();
+  testTheChannelAlternates();
+  testAnIdleChannelIsLeftAlone();
+  testTheWatchdog();
+  testTheErrorFlagSurvivesUntilTheNextRequest();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

@@ -19,6 +19,16 @@ void criticalSection(int32_t operation) {
   __asm__ volatile("syscall" : : "r"(a0) : "$2", "memory");
 }
 
+volatile uint32_t* irqRegister(uint32_t offset) {
+  return reinterpret_cast<volatile uint32_t*>(PSX_IRQ_BASE + offset);
+}
+
+// SCHED-4: the controller port, 0x1F801040. Not the DUART the serial console drives
+// (SIO-2) and not the 0x1F801050 serial port either.
+volatile uint16_t* portRegister(uint32_t offset) {
+  return reinterpret_cast<volatile uint16_t*>(PSX_CARD_PORT_BASE + offset);
+}
+
 }  // namespace
 
 extern "C" {
@@ -26,10 +36,25 @@ extern "C" {
 void psxCardUnmaskVblank() {
   // CARD-7a: bit 0. RCNT-10 splits I_MASK out for exactly this reason -- tests/ cannot
   // reach it, so the write lives where a stub can stand in.
-  volatile uint32_t& mask =
-      *reinterpret_cast<volatile uint32_t*>(PSX_IRQ_BASE + PSX_IRQ_MASK_OFF);
-  mask |= 0x01;
+  *irqRegister(PSX_IRQ_MASK_OFF) |= kPsxCardIrqVblank;
 }
+
+uint32_t psxCardIrqStat() { return *irqRegister(PSX_IRQ_STAT_OFF); }
+
+uint32_t psxCardIrqMask() { return *irqRegister(PSX_IRQ_MASK_OFF); }
+
+void psxCardAcknowledgeIrq(uint32_t bit) {
+  // IRQ-6: I_STAT clears on a written 0 and is preserved by a written 1, so the word to
+  // write is the complement of the bit being acknowledged.
+  *irqRegister(PSX_IRQ_STAT_OFF) = ~bit;
+}
+
+void psxCardMaskIrq(uint32_t bit) { *irqRegister(PSX_IRQ_MASK_OFF) &= ~bit; }
+
+// SCHED-4d: the controller port. Halfword registers, like the root counters' (RCNT-2).
+void psxCardWritePortControl(uint16_t value) { *portRegister(0x0A) = value; }
+void psxCardWritePortBaud(uint16_t value) { *portRegister(0x0E) = value; }
+void psxCardWritePortMode(uint16_t value) { *portRegister(0x08) = value; }
 
 void psxCardEnterCriticalSection() { criticalSection(1); }
 

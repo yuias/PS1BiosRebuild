@@ -37,7 +37,15 @@ enum PsxCardStateBit : uint8_t {
   kPsxCardReadPending = 0x02,
   kPsxCardWritePending = 0x04,
   kPsxCardInfoPending = 0x08,
+  // SCHED-4b: a fifth value, and only the watchdog produces it. A timed-out channel goes
+  // back to Present | Error, so it is usable again and flagged.
+  kPsxCardError = 0x10,
 };
+
+// SCHED-2a. Four of the five specs are group 2b's; only the timeout is delivered here.
+inline constexpr uint32_t kPsxCardEventClass = 0xF0000011;
+inline constexpr int32_t kPsxCardEventSpecs[] = {0x0004, 0x0100, 0x0200, 0x2000, 0x8000};
+inline constexpr int32_t kPsxCardEventTimeout = 0x0100;
 
 // CARD-3c: the reference stores the state machine's address. Ours stores which one,
 // because the three machines are group 2. Driver-private either way.
@@ -86,6 +94,20 @@ int32_t psxChangeClearPad(int32_t value);
 int32_t psxCardState(int32_t chan);
 int32_t psxCardWait(int32_t chan);
 
+// SCHED-1: the node's two halves. Registered by psxStartCard, which fills them in
+// through psxInitCard.
+int32_t psxCardVerifier();
+void psxCardHandler(int32_t);
+
+// SCHED-2: what the handler runs while the card is started. Exposed so a test can drive
+// a frame without an interrupt.
+void psxCardTick();
+
+// SCHED-4: set by group 2b when it starts a transfer, and the only thing that makes the
+// watchdog fire. Nothing sets it yet (SCHED-3b).
+int32_t psxCardInFlight();
+void psxSetCardInFlight(int32_t value);
+
 // The state block, for tests and for group 2.
 PsxCardChannel* psxCardChannel(int32_t chan);
 int32_t psxCardStep();
@@ -94,6 +116,8 @@ int32_t psxCardServicedChannel();
 int32_t psxCardRunning();
 int32_t psxCardNewCardFlag();
 int32_t psxCardPadFlag();
+// SCHED-1c: B0(5Bh)'s variable, read by the handler.
+int32_t psxCardPadClearFlag();
 // CARD-6a: allocated here; its handler and verifier are group 2's.
 PsxExcNode* psxCardNode();
 
@@ -104,5 +128,20 @@ PsxExcNode* psxCardNode();
 void psxCardUnmaskVblank();
 void psxCardEnterCriticalSection();
 void psxCardExitCriticalSection();
+
+// SCHED-5: the interrupt controller and the controller port.
+uint32_t psxCardIrqStat();
+uint32_t psxCardIrqMask();
+// I_STAT = ~bit, which clears that source and preserves every other (IRQ-6).
+void psxCardAcknowledgeIrq(uint32_t bit);
+void psxCardMaskIrq(uint32_t bit);
+void psxCardWritePortControl(uint16_t value);
+void psxCardWritePortBaud(uint16_t value);
+void psxCardWritePortMode(uint16_t value);
+
+// SCHED-1a, SCHED-4: the two I_STAT bits this group touches. Bit 7 is the
+// controller/memory-card line, which is the transport's, not the serial port's.
+inline constexpr uint32_t kPsxCardIrqVblank = 0x01;
+inline constexpr uint32_t kPsxCardIrqPort = 0x80;
 
 }  // extern "C"

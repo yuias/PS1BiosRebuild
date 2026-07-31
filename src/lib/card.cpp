@@ -8,6 +8,7 @@
 
 #include <psx/card.hpp>
 
+#include <psx/event.hpp>
 #include <psx/rcnt.hpp>
 
 namespace {
@@ -22,6 +23,7 @@ int32_t g_reportChannel;
 int32_t g_requestScalar;
 
 int32_t g_running;
+int32_t g_inFlight;
 int32_t g_newCard;
 int32_t g_pad;
 int32_t g_initFlag;
@@ -69,6 +71,45 @@ int32_t queue(int32_t port, int32_t sector, void* buffer, PsxCardMachine machine
   return 1;
 }
 
+// SCHED-3: alternate every frame, then look at that one channel only.
+void schedule() {
+  g_servicedChannel = 1 - g_servicedChannel;
+  PsxCardChannel& channel = g_channels[g_servicedChannel];
+  // CARD-3a from the other side: Present means "no request pending".
+  if ((channel.state & kPsxCardPresent) != 0) {
+    return;
+  }
+  // SCHED-3b: registering the SIO node, preparing the context and kicking the port are
+  // group 2b. Inert rather than dangerous -- nothing sets the in-flight flag, so the
+  // watchdog never fires either and the request just stays queued.
+}
+
+// SCHED-4: the previous frame's transfer did not finish.
+void watchdog() {
+  g_inFlight = 0;
+  g_step = 0;
+  g_requestScalar = 0;
+  // SCHED-4: bit 7, the controller/memory-card line -- not bit 8, the serial port.
+  psxCardAcknowledgeIrq(kPsxCardIrqPort);
+  psxCardMaskIrq(kPsxCardIrqPort);
+  psxCardWritePortControl(0);
+
+  // SCHED-4b: usable again AND flagged. Nothing clears the flag; the next request
+  // assigns over it (CARD-3a).
+  g_channels[g_servicedChannel].state = kPsxCardPresent | kPsxCardError;
+  g_newCard = 0;
+  g_reportChannel = g_servicedChannel;
+  // SCHED-4c: A0(A9h) goes here, and is deferred -- unread, so the slot stays on the
+  // stub as A0(B2h) did before docs/analysis/31.
+  psxDeliverEvent(kPsxCardEventClass, kPsxCardEventTimeout);
+
+  // SCHED-4d: reinitialised, not merely stopped.
+  psxCardWritePortControl(0x40);
+  psxCardWritePortBaud(0x88);
+  psxCardWritePortMode(0x0D);
+  psxCardWritePortControl(0);
+}
+
 }  // namespace
 
 extern "C" {
@@ -78,8 +119,11 @@ int32_t psxCardStep() { return g_step; }
 void psxSetCardStep(int32_t step) { g_step = step; }
 int32_t psxCardServicedChannel() { return g_servicedChannel; }
 int32_t psxCardRunning() { return g_running; }
+int32_t psxCardInFlight() { return g_inFlight; }
+void psxSetCardInFlight(int32_t value) { g_inFlight = value; }
 int32_t psxCardNewCardFlag() { return g_newCard; }
 int32_t psxCardPadFlag() { return g_pad; }
+int32_t psxCardPadClearFlag() { return g_padClear; }
 PsxExcNode* psxCardNode() { return &g_node; }
 
 // -- CARD-4: the requests -------------------------------------------------------------
@@ -116,14 +160,57 @@ int32_t psxCardWait(int32_t chan) {
   return *state;
 }
 
+// -- SCHED-1, SCHED-2: the node ------------------------------------------------------
+
+int32_t psxCardVerifier() {
+  // SCHED-1a: IRQ-5's shape, for VBLANK.
+  if ((psxCardIrqMask() & kPsxCardIrqVblank) == 0) {
+    return 0;
+  }
+  return (psxCardIrqStat() & kPsxCardIrqVblank) != 0 ? 1 : 0;
+}
+
+void psxCardHandler(int32_t) {
+  // SCHED-1: the reference scans the controller ports here when InitCard was given a
+  // non-zero argument. That is the pad driver and is out of scope entirely; psxCardPadFlag
+  // is stored (CARD-6) so the eventual implementation has its condition.
+
+  // SCHED-1c: B0(5Bh)'s flag, which psxStartCard sets. Clearing it leaves VBLANK
+  // asserted with the timer node already told not to clear it, and the machine takes the
+  // interrupt again immediately. Reproduced, and not guarded against.
+  if (g_padClear != 0) {
+    psxCardAcknowledgeIrq(kPsxCardIrqVblank);
+  }
+
+  if (g_running != 0) {
+    psxCardTick();
+  }
+  // SCHED-1b: returns, so the chain walk continues. IRQ-6b's timer handlers resume the
+  // thread instead; this one deliberately gets out of the way.
+}
+
+void psxCardTick() {
+  // SCHED-2b: all five, every frame. DLV-2 is why -- a descriptor still marked delivered
+  // would swallow the next one, so a reader has exactly one frame to notice.
+  for (const int32_t spec : kPsxCardEventSpecs) {
+    psxUnDeliverEvent(static_cast<int32_t>(kPsxCardEventClass), spec);
+  }
+
+  if (g_inFlight != 0) {
+    watchdog();
+  } else {
+    schedule();
+  }
+}
+
 // -- CARD-6, CARD-7, CARD-8: the lifecycle --------------------------------------------
 
 void psxInitCard(int32_t pad) {
-  // CARD-6a: the node's handler and verifier are group 2's, so they stay null and
-  // nothing registers this until psxStartCard is callable (CARD-7c).
+  // CARD-6a as answered by SCHED-1: the node's two halves exist now, which is what
+  // makes psxStartCard safe to call (CARD-7c).
   g_node.next = nullptr;
-  g_node.handler = nullptr;
-  g_node.verifier = nullptr;
+  g_node.handler = psxCardHandler;
+  g_node.verifier = psxCardVerifier;
 
   g_servicedChannel = 0;
   for (auto& channel : g_channels) {
@@ -133,6 +220,7 @@ void psxInitCard(int32_t pad) {
   g_step = 0;
   g_reportChannel = 0;
   g_requestScalar = 0;
+  g_inFlight = 0;
   // CARD-6b: the reference also patches four instructions over its own exception entry
   // and calls flushCache. Not reproduced -- our exception entry is our own code at our
   // own offsets, so there is nothing to patch that would mean the same thing. Group 2
@@ -142,8 +230,6 @@ void psxInitCard(int32_t pad) {
 }
 
 int32_t psxStartCard() {
-  // CARD-7c: unmasking VBLANK and taking its acknowledge away from the timer node is
-  // only safe once the node above acknowledges it. Nothing calls this yet.
   psxCardEnterCriticalSection();
   // CARD-7: dequeue first, so a second call replaces rather than doubles.
   psxSysDeqIntRP(2, &g_node);

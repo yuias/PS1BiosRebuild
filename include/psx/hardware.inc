@@ -291,6 +291,15 @@
 
 #define PSX_SR_ISC 0x00010000 /* isolate cache from memory */
 
+/* ---- Controller / memory card port (0x1F801040) -------------------------- */
+
+/*
+ * The port the memory card transport drives -- docs/spec/30-card-scheduler.md, SCHED-4.
+ * Distinct from both the serial port at 0x1F801050 and the DUART at 0x1F802020.
+ * Its interrupt is I_STAT bit 7, not bit 8.
+ */
+#define PSX_CARD_PORT_BASE 0x1F801040
+
 /* ---- Serial console DUART (0x1F802020) ----------------------------------- */
 
 /*
