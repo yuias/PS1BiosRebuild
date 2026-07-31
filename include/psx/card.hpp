@@ -135,6 +135,11 @@ void psxSetCardReportSuppressed(int32_t value);
 // working out which channel it is on.
 int32_t psxCardConnectorBit();
 
+// C0(1Ah), C0(1Dh). DIR-10: which entries the directory lookup matches -- live heads
+// when zero, deleted ones otherwise. Kernel-resident because C0 entry points are.
+int32_t psxSetCardFindMode(int32_t mode);
+int32_t psxCardFindMode();
+
 // SCHED-2: what the handler runs while the card is started. Exposed so a test can drive
 // a frame without an interrupt.
 void psxCardTick();

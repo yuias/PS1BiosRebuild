@@ -49,6 +49,7 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/console_ring.cpp"
     "${PSX_ROOT}/src/lib/card.cpp"
     "${PSX_ROOT}/src/lib/stdio.cpp"
+    "${PSX_ROOT}/src/boot/card_directory.cpp"
     "${PSX_ROOT}/src/boot/tty_device.cpp"
     "${PSX_ROOT}/src/boot/serial_console.cpp"
     "${PSX_ROOT}/src/boot/printf.cpp")
@@ -126,9 +127,17 @@ add_executable(test_console test_console.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_console PRIVATE psx_lib)
 target_compile_options(test_console PRIVATE -Wall -Wextra)
 
-add_executable(test_card test_card.cpp card_stub.cpp chain_table_stub.cpp event_table_stub.cpp)
+add_executable(test_card test_card.cpp card_stub.cpp chain_table_stub.cpp event_table_stub.cpp
+    card_dir_stub.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_card PRIVATE psx_lib)
 target_compile_options(test_card PRIVATE -Wall -Wextra)
+
+# The directory layer drives the transport, so its own stub replaces the card rather
+# than the port -- DIR-13's split, which leaves everything but seven calls portable.
+add_executable(test_card_dir test_card_dir.cpp card_dir_stub.cpp card_stub.cpp
+    chain_table_stub.cpp event_table_stub.cpp $<TARGET_OBJECTS:psx_io_stubs>)
+target_link_libraries(test_card_dir PRIVATE psx_lib)
+target_compile_options(test_card_dir PRIVATE -Wall -Wextra)
 
 add_executable(test_console_ring test_console_ring.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_console_ring PRIVATE psx_lib)
@@ -170,6 +179,7 @@ add_test(NAME device COMMAND test_device)
 add_test(NAME file COMMAND test_file)
 add_test(NAME console COMMAND test_console)
 add_test(NAME card COMMAND test_card)
+add_test(NAME card_dir COMMAND test_card_dir)
 add_test(NAME console_ring COMMAND test_console_ring)
 add_test(NAME serial COMMAND test_serial)
 add_test(NAME stdio COMMAND test_stdio)

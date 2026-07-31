@@ -181,13 +181,15 @@
 #define PSX_POST_SELFTEST_PRINTF 0xED
 #define PSX_POST_SELFTEST_SERIAL 0xEF
 #define PSX_POST_SELFTEST_CARD 0xF0
+#define PSX_POST_SELFTEST_CARD_DIR 0xF1
 /*
  * The step block is 0xE0..0xEF with 0xEE excluded. PASSED moved to 0xEF when step 13
  * landed and to 0xF0 when step 14 did, because 0xEE is FAILED and SELF-1 requires a pass
  * never to be mistakable for one -- a new step takes the next free step code, not 0xEE.
+ * It moved again to 0xF2 when step 15, DIR-14's, landed.
  */
 #define PSX_POST_SELFTEST_FAILED 0xEE
-#define PSX_POST_SELFTEST_PASSED 0xF1
+#define PSX_POST_SELFTEST_PASSED 0xF2
 
 /* Distinct high codes so a stall is immediately distinguishable from progress. */
 /* ABORT-4: an I/O abort unwound to the boot. Distinct from a fault and from a halt. */

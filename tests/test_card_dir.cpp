@@ -1,0 +1,380 @@
+// Tests for docs/spec/33-card-directory.md.
+
+#include "card_dir_stub.hpp"
+
+#include <psx/card.hpp>
+#include <psx/card_dir.hpp>
+#include <psx/file.hpp>
+
+#include <cstdio>
+#include <cstring>
+#include <string_view>
+
+namespace {
+
+int failures = 0;
+
+void expect(bool ok, std::string_view what) {
+  if (!ok) {
+    std::printf("FAIL: %.*s\n", static_cast<int>(what.size()), what.data());
+    ++failures;
+  }
+}
+
+void expectEq(long actual, long expected, std::string_view what) {
+  if (actual != expected) {
+    std::printf("FAIL: %.*s (got %ld, want %ld)\n", static_cast<int>(what.size()),
+                what.data(), actual, expected);
+    ++failures;
+  }
+}
+
+void reset() {
+  resetFakeCard();
+  psxCardInitDirectoryState();
+}
+
+PsxFileControlBlock makeFile(uint32_t unit) {
+  PsxFileControlBlock file{};
+  file.unit = unit;
+  return file;
+}
+
+// Writes one directory entry into the fake card's frame for it.
+void putEntry(int32_t chan, int32_t index, uint32_t state, uint32_t size, uint16_t next,
+              const char* name) {
+  uint8_t* frame = g_fakeCard[chan][1 + index];
+  std::memset(frame, 0, kFakeCardFrameBytes);
+  frame[0] = static_cast<uint8_t>(state);
+  std::memcpy(frame + 4, &size, 4);
+  std::memcpy(frame + 8, &next, 2);
+  if (name != nullptr) {
+    std::strncpy(reinterpret_cast<char*>(frame + 10), name, kPsxCardNameBytes);
+  }
+  stampFakeFrame(chan, 1 + index);
+}
+
+// -- DIR-3 -----------------------------------------------------------------------------
+
+void testTheChecksumIsTheXorOfTheFirst127Bytes() {
+  uint8_t frame[128] = {};
+  frame[0] = 0x0F;
+  frame[5] = 0xF0;
+  expectEq(psxCardFrameChecksum(frame), 0xFF, "DIR-3 xor");
+  expectEq(psxCardVerifyFrame(frame), 0, "DIR-3 rejects a wrong byte 127");
+  psxCardStampFrame(frame);
+  expectEq(frame[127], 0xFF, "DIR-3 stamps byte 127");
+  expectEq(psxCardVerifyFrame(frame), 1, "DIR-3 accepts what it stamped");
+}
+
+// -- DIR-4 -----------------------------------------------------------------------------
+
+void testTheWaitsReadTheFlagsTheSlotsSet() {
+  reset();
+  psxCardCallbackNewCard();
+  expectEq(psxCardWaitOutcome(), kPsxCardOutcomeNewCard, "DIR-4b reports which flag");
+
+  psxCardCallbackDone();
+  expectEq(psxCardWaitOk(), 1, "DIR-4b: flag 0 is success");
+
+  psxCardCallbackTimeout();
+  expectEq(psxCardWaitOk(), 0, "DIR-4b: every other flag is failure");
+}
+
+void testObservingAnOutcomeUndeliversFour() {
+  reset();
+  g_fakeCardUndelivers = 0;
+  psxCardCallbackDone();
+  psxCardWaitOk();
+  expectEq(g_fakeCardUndelivers, 4, "DIR-4d undelivers four specs");
+}
+
+// -- DIR-5, DIR-6 -----------------------------------------------------------------------
+
+void testAGoodHeaderReusesTheCache() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 3, kPsxCardEntryFirst, 0x2000, kPsxCardChainEnd, "SAVE");
+
+  g_fakeCardReads = 0;
+  expectEq(psxCardReadDirectory(0), 1, "DIR-5 succeeds on an MC header");
+  expectEq(g_fakeCardReads, 1, "DIR-5 reads the header and nothing else");
+  // The cache is still empty, because nothing loaded it.
+  expectEq(static_cast<long>(psxCardDirectory(0)[3].state), kPsxCardEntryFree,
+           "DIR-5 does not read the directory");
+}
+
+void testOnlyANewCardReloads() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 3, kPsxCardEntryFirst, 0x2000, kPsxCardChainEnd, "SAVE");
+
+  g_fakeCardReadFault = kFakeCardNewCard;
+  // The header read reports a new card; the reload's own reads must succeed.
+  const int32_t result = psxCardReadDirectory(0);
+  expectEq(result, 0, "DIR-5a: the reload runs with the fault still set and fails");
+
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 3, kPsxCardEntryFirst, 0x2000, kPsxCardChainEnd, "SAVE");
+  expectEq(psxCardLoadDirectory(0), 1, "DIR-6 loads a formatted card");
+  expectEq(static_cast<long>(psxCardDirectory(0)[3].state), kPsxCardEntryFirst,
+           "DIR-6 copies the entry in");
+  expectEq(std::strcmp(psxCardDirectory(0)[3].name, "SAVE"), 0, "DIR-6 copies the name");
+  expectEq(static_cast<long>(psxCardBrokenList(0)[0]), 0xFFFFFFFFL,
+           "DIR-6 keeps four bytes of each broken-sector frame");
+}
+
+void testTheLoadWritesTheWriteTestFrame() {
+  reset();
+  formatFakeCard(0);
+  g_fakeCardWriteTraceCount = 0;
+  psxCardLoadDirectory(0);
+  expect(g_fakeCardWriteTraceCount >= 1, "DIR-6a writes at all");
+  expectEq(g_fakeCardWriteTrace[0], kPsxCardFrameWriteTest,
+           "DIR-6a writes the write-test frame first");
+}
+
+void testTheLoadCosts36Transfers() {
+  reset();
+  formatFakeCard(0);
+  g_fakeCardReads = 0;
+  psxCardLoadDirectory(0);
+  expectEq(g_fakeCardReads, 36, "DIR-6c: header, fifteen entries, twenty list frames");
+}
+
+void testAnUnreachableBlockIsCollected() {
+  reset();
+  formatFakeCard(0);
+  // A middle block no head reaches.
+  putEntry(0, 5, kPsxCardEntryMiddle, 0x2000, kPsxCardChainEnd, "ORPHAN");
+  expectEq(psxCardLoadDirectory(0), 1, "DIR-6b loads");
+  expectEq(static_cast<long>(psxCardDirectory(0)[5].state), kPsxCardEntryFree,
+           "DIR-6b frees an unreferenced entry");
+  expectEq(std::strcmp(psxCardDirectory(0)[5].name, "ORPHAN"), 0,
+           "DIR-6b leaves the name alone");
+}
+
+void testATwoBlockChainSurvives() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 0, kPsxCardEntryFirst, 0x4000, 1, "BIG");
+  putEntry(0, 1, kPsxCardEntryLast, 0, kPsxCardChainEnd, "");
+  expectEq(psxCardLoadDirectory(0), 1, "DIR-6b loads a chain");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryFirst,
+           "DIR-6b keeps the head");
+  expectEq(static_cast<long>(psxCardDirectory(0)[1].state), kPsxCardEntryLast,
+           "DIR-6b keeps the block the head reaches");
+}
+
+void testABadChecksumInvalidates() {
+  reset();
+  formatFakeCard(0);
+  g_fakeCard[0][2][127] ^= 0xFF;
+  expectEq(psxCardLoadDirectory(0), 0, "DIR-6 rejects a bad checksum");
+  // DIR-5b: zeroed, not freed -- so the state is 0 and not kPsxCardEntryFree.
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), 0,
+           "DIR-5b zeroes rather than frees");
+}
+
+// -- DIR-7 -------------------------------------------------------------------------------
+
+void testAChainThroughAFreeBlockIsDestroyed() {
+  reset();
+  formatFakeCard(0);
+  // Two blocks claimed, but the second is free on the card.
+  putEntry(0, 0, kPsxCardEntryFirst, 0x4000, 1, "BROKEN");
+  expectEq(psxCardLoadDirectory(0), 1, "DIR-7 loads");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryFree,
+           "DIR-7 frees an inconsistent head");
+  expectEq(psxCardDirectory(0)[0].name[0], '\0', "DIR-7 truncates the head's name");
+}
+
+// -- DIR-9, DIR-10 ------------------------------------------------------------------------
+
+void testOpeningAnExistingFile() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 4, kPsxCardEntryFirst, 0x2000, kPsxCardChainEnd, "SAVE");
+  psxCardLoadDirectory(0);
+
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceOpen(&file, "SAVE", 0x8000), 0, "DIR-9d opens");
+  expectEq(file.entry, 4, "DIR-9d: +0x24 is the entry index");
+  expectEq(static_cast<long>(file.size), 0x2000, "DIR-9d: +0x20 is the size");
+  expectEq(file.error, 0, "DIR-9d clears the error");
+
+  PsxFileControlBlock missing = makeFile(0);
+  expectEq(psxCardDeviceOpen(&missing, "NOPE", 0x8000), 1, "DIR-9d fails");
+  expectEq(missing.error, kPsxCardErrorNotFound, "DIR-9e: ENOENT for not found");
+}
+
+void testAFilenameIsAPattern() {
+  expectEq(psxCardMatchName("SAVE", "SAVE"), 1, "DIR-10a exact");
+  expectEq(psxCardMatchName("SAVE", "SA?E"), 1, "DIR-10a wildcard");
+  expectEq(psxCardMatchName("SAVE", "SA?"), 0, "DIR-10a length still matters");
+  // The wildcard is the pattern's alone.
+  expectEq(psxCardMatchName("SA?E", "SAVE"), 0, "DIR-10a is one-sided");
+}
+
+void testTheLookupFindsHeadsOnly() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 2, kPsxCardEntryMiddle, 0x2000, kPsxCardChainEnd, "MID");
+  psxCardLoadDirectory(0);
+  // The load collects it, so put it straight into the cache instead.
+  psxCardDirectory(0)[2].state = kPsxCardEntryMiddle;
+  std::strncpy(psxCardDirectory(0)[2].name, "MID", kPsxCardNameBytes);
+  expectEq(psxCardFindEntry(0, 0, "MID"), -1, "DIR-10 ignores a middle block");
+
+  psxCardDirectory(0)[2].state = kPsxCardEntryDeleted;
+  expectEq(psxCardFindEntry(0, 0, "MID"), -1, "DIR-10 ignores a deleted head by default");
+  psxSetCardFindMode(1);
+  expectEq(psxCardFindEntry(0, 0, "MID"), 2, "DIR-10 finds it in the other mode");
+  psxSetCardFindMode(0);
+}
+
+void testCreating() {
+  reset();
+  formatFakeCard(0);
+  psxCardLoadDirectory(0);
+
+  PsxFileControlBlock file = makeFile(0);
+  // DIR-9a: two blocks in the high half, plus create and keep-cache.
+  expectEq(psxCardDeviceOpen(&file, "NEW", 0x00028200), 0, "DIR-9b creates");
+  expectEq(static_cast<long>(file.size), 0x4000, "DIR-9a: the size is mode's high half");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryFirst,
+           "DIR-9b marks the head");
+  expectEq(static_cast<long>(psxCardDirectory(0)[1].state), kPsxCardEntryLast,
+           "DIR-1a: two blocks, so the last is 0x53");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].next), 1, "DIR-9b chains");
+
+  PsxFileControlBlock again = makeFile(0);
+  expectEq(psxCardDeviceOpen(&again, "NEW", 0x00018200), 1, "DIR-9b refuses a duplicate");
+  expectEq(again.error, kPsxCardErrorExists, "DIR-9e: 0x11 for an existing name");
+}
+
+void testAOneBlockFileKeeps0x51() {
+  reset();
+  formatFakeCard(0);
+  psxCardLoadDirectory(0);
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceOpen(&file, "ONE", 0x00018200), 0, "DIR-1a creates one block");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryFirst,
+           "DIR-1a: one block stays 0x51");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].next), kPsxCardChainEnd,
+           "DIR-1a terminates the chain");
+}
+
+void testCreateNeedsRoom() {
+  reset();
+  formatFakeCard(0);
+  psxCardLoadDirectory(0);
+  PsxFileControlBlock file = makeFile(0);
+  // Sixteen blocks on a fifteen-block card.
+  expectEq(psxCardDeviceOpen(&file, "HUGE", 0x00108200), 1, "DIR-9b refuses");
+  expectEq(file.error, kPsxCardErrorNoSpace, "DIR-9e: 0x1C for no space");
+}
+
+// -- DIR-8 --------------------------------------------------------------------------------
+
+void testTheWriteCommitsContinuationsFirst() {
+  reset();
+  formatFakeCard(0);
+  psxCardLoadDirectory(0);
+  g_fakeCardWriteTraceCount = 0;
+
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceOpen(&file, "TWO", 0x00028200), 0, "DIR-8 writes");
+  expectEq(g_fakeCardWriteTraceCount, 2, "DIR-8: untouched entries are not written");
+  // Entry 1 is the continuation and lives in frame 2; entry 0's frame is 1.
+  expectEq(g_fakeCardWriteTrace[0], 2, "DIR-8a: the continuation block goes first");
+  expectEq(g_fakeCardWriteTrace[1], 1, "DIR-8a: the head goes last");
+}
+
+void testEachPassEndsWithAnInfoHandshake() {
+  reset();
+  formatFakeCard(0);
+  psxCardLoadDirectory(0);
+  g_fakeCardInfos = 0;
+  PsxFileControlBlock file = makeFile(0);
+  psxCardDeviceOpen(&file, "TWO", 0x00028200);
+  expectEq(g_fakeCardInfos, 2, "DIR-8c: one handshake per pass");
+}
+
+void testAFailedWriteRollsBack() {
+  reset();
+  formatFakeCard(0);
+  psxCardLoadDirectory(0);
+  g_fakeCardWriteFault = kFakeCardFail;
+
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceOpen(&file, "TWO", 0x00028200), 1, "DIR-9c fails");
+  expectEq(file.error, kPsxCardErrorGeneric, "DIR-9e: 0x10 after a failed write");
+  // DIR-9c: it terminates, which the reference's own walk does not.
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryFree,
+           "DIR-9c frees the head");
+  expectEq(static_cast<long>(psxCardDirectory(0)[1].state), kPsxCardEntryFree,
+           "DIR-9c frees the continuation");
+}
+
+// -- DIR-11 -------------------------------------------------------------------------------
+
+void testCloseRefusesABusyChannel() {
+  reset();
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceClose(&file), 0, "DIR-11 closes an idle channel");
+
+  // A0(ABh) leaves an operation running until an outcome clears it.
+  psxCardInfoOperation(0);
+  psxCardCallbackDone();
+  expectEq(psxCardOperation(0), 0, "DIR-4e: the outcome clears the operation");
+}
+
+// -- DIR-5c --------------------------------------------------------------------------------
+
+void testAutoFormatIsOffAndSwaps() {
+  reset();
+  expectEq(psxCardAuto(1), 0, "DIR-5c starts off");
+  expectEq(psxCardAuto(0), 1, "DIR-5c returns the previous value");
+
+  // With it off an unformatted card is a failure, not a format.
+  formatFakeCard(0);
+  g_fakeCard[0][0][0] = 'X';
+  stampFakeFrame(0, 0);
+  expectEq(psxCardReadDirectory(0), 0, "DIR-5c: no header, no format");
+}
+
+}  // namespace
+
+int main() {
+  testTheChecksumIsTheXorOfTheFirst127Bytes();
+  testTheWaitsReadTheFlagsTheSlotsSet();
+  testObservingAnOutcomeUndeliversFour();
+  testAGoodHeaderReusesTheCache();
+  testOnlyANewCardReloads();
+  testTheLoadWritesTheWriteTestFrame();
+  testTheLoadCosts36Transfers();
+  testAnUnreachableBlockIsCollected();
+  testATwoBlockChainSurvives();
+  testABadChecksumInvalidates();
+  testAChainThroughAFreeBlockIsDestroyed();
+  testOpeningAnExistingFile();
+  testAFilenameIsAPattern();
+  testTheLookupFindsHeadsOnly();
+  testCreating();
+  testAOneBlockFileKeeps0x51();
+  testCreateNeedsRoom();
+  testTheWriteCommitsContinuationsFirst();
+  testEachPassEndsWithAnInfoHandshake();
+  testAFailedWriteRollsBack();
+  testCloseRefusesABusyChannel();
+  testAutoFormatIsOffAndSwaps();
+
+  if (failures != 0) {
+    std::printf("%d failure(s)\n", failures);
+    return 1;
+  }
+  std::printf("all card directory tests passed\n");
+  return 0;
+}

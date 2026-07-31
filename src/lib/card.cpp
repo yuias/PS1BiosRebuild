@@ -8,10 +8,30 @@
 
 #include <psx/card.hpp>
 
+#include <psx/card_dir.hpp>
 #include <psx/event.hpp>
 #include <psx/rcnt.hpp>
 
 namespace {
+
+// XFER-7, DIR-4: which of the five slots reports a spec. The reference calls the slot
+// through the A0 vector immediately before delivering the event, and DIR-4a is why they
+// are no longer stubs -- the directory layer's blocking waits are built on them.
+int32_t outcomeForSpec(int32_t spec) {
+  switch (spec) {
+    case 0x0004:
+      return kPsxCardOutcomeDone;
+    case kPsxCardEventTimeout:
+      return kPsxCardOutcomeTimeout;
+    case kPsxCardEventNewCard:
+      return kPsxCardOutcomeNewCard;
+    case 0x0200:
+      return kPsxCardOutcomeFifth;
+    // PROTO-9's 0x8001 is one bit from 0x8000 and reports the same failure.
+    default:
+      return kPsxCardOutcomeFailed;
+  }
+}
 
 PsxCardChannel g_channels[kPsxCardChannels];
 PsxExcNode g_node;
@@ -23,6 +43,10 @@ int32_t g_step;
 int32_t g_servicedChannel;
 int32_t g_reportChannel;
 int32_t g_requestScalar;
+
+// DIR-10: C0(1Ah)'s variable. Kernel-resident because C0 entry points are, and read
+// through the vector by the ROM-resident lookup that depends on it.
+int32_t g_findMode;
 
 int32_t g_running;
 int32_t g_inFlight;
@@ -110,7 +134,8 @@ int32_t reportStatus(int32_t spec) {
   g_newCard = 0;
   g_channels[g_servicedChannel].state = kPsxCardPresent;
   g_reportChannel = g_servicedChannel;
-  // PROTO-8: A0(A8h), A0(AAh) or A0(AEh) goes here. All five slots stay deferred.
+  // PROTO-8, superseded by DIR-4a: the slot runs first, then the event.
+  psxInvokeCardCallback(outcomeForSpec(spec));
   psxDeliverEvent(kPsxCardEventClass, spec);
   g_reportSuppressed = 1;
   return kPsxCardStepStop;
@@ -386,8 +411,9 @@ void watchdog() {
   g_channels[g_servicedChannel].state = kPsxCardPresent | kPsxCardError;
   g_newCard = 0;
   g_reportChannel = g_servicedChannel;
-  // SCHED-4c: A0(A9h) goes here, and is deferred -- unread, so the slot stays on the
-  // stub as A0(B2h) did before docs/analysis/31.
+  // SCHED-4c, superseded by DIR-4a: A0(A9h) is the directory layer's timeout flag, and
+  // it is the only thing that ends DIR-4c's untimed wait.
+  psxInvokeCardCallback(kPsxCardOutcomeTimeout);
   psxDeliverEvent(kPsxCardEventClass, kPsxCardEventTimeout);
 
   // SCHED-4d: reinitialised, not merely stopped.
@@ -484,8 +510,8 @@ void finish(uint8_t state, int32_t spec) {
   g_newCard = 0;
   g_channels[g_servicedChannel].state = state;
   g_reportChannel = g_servicedChannel;
-  // XFER-7b: A0(A7h) and A0(A8h) go here, and stay deferred -- both are unread, so the
-  // slots keep the unimplemented stub.
+  // XFER-7b, superseded by DIR-4a: the slot runs immediately before the event.
+  psxInvokeCardCallback(outcomeForSpec(spec));
   psxDeliverEvent(kPsxCardEventClass, spec);
 }
 
@@ -631,5 +657,16 @@ int32_t psxChangeClearPad(int32_t value) {
   g_padClear = value;
   return previous;
 }
+
+
+// C0(1Ah), C0(1Dh). DIR-10: re-read inside the lookup's loop, so changing the mode from
+// a callback changes what the rest of a scan matches.
+int32_t psxSetCardFindMode(int32_t mode) {
+  const int32_t previous = g_findMode;
+  g_findMode = mode;
+  return previous;
+}
+
+int32_t psxCardFindMode() { return g_findMode; }
 
 }  // extern "C"

@@ -7,6 +7,7 @@
 
 #include <psx/card.hpp>
 
+#include <psx/card_dir.hpp>
 #include <psx/hardware.inc>
 
 namespace {
@@ -73,5 +74,33 @@ uint16_t psxCardReadPortStatus() { return *portRegister(0x04); }
 void psxCardEnterCriticalSection() { criticalSection(1); }
 
 void psxCardExitCriticalSection() { criticalSection(2); }
+
+void psxVectorAddMemCardDevice() {
+  // DIR-12: A0(97h). The same crossing psxVectorAddDummyTty makes, one slot along.
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t number __asm__("$9") = 0x97;
+  __asm__ volatile("jalr %0"
+                   :
+                   : "r"(vector), "r"(number)
+                   : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
+                     "$14", "$15", "$24", "$25", "$31", "memory");
+}
+
+// DIR-4: the five outcome slots. They are A-functions and this is kernel code, so the
+// crossing is the A0 vector -- the same direction CON-3's psxVectorAddDummyTty goes, and
+// the reason a game that replaces a slot replaces what the directory layer's waits see.
+void psxInvokeCardCallback(int32_t outcome) {
+  static constexpr int32_t kSlots[kPsxCardOutcomeCount] = {0xA7, 0xA8, 0xA9, 0xAA, 0xAE};
+  if (outcome < 0 || outcome >= kPsxCardOutcomeCount) {
+    return;
+  }
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t number __asm__("$9") = kSlots[outcome];
+  __asm__ volatile("jalr %0"
+                   :
+                   : "r"(vector), "r"(number)
+                   : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
+                     "$14", "$15", "$24", "$25", "$31", "memory");
+}
 
 }  // extern "C"

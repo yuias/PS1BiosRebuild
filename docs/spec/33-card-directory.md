@@ -123,6 +123,23 @@ undelivers four events on class **`0xF4000001`** — specs `0x0004`, `0x8000`, `
 `0xF0000011`. Reproduced as written, and recorded as an open question rather than
 "corrected" to the class the driver uses.
 
+### DIR-4e: A slot's second half releases the channel
+
+Setting the flag is not all a slot does. Each one then reads the serviced port
+(`B0(58h)`), looks up that channel's **operation code**, and — when one is running —
+clears it and delivers on `kPsxCardBuEventClass`. That is what `DIR-4d`'s four
+undeliveries answer, and it is the only thing that lets `open` be called twice: `DIR-8c`'s
+handshake sets the code and nothing else clears it.
+
+### DIR-4f: The operation dispatch is deferred
+
+The reference's Done slot dispatches through a table of **eight** operation codes, and its
+fifth slot dispatches too. Code `1` is the info request of `DIR-8c` and its case is
+exactly `DIR-4e`'s release; the other seven belong to an asynchronous A0-level card API —
+`A0(ACh)`, `A0(AFh)` and the rest — which is a group of its own and is not analysed. Only
+code `1` is implemented, and the others take the same release, which is what a reader of
+this group can justify.
+
 ## DIR-5: The read `open` performs
 
 ```
@@ -242,10 +259,15 @@ half-written file does not exist rather than existing with a chain that goes now
 is the only ordering decision in the subsystem that looks deliberate, and reversing it
 would be a silent corruption bug.
 
-### DIR-8b: A failed frame write does not return
+### DIR-8b: A failed frame write does not return, in the reference
 
-It `longjmp`s to the buffer `writeDirectory` armed, exactly as `ioabort` does
-(`ABORT-3`). `writePass` has no failure return at all.
+It `longjmp`s to a buffer `writeDirectory` armed, exactly as `ioabort` does (`ABORT-3`),
+and `writePass` has no failure return at all.
+
+Implemented as an ordinary failure return instead. Nothing sits on the stack between the
+`setjmp` and any of the three failure sites, and `JMP-2` means the jump restores no COP0
+state either, so the two unwinds are indistinguishable — and the return keeps the whole
+file host-buildable, which `DIR-13` is otherwise true of.
 
 ### DIR-8c: Each pass ends with an info handshake
 
@@ -408,11 +430,23 @@ The directory layer touches no hardware. It reaches the card through `_card_read
 `_card_write` and `_card_info`, and the kernel-RAM addresses it uses are internal
 (`DIR-1`), so they are statics rather than fixed locations.
 
-That leaves the syscall-vector calls — `C0(1Ah)`/`C0(1Dh)` for the find mode — as the only
-thing `tests/` cannot build, and they are two accessors behind the split `CHAIN-7` and its
-siblings established. Everything else, including the six passes, the chain walks, the
-checksums and the wildcard match, is portable and host-tested against the fake card
-`docs/spec/32` already provides.
+What is left is the **region crossings**, and there are four kinds. `A0(97h)` and the five
+slots are A-functions, so the layer is ROM-resident and the transport it drives is not:
+
+| Crossing | Direction | Route |
+| --- | --- | --- |
+| `_card_read`, `_card_write`, `_card_info`, `_new_card`, `B0(58h)`, `DeliverEvent`, `UnDeliverEvent` | ROM to kernel | the `B0` vector |
+| `C0(1Ah)`, `C0(1Dh)` — the find mode | ROM to kernel | the `C0` vector |
+| the five outcome slots | kernel to ROM | the `A0` vector |
+| `A0(97h)` from the self-test | kernel to ROM | the `A0` vector |
+
+`SYS-11b` forbids a direct call in either direction and `SYS-11c` would catch one. The
+find mode's two accessors therefore live with the transport, in the kernel, and the
+lookup reads them back through the vector on every iteration (`DIR-10`).
+
+Everything else — the six passes, the chain walks, the checksums, the wildcard match, the
+whole of `open` — is portable, and `tests/` substitutes a fake card for the eleven calls
+above.
 
 ## DIR-14: What the self-test cannot do
 
@@ -421,8 +455,12 @@ byte**, because the emulator has no controller port (`docs/emulator-harness.md` 
 Every path in this group past the first `_card_read` therefore ends in `DIR-4b` returning
 a failure flag.
 
-So the self-test step for this group proves the failure chain — `open` on a device with no
-card sets an error and returns `1`, and `close` and `deinit` run — and nothing more.
+So the self-test's step 15 proves the reachable half: `A0(97h)` registers a device whose
+name a filename resolves against, `FILE-8`'s dispatch reaches `open` through the
+descriptor with `mode` in `$a2`, the header read is queued, and `SCHED-4b`'s watchdog is
+what ends `DIR-4c`'s untimed wait rather than the machine hanging. `open` then reports
+failure, which is the correct answer for a machine with no card.
+
 Loading a directory, creating a file and writing one back are verified against `tests/`'s
 fake card alone, and that gap belongs in project-state §4 next to `SIO-13a` and
 `PROTO-10`.
@@ -444,6 +482,8 @@ returns. The self-test step must start the card, and must stop it again (`PROTO-
 | DIR-4b | Two waits, one returning which flag and one whether it was flag `0`. |
 | DIR-4c | Neither wait has a timeout. |
 | DIR-4d | Observing a result resets driver state and undelivers four events. |
+| DIR-4e | A slot's second half clears the channel's operation code and reports. |
+| DIR-4f | The other seven operation codes belong to a group that is not analysed. |
 | DIR-5 | `readDirectory` checks the header and reuses the cache. |
 | DIR-5a | Only flag `3` reloads the directory. |
 | DIR-5b | The invalidation leaves state `0`, so a create then reports `0x1C`. |
@@ -455,7 +495,7 @@ returns. The self-test step must start the card, and must stop it again (`PROTO-
 | DIR-7 | The chain repair is cache-only and is never written back. |
 | DIR-8 | The two-pass directory write. |
 | DIR-8a | Continuation blocks are committed before the head. |
-| DIR-8b | A failed frame write `longjmp`s. |
+| DIR-8b | A failed frame write `longjmp`s; an equivalent return is implemented. |
 | DIR-8c | Each pass ends with an `A0(ABh)` info handshake. |
 | DIR-9 | `open` takes three arguments and reads `mode`. |
 | DIR-9a | `mode`'s high half is a block count. |
@@ -468,5 +508,5 @@ returns. The self-test step must start the card, and must stop it again (`PROTO-
 | DIR-11 | `close` can fail; neither it nor `deinit` flushes. |
 | DIR-12 | The `"bu"` device: block size `0x80`, flags `0x14`, stub `init`. |
 | DIR-12a | It is registered now, with groups 3b and 4 still stubs. |
-| DIR-13 | Only the find-mode accessors are target-only. |
-| DIR-14 | The self-test can prove the failure chain and nothing past it. |
+| DIR-13 | Eleven region crossings are target-only; the rest is portable. |
+| DIR-14 | The self-test proves the reachable half and nothing past it. |

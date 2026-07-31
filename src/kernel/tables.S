@@ -51,10 +51,10 @@ kC0Table:
     .word psxCircGetc                   /* C0(17h) */
     .word psxCircPutc                   /* C0(18h) */
     .word psxIoAbort                    /* C0(19h) */
-    Unimplemented 0x01                  /* C0(1Ah) */
+    .word psxSetCardFindMode            /* C0(1Ah) */
     .word psxInitConsole                /* C0(1Bh) */
     .word adjustA0Table                 /* C0(1Ch) */
-    Unimplemented 0x01                  /* C0(1Dh) */
+    .word psxCardFindMode               /* C0(1Dh) */
 
     .set kC0TableDefined, (. - kC0Table) / 4
     .ifne kC0TableDefined - PSX_C0_COUNT

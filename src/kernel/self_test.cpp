@@ -12,6 +12,7 @@
 #if defined(PSX_SELF_TEST)
 
 #include <psx/card.hpp>
+#include <psx/card_dir.hpp>
 #include <psx/console.hpp>
 #include <psx/defint.hpp>
 #include <psx/device.hpp>
@@ -599,6 +600,24 @@ void runSelfTest() {
         }
       }
       postCode(PSX_POST_SELFTEST_CARD);
+
+      // Step 15, DIR-14. The emulator has no controller port, so every path past the
+      // first request ends in a failure flag -- which is the point. What this proves is
+      // that A0(97h)'s device resolves a filename, that FILE-8's dispatch reaches
+      // psxCardDeviceOpen through the descriptor, and that DIR-4c's untimed wait is
+      // ended by SCHED-4b's watchdog rather than hanging the machine.
+      {
+        psxVectorAddMemCardDevice();
+        psxStartCard();
+        const int32_t fd = psxOpen("bu00:SELFTEST", 0x0001);
+        // DIR-9d: no card, so the header read times out and open fails.
+        if (fd != -1) {
+          fail();
+        }
+        psxStopCard();
+        psxRemoveDevice("bu");
+      }
+      postCode(PSX_POST_SELFTEST_CARD_DIR);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

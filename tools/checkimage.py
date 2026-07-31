@@ -115,6 +115,15 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x99: ("psxAddDummyTtyDevice", "CON-1"),
     # docs/spec/27-serial-console.md, SIO-1.
     0x98: ("psxAddConsoleDevice", "SIO-1"),
+    # docs/spec/33-card-directory.md, DIR-12 and DIR-4.
+    0x97: ("psxAddMemCardDevice", "DIR-12"),
+    0xA7: ("psxCardCallbackDone", "DIR-4"),
+    0xA8: ("psxCardCallbackFailed", "DIR-4"),
+    0xA9: ("psxCardCallbackTimeout", "DIR-4"),
+    0xAA: ("psxCardCallbackNewCard", "DIR-4"),
+    0xAB: ("psxCardInfoOperation", "DIR-8c"),
+    0xAD: ("psxCardAuto", "DIR-5c"),
+    0xAE: ("psxCardCallbackFifth", "DIR-4"),
     # docs/spec/28-io-abort.md, ABORT-1.
     0xB2: ("psxIoAbortExit", "ABORT-1"),
     # docs/spec/25-printf.md, PRN-1.
@@ -205,6 +214,10 @@ PINNED_C0_SLOTS: dict[int, tuple[str, str]] = {
     # docs/spec/23-console-and-init.md, CON-1.
     0x12: ("psxInitFileSystem", "CON-1"),
     0x1B: ("psxInitConsole", "CON-1"),
+    # docs/spec/33-card-directory.md, DIR-10. Kernel-resident because C0 entry points
+    # are, and reached from the ROM-resident lookup through the vector.
+    0x1A: ("psxSetCardFindMode", "DIR-10"),
+    0x1D: ("psxCardFindMode", "DIR-10"),
     # docs/spec/26-console-ring.md, RING-1.
     0x15: ("psxCdevInput", "RING-1"),
     0x17: ("psxCircGetc", "RING-1"),

@@ -115,10 +115,21 @@ kA0Master:
     Unimplemented 0x04                  /* A0(40h)-A0(43h) */
     .word flushCache                    /* A0(44h) */
     .word installSyscallVectors         /* A0(45h) */
-    Unimplemented 0x52                  /* A0(46h)-A0(97h) */
+    Unimplemented 0x51                  /* A0(46h)-A0(96h) */
+    .word psxAddMemCardDevice           /* A0(97h) */
     .word psxAddConsoleDevice           /* A0(98h) */
     .word psxAddDummyTtyDevice          /* A0(99h) */
-    Unimplemented 0x18                  /* A0(9Ah)-A0(B1h) */
+    Unimplemented 0x0D                  /* A0(9Ah)-A0(A6h) */
+    /* DIR-4: the five outcome slots the transport calls and the waits read. */
+    .word psxCardCallbackDone           /* A0(A7h) */
+    .word psxCardCallbackFailed         /* A0(A8h) */
+    .word psxCardCallbackTimeout        /* A0(A9h) */
+    .word psxCardCallbackNewCard        /* A0(AAh) */
+    .word psxCardInfoOperation          /* A0(ABh) */
+    Unimplemented 0x01                  /* A0(ACh) */
+    .word psxCardAuto                   /* A0(ADh) */
+    .word psxCardCallbackFifth          /* A0(AEh) */
+    Unimplemented 0x03                  /* A0(AFh)-A0(B1h) */
     .word psxIoAbortExit                /* A0(B2h) */
     Unimplemented 0x0D                  /* A0(B3h)-A0(BFh) */
 
