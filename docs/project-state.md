@@ -421,9 +421,14 @@ Four layers, none of which is complete:
    whole subsystem and splits it; the transport (groups 1, 2a, 2b, 2c) is done. What is
    left:
 
-   - **Group 3, the `"bu"` file system.** `A0(97h)`, the descriptor, and open/close/
-     read/write. The first device to set `kPsxDeviceBlock` and `kPsxDeviceDirect`, so
-     `FILE-8`'s block arithmetic finally runs against something.
+   - **Group 3a, the directory and `open`.** Analysed (`docs/analysis/38`) and not yet
+     specified: the on-card directory format — 15 entries of `0x20` bytes, 8 KiB blocks,
+     a chain through each entry's `+0x08` — plus `open`'s create path, `close` and
+     `deinit`. The open-an-existing-file path and the two directory transfers are still
+     unread.
+   - **Group 3b, `read` and `write`.** `0xBFC09D3C` and `0xBFC0A080`. The first device to
+     set `kPsxDeviceBlock` and `kPsxDeviceDirect`, so `FILE-8`'s block arithmetic finally
+     runs against something.
    - **Group 4, the directory API.** `FILE-14`'s seven reserved entry points.
 
    Then `A0(96h)`, the CD-ROM. The serial console is the template for all of them:
@@ -469,7 +474,8 @@ Each is recorded at its site too.
   the event group is now read, and none addresses either word (`DLV-6`). Why the
   descriptor is `0x1C` bytes rather than `0x14` is unestablished.
 - Event class `0xF0000010`'s name.
-- File control block words `+0x20` and `+0x24`. `+0x04` is closed twice over: it is the
+- File control block word `+0x24`. `+0x20` is closed — it is the file's size in bytes,
+  written by the memory card's `open` (`docs/analysis/38`). `+0x04` is closed twice over: it is the
   unit number the filename's device prefix carried, and `SIO-5a` is the first thing to
   read it back.
 - Device flag bit `0x01`, set on both tty descriptors and on neither of `cdrom`/`bu`.
@@ -483,6 +489,9 @@ Each is recorded at its site too.
   "Character device" is the obvious guess and stays one; nothing reads it.
 - `A0(A1h)`, the system error the reference's boot ends in after an `ioabort` unwinds to
   it. Named by convention, not read. (`A0(B2h)` itself is closed: it is a `longjmp`.)
+- What `open`'s `mode` bit `0x01` means. The **high sixteen bits are a block count** on
+  the memory card, and `0x0200` and `0x8000` are its create and skip-the-directory-read
+  bits (`docs/analysis/38`) — so `mode` is not only bits.
 - What `open`'s `mode` bit `0x01` means. Bit `0x02` is closed — the serial console's
   `write` requires it (`SIO-7c`) — and bit `0x04` is its non-blocking flag (`SIO-7b`).
   Nothing anywhere tests `0x01`, which is what `stdin` is opened with.
