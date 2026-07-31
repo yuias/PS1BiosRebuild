@@ -179,9 +179,9 @@ int32_t psxOpen(const char* name, int32_t mode) {
   // FD-3a: the copy, so the read/write hot path does not chase the device pointer.
   file->device_flags = device->flags;
 
-  // FILE-2a: two arguments. The block carries the device and the unit; `rest` names the
-  // file within it.
-  if (psxInvokeDeviceOpen(device->open, file, rest) != 0) {
+  // FILE-2a: the block carries the device and the unit, `rest` names the file within it,
+  // and `mode` rides along in $a2 -- DIR-9 is the device that reads it.
+  if (psxInvokeDeviceOpen(device->open, file, rest, static_cast<uint32_t>(mode)) != 0) {
     g_errno = file->error;
     file->flags = 0;
     return -1;

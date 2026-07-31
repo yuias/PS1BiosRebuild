@@ -49,13 +49,19 @@ reserved. It is now fully mapped and the reserved words go away:
 The size stays `0x50` and every previously known offset stays where it was, so this
 widens `DEV-3` rather than contradicting it.
 
-### FILE-2a: `open` takes the rest of the filename
+### FILE-2a: `open` takes the rest of the filename, and `mode`
 
-`device->open` is called with two arguments: the control block, and the pointer
-`resolveName` returned — the filename past the device prefix. The control block carries
-the device and the unit; the remainder is what names the file.
+`device->open` is called with the control block, the pointer `resolveName` returned — the
+filename past the device prefix — and `open`'s own `mode`. The control block carries the
+device and the unit; the remainder is what names the file.
 
-Stated explicitly because it reads as a leftover register in the disassembly and is not.
+The third argument was recorded here as a leftover register, on the strength of nothing
+reading it. `$a2` is reloaded with `mode` two instructions before the dispatch, for the
+store into the control block's flags, and is still live at it — and `DIR-9` is a device
+that reads it, where the high half is the file's size. Corrected.
+
+That makes it the fourth thing `DEV-2a`, `ABORT-3` and `DIR-4a` have in common: a
+conclusion of "nothing reads it" drawn before the readers were written.
 
 ### FILE-2b: Unused entry points are a stub, never null
 
@@ -329,7 +335,7 @@ stub reports the condition instead.
 | --- | --- |
 | FILE-1 | Seven `B0` slots plus `C0(16h)`; `B0(38h)` is out of scope. |
 | FILE-2 | The device descriptor is a table of sixteen entry points after four data words. |
-| FILE-2a | `device->open` takes the control block **and** the filename remainder. |
+| FILE-2a | `device->open` takes the control block, the filename remainder **and** `mode`. |
 | FILE-2b | Unused entry points are a shared stub; no dispatch checks for null. |
 | FILE-3 | Device flags `0x02` tty, `0x04` block, `0x10` direct; `0x01` unestablished. |
 | FILE-4 | `resolveName` splits `device` `unit` `:` `rest`. |

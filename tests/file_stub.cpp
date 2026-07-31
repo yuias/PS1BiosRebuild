@@ -108,8 +108,8 @@ PsxTargetAddr psxBufferAddr(const void* buffer) {
 }
 
 int32_t psxInvokeDeviceOpen(PsxTargetAddr op, PsxFileControlBlock* file,
-                            const char* name) {
-  return record(op, file, 0, 0, name);
+                            const char* name, uint32_t mode) {
+  return record(op, file, static_cast<int32_t>(mode), 0, name);
 }
 
 int32_t psxInvokeDeviceTransfer(PsxTargetAddr op, PsxFileControlBlock* file, int32_t dir) {

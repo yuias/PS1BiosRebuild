@@ -27,9 +27,11 @@ PsxTargetAddr psxBufferAddr(const void* buffer) {
 }
 
 int32_t psxInvokeDeviceOpen(PsxTargetAddr op, PsxFileControlBlock* file,
-                            const char* name) {
-  // FILE-2a: two arguments. The remainder of the filename is what names the file.
-  return reinterpret_cast<int32_t (*)(PsxFileControlBlock*, const char*)>(op)(file, name);
+                            const char* name, uint32_t mode) {
+  // FILE-2a: the remainder of the filename names the file, and `mode` is live in $a2 at
+  // the reference's dispatch. Passing it explicitly is the same call.
+  return reinterpret_cast<int32_t (*)(PsxFileControlBlock*, const char*, uint32_t)>(op)(
+      file, name, mode);
 }
 
 int32_t psxInvokeDeviceTransfer(PsxTargetAddr op, PsxFileControlBlock* file, int32_t dir) {

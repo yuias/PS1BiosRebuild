@@ -60,7 +60,10 @@ struct PsxFileControlBlock {
   uint32_t device_flags;  // 0x14
   int32_t error;          // 0x18
   PsxTargetAddr device;   // 0x1C
-  uint32_t reserved20[2];  // 0x20
+  // DIR-9a, DIR-9d: both written by the memory card's open, and by nothing else so far.
+  // FD-10 listed the pair as unaccounted for.
+  uint32_t size;   // 0x20 -- the file's size in bytes
+  int32_t entry;   // 0x24 -- its directory entry's index
   int32_t descriptor;      // 0x28 -- the block's own number, written by open
 };
 
@@ -133,7 +136,11 @@ PsxTargetAddr psxBufferAddr(const void* buffer);
 
 // FILE-13: the seven dispatches. Bare target addresses out of a caller-supplied struct,
 // which is DLV-7's problem and gets DLV-7's answer.
-int32_t psxInvokeDeviceOpen(PsxTargetAddr op, PsxFileControlBlock* file, const char* name);
+// FILE-2a: three arguments after all. The third looked like a leftover register and is
+// not -- it is open's own `mode`, still live in $a2 at the dispatch, and DIR-9 is the
+// device that reads it.
+int32_t psxInvokeDeviceOpen(PsxTargetAddr op, PsxFileControlBlock* file, const char* name,
+                            uint32_t mode);
 int32_t psxInvokeDeviceTransfer(PsxTargetAddr op, PsxFileControlBlock* file, int32_t dir);
 int32_t psxInvokeDeviceClose(PsxTargetAddr op, PsxFileControlBlock* file);
 int32_t psxInvokeDeviceIoctl(PsxTargetAddr op, PsxFileControlBlock* file, int32_t cmd,
