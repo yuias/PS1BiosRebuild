@@ -59,6 +59,17 @@ void psxCardWritePortBaud(uint16_t value) { *portRegister(0x0E) = value; }
 void psxCardWritePortMode(uint16_t value) { *portRegister(0x08) = value; }
 uint16_t psxCardReadPortControl() { return *portRegister(0x0A); }
 
+// PROTO-10: the data register is byte-wide, the status halfword.
+uint8_t psxCardReadPortData() {
+  return *reinterpret_cast<volatile uint8_t*>(PSX_CARD_PORT_BASE);
+}
+
+void psxCardWritePortData(uint8_t value) {
+  *reinterpret_cast<volatile uint8_t*>(PSX_CARD_PORT_BASE) = value;
+}
+
+uint16_t psxCardReadPortStatus() { return *portRegister(0x04); }
+
 void psxCardEnterCriticalSection() { criticalSection(1); }
 
 void psxCardExitCriticalSection() { criticalSection(2); }

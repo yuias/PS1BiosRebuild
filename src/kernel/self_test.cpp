@@ -11,6 +11,7 @@
 
 #if defined(PSX_SELF_TEST)
 
+#include <psx/card.hpp>
 #include <psx/console.hpp>
 #include <psx/defint.hpp>
 #include <psx/device.hpp>
@@ -107,6 +108,16 @@ void deviceHook() { g_deviceHookRan = 1; }
 // call to memset, which a freestanding build has no libc to supply. BSS is already
 // cleared by the reset path.
 PsxDevice g_device;
+
+// PROTO-11's destination. Nothing ever arrives in it -- there is no card -- but the
+// driver stores the address and a step would write through it.
+uint8_t g_cardSector[kPsxCardSectorBytes];
+
+// Two frames have to pass before SCHED-4 fires, and a frame is most of a million cycles.
+// Generous enough that a working VBLANK always lands inside it, small enough that a
+// missing one fails in seconds rather than looking like a hang -- kDeliveryPollLimit's
+// reasoning, one interrupt source further out.
+constexpr uint32_t kCardPollLimit = 1u << 24;
 
 // FILE-13's other half: a device whose entry points actually run on a CPU. Each records
 // what it was handed, so step 10 can prove the dispatch reached the right one with the
@@ -533,6 +544,61 @@ void runSelfTest() {
       // part that is not there.
       psxInitConsole(kPsxConsoleDummy);
       postCode(PSX_POST_SELFTEST_SERIAL);
+
+      // 15. The memory card, as far as a machine with no card allows (PROTO-11).
+      //
+      // Nothing here needs a card. Starting the driver arms its VBLANK node; the next
+      // frame schedules the queued request and runs the machine's first step against the
+      // controller port; the frame after that finds the transfer still in flight and
+      // SCHED-4's watchdog abandons it. So what this proves is the whole chain on a CPU:
+      // the node claims VBLANK, the scheduler picks the request up, a protocol step
+      // drives real registers, and the timeout is reported as an event.
+      //
+      // SCHED-2b is why the poll has to be a spin rather than a wait: the tick
+      // undelivers all five specs at the top of every frame, so the event is only
+      // visible for one of them.
+      //
+      // SELF-6's warning is load-bearing here and was found the hard way: step 4 left
+      // timer 0 running with a target of 0x100, so an interrupt is pending almost all
+      // the time. A `syscall` taken in that state is preempted, and the timer node
+      // resumes the thread without advancing EPC past it (IRQ-6b), so the syscall runs
+      // again and is preempted again -- a livelock, not a crash. StartCard's critical
+      // section is the first syscall after step 2, which is why nothing before this
+      // noticed.
+      psxStopRCnt(0);
+
+      psxInitCard(0);
+      {
+        const int32_t card =
+            psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass), kPsxCardEventTimeout,
+                         kPsxEventModeNoCallback, 0);
+        if (card == -1) {
+          fail();
+        }
+        psxEnableEvent(card);
+        psxStartCard();
+        if (psxCardRead(0x00, 0, g_cardSector) != 1) {
+          fail();
+        }
+
+        uint32_t polls = 0;
+        while (psxTestEvent(card) != 1) {
+          if (++polls > kCardPollLimit) {
+            fail();
+          }
+        }
+
+        // PROTO-11a: and it has to be stopped again. StartCard left VBLANK unmasked and
+        // took its acknowledge from the timer node; StopCard gives the acknowledge back,
+        // which is what keeps the frames after this one survivable (CARD-7b).
+        psxStopCard();
+        psxCloseEvent(card);
+        // SCHED-4b: the channel is usable again, and flagged.
+        if (psxCardState(0) != (kPsxCardPresent | kPsxCardError)) {
+          fail();
+        }
+      }
+      postCode(PSX_POST_SELFTEST_CARD);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

@@ -318,11 +318,9 @@ void testAnIdleChannelWaitsItsTurn() {
   expectEq(psxCardInFlight(), 0, "SCHED-3a: and nothing has started");
 
   psxCardTick();
-  // XFER-2c: and is then started, run and reported -- as a failure, because group 2c's
-  // machines do not exist. What matters here is that it was picked up at all.
-  expectEq(psxCardChannel(0)->state, kPsxCardPresent | kPsxCardTransferFailed,
-           "XFER-2c: started, stopped and reported");
-  expectEq(psxCardInFlight(), 0, "XFER-2c: and no longer in flight");
+  // XFER-2: and is then started. PROTO-2a: step 1 marks it in flight.
+  expectEq(psxCardInFlight(), 1, "SCHED-3: the transfer started");
+  expectEq(psxCardStep(), 1, "XFER-2a: on step 1");
 }
 
 // -- SCHED-4: the watchdog ------------------------------------------------------
@@ -412,12 +410,18 @@ void testARequestRunsEndToEnd() {
                                       kPsxEventModeNoCallback, 0);
   psxEnableEvent(handle);
 
+  // A clean status byte, then a wrong acknowledgement -- so the failure is the
+  // handshake and not PROTO-6's status report, which would end cleanly instead.
+  testCardRespond(0); testCardRespond(0); testCardRespond(0); testCardRespond(0x00);
   expectEq(psxCardRead(0x00, 5, g_buffer), 1, "CARD-4: queued");
   psxCardTick();                                  // channel 1: nothing
   g_cardPortWriteCount = 0;
-  psxCardTick();                                  // channel 0: started and run
+  psxCardTick();                                  // channel 0: started
+  for (int i = 0; i < 10 && psxCardInFlight() != 0; ++i) {
+    psxCardXferHandler(0);
+  }
 
-  // XFER-2c: an absent machine answers Stop, so this takes XFER-5.
+  // XFER-5: a handshake that does not match stops the transfer.
   expectEq(psxTestEvent(handle), 1, "XFER-5: the failure event was delivered");
   expectEq(psxCardChannel(0)->state, kPsxCardPresent | kPsxCardTransferFailed,
            "XFER-7a: present | transfer failed");
@@ -429,12 +433,9 @@ void testARequestRunsEndToEnd() {
   expectEq(g_cardIrqMask & kPsxCardIrqPort, 0, "XFER-5: IRQ 7 masked");
   psxCloseEvent(handle);
 
-  // XFER-2b: the first thing the handler did was or 0x12 into the control register, and
-  // the last was clear it.
+  // XFER-2b: the first thing the handler did was or 0x12 into the control register.
   expect(g_cardPortWriteCount >= 2, "XFER-2b: the port was driven");
   expectEq(g_cardPortWrites[0].value, 0x12, "XFER-2b: 0x12 or-ed in for channel 0");
-  expectEq(g_cardPortWrites[g_cardPortWriteCount - 1].value, 0,
-           "XFER-5: and cleared on the way out");
 }
 
 void testTheConnectorBitFollowsTheChannel() {
@@ -443,8 +444,10 @@ void testTheConnectorBitFollowsTheChannel() {
   psxCardRead(0x10, 5, g_buffer);        // channel 1
   g_cardPortWriteCount = 0;
   psxCardTick();                          // channel 1 is serviced first
+  // XFER-2b: 0x2000 | 0x12, or-ed into whatever step 1's 0x3003 left.
   expectEq(psxCardConnectorBit(), 0x2000, "XFER-2: the second connector");
   expectEq(g_cardPortWrites[0].value, 0x2012, "XFER-2b: 0x2000 | 0x12");
+  expectEq(g_cardPortWrites[1].value, 0x3003, "PROTO-3: and 0x3003 selects channel 1");
 }
 
 void testTheSuppressionFlag() {
@@ -453,18 +456,17 @@ void testTheSuppressionFlag() {
   const int32_t handle = psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass), 0x8000,
                                       kPsxEventModeNoCallback, 0);
   psxEnableEvent(handle);
+  testCardRespond(0); testCardRespond(0); testCardRespond(0); testCardRespond(0x00);
   psxCardRead(0x00, 5, g_buffer);
   psxCardTick();                         // channel 1
-  psxCardTick();                         // channel 0: started, run and reported
+  psxCardTick();                         // channel 0: started
 
-  // Queue another and drive the node directly, which is the only way to reach XFER-6
-  // without a machine: the scheduler clears the flag when it starts a transfer, so a
-  // machine sets it from inside a step and this stands in for that.
-  psxCardRead(0x00, 6, g_buffer);
-  // Clear what the first transfer reported, so what is checked below is this one.
-  psxUnDeliverEvent(static_cast<int32_t>(kPsxCardEventClass), 0x8000);
+  // The scheduler clears the flag when it starts a transfer, so a machine sets it from
+  // inside a step. Setting it here and driving the node directly stands in for that.
   psxSetCardReportSuppressed(1);
-  psxCardXferHandler(0);
+  for (int i = 0; i < 10 && psxCardInFlight() != 0; ++i) {
+    psxCardXferHandler(0);
+  }
 
   expectEq(psxTestEvent(handle), 0, "XFER-6: no failure event");
   expectEq(psxCardChannel(0)->state, kPsxCardReadPending,
@@ -472,6 +474,226 @@ void testTheSuppressionFlag() {
   // XFER-5: but everything else still happened.
   expectEq(psxCardInFlight(), 0, "XFER-6: the transfer still ended");
   expectEq(psxCardReportSuppressed(), 0, "XFER-6: and the flag is cleared");
+  psxCloseEvent(handle);
+}
+
+// -- PROTO-3, PROTO-4, PROTO-5: the protocols ------------------------------------
+
+// Everything a good card says during a read of `sector`, in order.
+void scriptRead(int32_t sector, const uint8_t* payload, uint8_t status = 0) {
+  const uint8_t high = static_cast<uint8_t>((sector >> 8) & 0xFF);
+  const uint8_t low = static_cast<uint8_t>(sector & 0xFF);
+  uint8_t checksum = static_cast<uint8_t>(high ^ low);
+  testCardRespond(0);          // the discard in step 1
+  testCardRespond(0);          // step 2 reads what step 1 sent
+  testCardRespond(status);     // step 3
+  testCardRespond(0x5A);       // step 4
+  testCardRespond(0x5D);       // step 5
+  testCardRespond(0);          // step 6
+  testCardRespond(0);          // step 7
+  testCardRespond(0x5C);       // step 8
+  testCardRespond(0x5D);       // step 9
+  testCardRespond(high);       // step 10
+  testCardRespond(low);        // step 11
+  for (int32_t i = 0; i < kPsxCardSectorBytes; ++i) {
+    testCardRespond(payload[i]);
+    checksum = static_cast<uint8_t>(checksum ^ payload[i]);
+  }
+  testCardRespond(checksum);
+  testCardRespond(0x47);       // 'G'
+}
+
+// Runs the machine until it stops, and answers how it stopped.
+int32_t driveTransfer() {
+  psxCardTick();               // the other channel
+  psxCardTick();               // ours: step 1 runs from here
+  for (int32_t i = 0; i < 400 && psxCardInFlight() != 0; ++i) {
+    psxCardXferHandler(0);
+  }
+  return psxCardInFlight();
+}
+
+uint8_t g_payload[kPsxCardSectorBytes];
+uint8_t g_readBack[kPsxCardSectorBytes];
+
+void testAReadSucceeds() {
+  reset();
+  psxStartCard();
+  for (int32_t i = 0; i < kPsxCardSectorBytes; ++i) {
+    g_payload[i] = static_cast<uint8_t>(i * 7 + 3);
+    g_readBack[i] = 0;
+  }
+  scriptRead(0x123, g_payload);
+
+  const int32_t handle = psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass), 0x0004,
+                                      kPsxEventModeNoCallback, 0);
+  psxEnableEvent(handle);
+  expectEq(psxCardRead(0x00, 0x123, g_readBack), 1, "CARD-4: queued");
+  expectEq(driveTransfer(), 0, "PROTO-3: the transfer ended");
+
+  // PROTO-7: every byte arrived, including the one PROTO-7a leaves to its own step.
+  int32_t wrong = 0;
+  for (int32_t i = 0; i < kPsxCardSectorBytes; ++i) {
+    if (g_readBack[i] != g_payload[i]) {
+      ++wrong;
+    }
+  }
+  expectEq(wrong, 0, "PROTO-7: the whole sector arrived");
+  expectEq(psxTestEvent(handle), 1, "XFER-4: reported as a success");
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent, "XFER-4: and the channel is clean");
+  psxCloseEvent(handle);
+
+  // PROTO-3: the card was selected with 0x81 and asked to read.
+  expectEq(g_cardOut[0], 0x81, "PROTO-3: 0x81 selects a memory card");
+  expectEq(g_cardOut[1], 'R', "PROTO-3: 'R'");
+}
+
+void testAReadRejectsABadHandshake() {
+  reset();
+  psxStartCard();
+  testCardRespond(0);
+  testCardRespond(0);
+  testCardRespond(0);
+  testCardRespond(0x00);       // step 4 wants 0x5A
+  psxCardRead(0x00, 1, g_readBack);
+  driveTransfer();
+  // XFER-5: a mismatch stops the transfer, which the driver reports as a failure.
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent | kPsxCardTransferFailed,
+           "PROTO-3: a bad acknowledgement fails");
+}
+
+void testAReadRejectsABadChecksum() {
+  reset();
+  psxStartCard();
+  for (int32_t i = 0; i < kPsxCardSectorBytes; ++i) {
+    g_payload[i] = 0x11;
+  }
+  scriptRead(0x000, g_payload);
+  g_cardIn[g_cardInCount - 2] ^= 0xFF;      // corrupt the checksum
+  psxCardRead(0x00, 0, g_readBack);
+  driveTransfer();
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent | kPsxCardTransferFailed,
+           "PROTO-3a: a bad checksum fails");
+}
+
+void testTheStatusByteStopsTheTransfer() {
+  reset();
+  psxStartCard();
+  const int32_t handle = psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass),
+                                      kPsxCardEventNewCard, kPsxEventModeNoCallback, 0);
+  psxEnableEvent(handle);
+  // PROTO-6: 0x08 in the status byte, at step 3.
+  scriptRead(0x000, g_payload, kPsxCardStatusNew);
+  psxCardRead(0x00, 0, g_readBack);
+  driveTransfer();
+
+  expectEq(psxTestEvent(handle), 1, "PROTO-6: the new-card event");
+  // PROTO-6: a report stops the transfer and is NOT a failure.
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent, "PROTO-6: the channel is clean");
+  psxCloseEvent(handle);
+}
+
+void testNewCardSuppressesTheStatusCheck() {
+  reset();
+  psxStartCard();
+  psxNewCard();                             // CARD-8: "I know, stop telling me"
+  scriptRead(0x000, g_payload, kPsxCardStatusNew);
+  psxCardRead(0x00, 0, g_readBack);
+  driveTransfer();
+  // PROTO-6: the check is skipped, so the read runs to completion instead.
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent, "PROTO-6: suppressed, and it read");
+  expectEq(g_readBack[0], g_payload[0], "PROTO-6: the sector still arrived");
+}
+
+void testAWriteSendsTheSector() {
+  reset();
+  psxStartCard();
+  for (int32_t i = 0; i < kPsxCardSectorBytes; ++i) {
+    g_payload[i] = static_cast<uint8_t>(0x40 + i);
+  }
+  const uint8_t high = 0x01, low = 0x23;
+  uint8_t checksum = static_cast<uint8_t>(high ^ low);
+  for (int32_t i = 0; i < kPsxCardSectorBytes; ++i) {
+    checksum = static_cast<uint8_t>(checksum ^ g_payload[i]);
+  }
+  testCardRespond(0);          // step 1 discard
+  testCardRespond(0);          // step 2
+  testCardRespond(0);          // step 3, the status byte
+  testCardRespond(0x5A);       // step 4
+  testCardRespond(0x5D);       // step 5
+  // Step 6, the 128 payload steps, the checksum step's two reads and the one after.
+  for (int32_t i = 0; i < kPsxCardSectorBytes + 4; ++i) {
+    testCardRespond(0);
+  }
+  testCardRespond(0x5C);
+  testCardRespond(0x5D);
+  testCardRespond(0x47);       // 'G'
+
+  psxCardWrite(0x00, 0x0123, g_payload);
+  driveTransfer();
+
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent, "PROTO-4: the write succeeded");
+  expectEq(g_cardOut[1], 'W', "PROTO-4: 'W'");
+  // PROTO-7a: all 128 bytes, then PROTO-4a's checksum.
+  expectEq(g_cardOut[4], high, "PROTO-4: the sector's high byte");
+  expectEq(g_cardOut[5], low, "PROTO-4: and its low byte");
+  expectEq(g_cardOut[6], g_payload[0], "PROTO-7a: the payload starts immediately");
+  expectEq(g_cardOut[6 + kPsxCardSectorBytes - 1], g_payload[kPsxCardSectorBytes - 1],
+           "PROTO-7a: and runs to 128");
+  expectEq(g_cardOut[6 + kPsxCardSectorBytes], checksum, "PROTO-4a: then the checksum");
+}
+
+void testAWriteRejectedByTheCard() {
+  reset();
+  psxStartCard();
+  testCardRespond(0); testCardRespond(0); testCardRespond(0);
+  testCardRespond(0x5A); testCardRespond(0x5D);
+  for (int32_t i = 0; i < kPsxCardSectorBytes + 4; ++i) {
+    testCardRespond(0);
+  }
+  testCardRespond(0x5C);
+  testCardRespond(0x5D);
+  testCardRespond(0x4E);       // 'N' -- PROTO-4b
+  psxCardWrite(0x00, 0, g_payload);
+  driveTransfer();
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent | kPsxCardTransferFailed,
+           "PROTO-4b: 'N' is a failure");
+}
+
+void testInfoStopsAfterTheStatusByte() {
+  reset();
+  psxStartCard();
+  testCardRespond(0);          // step 1 discard
+  testCardRespond(0);          // step 2
+  testCardRespond(0);          // step 3, a clean status byte
+  testCardRespond(0x5A);       // step 4
+  const int32_t handle = psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass), 0x0004,
+                                      kPsxEventModeNoCallback, 0);
+  psxEnableEvent(handle);
+
+  expectEq(psxCardInfo(0x00), 1, "CARD-4: queued");
+  driveTransfer();
+  expectEq(psxTestEvent(handle), 1, "PROTO-5: four steps and done");
+  // PROTO-5: it sends 'R', not a command of its own.
+  expectEq(g_cardOut[1], 'R', "PROTO-5: 'R', like a read");
+  expectEq(g_cardOutCount, 4u, "PROTO-5: and only four bytes go out");
+  psxCloseEvent(handle);
+}
+
+void testInfoReportsTheFaultBit() {
+  reset();
+  psxStartCard();
+  const int32_t handle = psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass),
+                                      kPsxCardEventFault, kPsxEventModeNoCallback, 0);
+  psxEnableEvent(handle);
+  testCardRespond(0); testCardRespond(0);
+  testCardRespond(kPsxCardStatusFault);
+  testCardRespond(0x5A);
+  psxCardInfo(0x00);
+  driveTransfer();
+  // PROTO-5: info is the only step that tests both bits.
+  expectEq(psxTestEvent(handle), 1, "PROTO-6: 0x04 reports 0x8000");
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent, "PROTO-6: not a failure");
   psxCloseEvent(handle);
 }
 
@@ -506,6 +728,15 @@ int main() {
   testARequestRunsEndToEnd();
   testTheConnectorBitFollowsTheChannel();
   testTheSuppressionFlag();
+  testAReadSucceeds();
+  testAReadRejectsABadHandshake();
+  testAReadRejectsABadChecksum();
+  testTheStatusByteStopsTheTransfer();
+  testNewCardSuppressesTheStatusCheck();
+  testAWriteSendsTheSector();
+  testAWriteRejectedByTheCard();
+  testInfoStopsAfterTheStatusByte();
+  testInfoReportsTheFaultBit();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

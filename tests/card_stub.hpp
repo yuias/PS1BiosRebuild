@@ -23,4 +23,15 @@ struct CardPortWrite {
 extern CardPortWrite g_cardPortWrites[kMaxPortWrites];
 extern uint32_t g_cardPortWriteCount;
 
+// PROTO-10: a fake card. Reads pop from what a test scripted; writes are logged.
+inline constexpr uint32_t kMaxCardBytes = 512;
+extern uint8_t g_cardIn[kMaxCardBytes];
+extern uint32_t g_cardInCount;
+extern uint32_t g_cardInIndex;
+extern uint8_t g_cardOut[kMaxCardBytes];
+extern uint32_t g_cardOutCount;
+
+void testCardRespond(const uint8_t* bytes, uint32_t count);
+void testCardRespond(uint8_t byte);
+
 void resetTestCard();

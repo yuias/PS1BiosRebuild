@@ -68,6 +68,15 @@ struct PsxCardChannel {
   void* buffer;
   PsxCardMachine machine;
   uint8_t state;
+  // PROTO-3a, PROTO-4a: the running checksum, seeded from the sector and xored with
+  // every payload byte. A separate per-channel array in the reference.
+  uint32_t checksum;
+  // PROTO-3: the data index step 10 clears and step 11 sends, reused here as the
+  // payload cursor -- the reference's fast path keeps its own counter instead.
+  uint8_t index;
+  // PROTO-4c: the status byte the write machine's step 3 saves and its last step judges,
+  // on a different bit.
+  uint8_t saved_status;
 };
 
 // B0(4Ah). Marks both channels usable and clears the transport's state.
@@ -156,6 +165,11 @@ void psxCardUnmaskVblank();
 void psxCardEnterCriticalSection();
 void psxCardExitCriticalSection();
 
+// PROTO-10: the port's data and status registers.
+uint8_t psxCardReadPortData();
+void psxCardWritePortData(uint8_t value);
+uint16_t psxCardReadPortStatus();
+
 // SCHED-5: the interrupt controller and the controller port.
 uint32_t psxCardIrqStat();
 uint32_t psxCardIrqMask();
@@ -168,6 +182,14 @@ void psxCardWritePortBaud(uint16_t value);
 void psxCardWritePortMode(uint16_t value);
 // XFER-2b: read-modify-write, so the accessor has to read as well.
 uint16_t psxCardReadPortControl();
+
+// PROTO-6: the status byte's two bits, and the specs they report.
+inline constexpr uint8_t kPsxCardStatusFault = 0x04;
+inline constexpr uint8_t kPsxCardStatusNew = 0x08;
+inline constexpr int32_t kPsxCardEventNewCard = 0x2000;
+inline constexpr int32_t kPsxCardEventFault = 0x8000;
+// PROTO-9: delivered by the write machine, and undelivered by nothing.
+inline constexpr int32_t kPsxCardEventWriteFault = 0x8001;
 
 // SCHED-1a, SCHED-4: the two I_STAT bits this group touches. Bit 7 is the
 // controller/memory-card line, which is the transport's, not the serial port's.

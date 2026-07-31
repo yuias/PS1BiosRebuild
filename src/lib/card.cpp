@@ -79,13 +79,271 @@ int32_t queue(int32_t port, int32_t sector, void* buffer, PsxCardMachine machine
   return 1;
 }
 
-// XFER-2c: group 2c's machines. Until they exist every request's machine is absent,
-// which answers Stop -- so a request runs end to end and is reported as a failure.
+// -- PROTO-1: the three state machines -------------------------------------------------
+
+// PROTO-2: every step ends this way -- acknowledge the port, then I_STAT bit 7.
+void endStep() {
+  psxCardWritePortControl(static_cast<uint16_t>(psxCardReadPortControl() | 0x10));
+  psxCardAcknowledgeIrq(kPsxCardIrqPort);
+}
+
+// PROTO-2a: step 1 of all three, which is also the step that selects the card.
+void selectCard(PsxCardChannel& channel) {
+  psxCardWritePortControl(static_cast<uint16_t>(g_connectorBit | 0x1003));
+  (void)psxCardReadPortData();
+  psxCardWritePortData(static_cast<uint8_t>(0x81 + (channel.port & 0xF)));
+  endStep();
+  g_inFlight = 1;
+}
+
+// One byte out, the previous one in. `send` is what goes on the wire.
+uint8_t exchange(uint8_t send) {
+  const uint8_t received = psxCardReadPortData();
+  psxCardWritePortData(send);
+  endStep();
+  return received;
+}
+
+// PROTO-6: a status report stops the transfer and is not a failure. It leaves the channel
+// usable, names it, delivers its spec and suppresses XFER-5's report.
+int32_t reportStatus(int32_t spec) {
+  g_newCard = 0;
+  g_channels[g_servicedChannel].state = kPsxCardPresent;
+  g_reportChannel = g_servicedChannel;
+  // PROTO-8: A0(A8h), A0(AAh) or A0(AEh) goes here. All five slots stay deferred.
+  psxDeliverEvent(kPsxCardEventClass, spec);
+  g_reportSuppressed = 1;
+  return kPsxCardStepStop;
+}
+
+// PROTO-6: read and write both test one bit in their step 3 and report the same spec.
+int32_t checkStatus(uint8_t status, int32_t spec, uint8_t bit) {
+  // Every check is skipped once _new_card has been called (CARD-8).
+  if (g_newCard != 0) {
+    return kPsxCardStepMore;
+  }
+  if ((status & bit) == 0) {
+    return kPsxCardStepMore;
+  }
+  return reportStatus(spec);
+}
+
+// PROTO-3b, PROTO-4b: the one spin in the driver, inside an interrupt handler. WAIT-3:
+// volatile, or the read is hoisted and the loop cannot end.
+uint8_t awaitPortThenRead() {
+  while ((psxCardReadPortStatus() & 0x02) == 0) {
+  }
+  return psxCardReadPortData();
+}
+
+// PROTO-3: 11 handshake steps, then PROTO-7's payload, then two more.
+constexpr int32_t kReadPayloadFirst = 12;
+constexpr int32_t kReadPayloadLast = kReadPayloadFirst + kPsxCardSectorBytes - 2;  // 138
+constexpr int32_t kReadLastByte = kReadPayloadLast + 1;                            // 139
+constexpr int32_t kReadFinish = kReadLastByte + 1;                                 // 140
+
+constexpr int32_t kWritePayloadFirst = 7;
+constexpr int32_t kWritePayloadLast = kWritePayloadFirst + kPsxCardSectorBytes - 1;  // 134
+constexpr int32_t kWriteChecksum = kWritePayloadLast + 1;                            // 135
+constexpr int32_t kWriteFinish = kWriteChecksum + 3;                                 // 138
+
+int32_t readMachine(int32_t step) {
+  PsxCardChannel& channel = g_channels[g_servicedChannel];
+  auto* buffer = static_cast<uint8_t*>(channel.buffer);
+  const uint8_t high = static_cast<uint8_t>((channel.sector >> 8) & 0xFF);
+  const uint8_t low = static_cast<uint8_t>(channel.sector & 0xFF);
+
+  if (step >= kReadPayloadFirst && step <= kReadPayloadLast) {
+    // PROTO-7: what the reference's patched-in routine moves. One byte per interrupt
+    // either way; here it is an ordinary step.
+    const uint8_t byte = exchange(0);
+    buffer[channel.index] = byte;
+    channel.index += 1;
+    channel.checksum ^= byte;
+    return kPsxCardStepMore;
+  }
+
+  switch (step) {
+    case 1:
+      selectCard(channel);
+      return kPsxCardStepMore;
+    case 2:
+      (void)exchange('R');
+      return kPsxCardStepMore;
+    case 3: {
+      const uint8_t status = exchange(0);
+      return checkStatus(status, kPsxCardEventNewCard, kPsxCardStatusNew);
+    }
+    case 4:
+      return exchange(0) == 0x5A ? kPsxCardStepMore : kPsxCardStepStop;
+    case 5:
+      return exchange(high) == 0x5D ? kPsxCardStepMore : kPsxCardStepStop;
+    case 6:
+      (void)exchange(low);
+      return kPsxCardStepMore;
+    case 7:
+      (void)exchange(0);
+      return kPsxCardStepMore;
+    case 8:
+      return exchange(0) == 0x5C ? kPsxCardStepMore : kPsxCardStepStop;
+    case 9:
+      return exchange(0) == 0x5D ? kPsxCardStepMore : kPsxCardStepStop;
+    case 10:
+      if (exchange(0) != high) {
+        return kPsxCardStepStop;
+      }
+      // PROTO-3a: seeded from the address, and the payload cursor starts here.
+      channel.checksum = static_cast<uint8_t>(low ^ high);
+      channel.index = 0;
+      return kPsxCardStepMore;
+    case 11:
+      // The index is what the reference sends here, which at this point is zero.
+      return exchange(channel.index) == low ? kPsxCardStepMore : kPsxCardStepStop;
+    default:
+      break;
+  }
+
+  if (step == kReadLastByte) {
+    // PROTO-7a: the 128th byte, taken by the step that has to notice the payload is over.
+    const uint8_t byte = exchange(0);
+    buffer[kPsxCardSectorBytes - 1] = byte;
+    channel.checksum ^= byte;
+    return kPsxCardStepMore;
+  }
+  if (step == kReadFinish) {
+    if (exchange(0) != static_cast<uint8_t>(channel.checksum)) {
+      return kPsxCardStepStop;
+    }
+    // PROTO-3b: 'G' is the card's "good".
+    return awaitPortThenRead() == 0x47 ? kPsxCardStepDone : kPsxCardStepStop;
+  }
+  return kPsxCardStepStop;
+}
+
+int32_t writeMachine(int32_t step) {
+  PsxCardChannel& channel = g_channels[g_servicedChannel];
+  auto* buffer = static_cast<uint8_t*>(channel.buffer);
+  const uint8_t high = static_cast<uint8_t>((channel.sector >> 8) & 0xFF);
+  const uint8_t low = static_cast<uint8_t>(channel.sector & 0xFF);
+
+  if (step >= kWritePayloadFirst && step <= kWritePayloadLast) {
+    // PROTO-7a: all 128, where a read leaves its last byte to a step of its own.
+    const uint8_t byte = buffer[step - kWritePayloadFirst];
+    (void)exchange(byte);
+    channel.checksum ^= byte;
+    return kPsxCardStepMore;
+  }
+
+  switch (step) {
+    case 1:
+      selectCard(channel);
+      return kPsxCardStepMore;
+    case 2:
+      (void)exchange('W');
+      return kPsxCardStepMore;
+    case 3: {
+      const uint8_t status = exchange(0);
+      // PROTO-4c: saved now, judged in the last step, on a different bit.
+      channel.saved_status = status;
+      return checkStatus(status, kPsxCardEventNewCard, kPsxCardStatusNew);
+    }
+    case 4:
+      return exchange(0) == 0x5A ? kPsxCardStepMore : kPsxCardStepStop;
+    case 5:
+      if (exchange(high) != 0x5D) {
+        return kPsxCardStepStop;
+      }
+      // PROTO-4a: seeded here and completed in the next step.
+      channel.checksum = high;
+      return kPsxCardStepMore;
+    case 6:
+      (void)exchange(low);
+      channel.checksum ^= low;
+      return kPsxCardStepMore;
+    default:
+      break;
+  }
+
+  if (step == kWriteChecksum) {
+    // The reference reads twice here: its fast path left a byte pending.
+    (void)psxCardReadPortData();
+    (void)exchange(static_cast<uint8_t>(channel.checksum));
+    return kPsxCardStepMore;
+  }
+  if (step == kWriteChecksum + 1) {
+    (void)exchange(0);
+    return kPsxCardStepMore;
+  }
+  if (step == kWriteChecksum + 2) {
+    return exchange(0) == 0x5C ? kPsxCardStepMore : kPsxCardStepStop;
+  }
+  if (step == kWriteFinish) {
+    if (exchange(0) != 0x5D) {
+      return kPsxCardStepStop;
+    }
+    const uint8_t result = awaitPortThenRead();
+    // PROTO-4c: the byte saved seven steps ago, on bit 0x04 rather than 0x08.
+    if (g_newCard == 0 && (channel.saved_status & kPsxCardStatusFault) != 0) {
+      (void)reportStatus(kPsxCardEventWriteFault);
+    }
+    // PROTO-4b: three cases, two of which answer the same as everything else. Kept as
+    // three, because collapsing them loses the only sign they were meant to differ.
+    switch (result) {
+      case 0x47:  // 'G'
+        return kPsxCardStepDone;
+      case 0x4E:  // 'N'
+        return kPsxCardStepStop;
+      case 0xFF:
+        return kPsxCardStepStop;
+      default:
+        return kPsxCardStepStop;
+    }
+  }
+  return kPsxCardStepStop;
+}
+
+int32_t infoMachine(int32_t step) {
+  PsxCardChannel& channel = g_channels[g_servicedChannel];
+  switch (step) {
+    case 1:
+      selectCard(channel);
+      return kPsxCardStepMore;
+    case 2:
+      // PROTO-5: 'R', not a command of its own.
+      (void)exchange('R');
+      return kPsxCardStepMore;
+    case 3: {
+      const uint8_t status = exchange(0);
+      if (g_newCard != 0) {
+        return kPsxCardStepMore;
+      }
+      // The only step that tests both bits, which is what makes this the call that
+      // answers "what is in this slot".
+      if ((status & kPsxCardStatusFault) != 0) {
+        return reportStatus(kPsxCardEventFault);
+      }
+      if ((status & kPsxCardStatusNew) != 0) {
+        return reportStatus(kPsxCardEventNewCard);
+      }
+      return kPsxCardStepMore;
+    }
+    case 4:
+      return exchange(0) == 0x5A ? kPsxCardStepDone : kPsxCardStepStop;
+    default:
+      return kPsxCardStepStop;
+  }
+}
+
+// XFER-2c, answered: the three machines exist. A channel with no request still answers
+// Stop, which is what an out-of-range step does too (PROTO-1).
 int32_t runStep(PsxCardMachine machine) {
   switch (machine) {
     case kPsxCardMachineRead:
+      return readMachine(g_step);
     case kPsxCardMachineWrite:
+      return writeMachine(g_step);
     case kPsxCardMachineInfo:
+      return infoMachine(g_step);
     case kPsxCardMachineNone:
     default:
       return kPsxCardStepStop;
@@ -108,7 +366,7 @@ void schedule() {
   psxSysEnqIntRP(1, &g_xferNode);
   g_step = 0;
   g_reportSuppressed = 0;
-  g_inFlight = 1;
+  // PROTO-2a: the in-flight flag is the machine's step 1, not the scheduler's.
   // The first step runs immediately rather than waiting for an interrupt.
   psxCardXferHandler(0);
 }

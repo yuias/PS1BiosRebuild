@@ -12,6 +12,19 @@ CardPortWrite g_cardPortWrites[kMaxPortWrites];
 uint32_t g_cardPortWriteCount = 0;
 uint32_t g_cardCriticalDepth = 0;
 uint32_t g_cardCriticalEnters = 0;
+uint8_t g_cardIn[kMaxCardBytes];
+uint32_t g_cardInCount = 0;
+uint32_t g_cardInIndex = 0;
+uint8_t g_cardOut[kMaxCardBytes];
+uint32_t g_cardOutCount = 0;
+
+void testCardRespond(const uint8_t* bytes, uint32_t count) {
+  for (uint32_t i = 0; i < count && g_cardInCount < kMaxCardBytes; ++i) {
+    g_cardIn[g_cardInCount++] = bytes[i];
+  }
+}
+
+void testCardRespond(uint8_t byte) { testCardRespond(&byte, 1); }
 
 namespace {
 
@@ -31,6 +44,9 @@ void resetTestCard() {
   g_cardIrqMask = 0;
   g_cardCriticalDepth = 0;
   g_cardCriticalEnters = 0;
+  g_cardInCount = 0;
+  g_cardInIndex = 0;
+  g_cardOutCount = 0;
 }
 
 extern "C" {
@@ -61,6 +77,22 @@ void psxCardWritePortControl(uint16_t value) {
 }
 
 uint16_t psxCardReadPortControl() { return g_cardPortControl; }
+
+// An exhausted queue reads as 0xFF, which is what an absent card looks like -- and what
+// every protocol step below the first rejects.
+uint8_t psxCardReadPortData() {
+  return g_cardInIndex < g_cardInCount ? g_cardIn[g_cardInIndex++] : 0xFF;
+}
+
+void psxCardWritePortData(uint8_t value) {
+  if (g_cardOutCount < kMaxCardBytes) {
+    g_cardOut[g_cardOutCount] = value;
+  }
+  ++g_cardOutCount;
+}
+
+// PROTO-3b: always ready, so the spin in the last step does not spin here.
+uint16_t psxCardReadPortStatus() { return 0x02; }
 void psxCardWritePortBaud(uint16_t value) { recordPortWrite(0x0E, value); }
 void psxCardWritePortMode(uint16_t value) { recordPortWrite(0x08, value); }
 

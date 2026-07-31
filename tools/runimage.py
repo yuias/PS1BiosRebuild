@@ -63,7 +63,8 @@ EXPECTED = [
     (0x0A, ""),
     (0x0B, ""),
     (0xEF, "the serial console installed and opened on both descriptors"),
-    (0xF0, "self-test passed"),
+    (0xF0, "a card request was scheduled, started and timed out on a CPU"),
+    (0xF1, "self-test passed"),
     (0xFF, "deliberate halt"),
 ]
 

@@ -95,9 +95,13 @@ is the front door for running. This is the working document.
   node, on the controller port's interrupt. It runs one protocol step per interrupt and
   turns the step's answer into "keep going", "done" or "stop" — releasing the port,
   reporting through one of five events, and leaving a cause of death in the channel's
-  state byte. **The three protocol state machines are group 2c** (`XFER-2c`); until they
-  exist a machine answers "stop", so a request runs the whole pipeline and is reported as
-  a failure.
+  state byte.
+- **The card protocol** (`docs/spec/32-card-protocol.md`): the three state machines —
+  read, write and info — one step per interrupt, with the sector payload as steps rather
+  than as the routine the reference patches into its own exception entry (`PROTO-7`).
+  The memory card is now complete as far as the transport goes: a request queued through
+  `_card_read` is scheduled, driven byte by byte and reported. The self-test drives one
+  end to end on a CPU (`PROTO-11`).
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -332,6 +336,11 @@ Do not "fix" these; the tests assert them.
 - A full console ring drops the character silently. An empty one is **fatal**: the
   diagnostic is an `ioabort`, which `longjmp`s out of the kernel, so `_circgetc` cannot
   underflow and the file allocator has no "table full" result at all.
+- **A `syscall` cannot make progress while an interrupt fires faster than the exception
+  path runs.** The interrupt is taken instead of the `syscall`, and `IRQ-6b`'s handler
+  resumes without advancing `EPC` past it, so the instruction is retried and preempted
+  forever. Found by adding a self-test step after one that left a `0x100`-target timer
+  running (`SELF-6`).
 - The memory card driver is a **VBLANK client**: it takes the frame interrupt's
   acknowledge away from the timer node so that its own node can service one channel per
   frame. A transfer that has not finished by the next frame is abandoned, and that one
@@ -408,23 +417,10 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The memory card, groups 2 to 4.** `docs/analysis/32-memory-card-survey.md` maps the
-   whole subsystem and splits it; group 1 is done. What is left:
+1. **The memory card, groups 3 and 4.** `docs/analysis/32-memory-card-survey.md` maps the
+   whole subsystem and splits it; the transport (groups 1, 2a, 2b, 2c) is done. What is
+   left:
 
-   - **Group 2c, the protocol.** Analysed in full (`docs/analysis/36`, `docs/analysis/37`)
-     and **not yet specified or implemented**. Three state machines — read 13 steps,
-     write 10, info 4 — plus the sector payload, which in the reference is moved by a
-     routine patched into its own exception entry.
-
-     The payload decision is **made**: it becomes steps in the machine
-     (`docs/analysis/36`, "What this means for us"), so nothing touches
-     `src/kernel/exception_entry.S`. The alternative — one indirect call before the chain
-     walk, through a null-by-default kernel variable, with `XFER-1b`'s flag arming it —
-     is written down there in full and is the thing to reach for if a real card turns out
-     to need the latency. Do not rediscover it.
-
-     `XFER-8a` describes the self-test step that becomes writable once a transfer can
-     succeed.
    - **Group 3, the `"bu"` file system.** `A0(97h)`, the descriptor, and open/close/
      read/write. The first device to set `kPsxDeviceBlock` and `kPsxDeviceDirect`, so
      `FILE-8`'s block arithmetic finally runs against something.
