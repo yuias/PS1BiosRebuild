@@ -81,10 +81,10 @@ PsxFileControlBlock* psxAllocFileControlBlock() {
     // psxCloseEvent (EVT-6) and psxRemoveDevice (DEV-5): releasing clears one word.
     return &slot;
   }
-  // FD-5a, RING-8: through ioabort, which is now C0(19h) rather than a copy of the
-  // format string here. It returns, so the null below still reaches the caller.
+  // FD-5a, ABORT-3: this does not come back. The reference's `return 0` after it is
+  // unreachable and is not reproduced (ABORT-3b) -- and neither is psxOpen's EMFILE
+  // path, which was the only thing that would have read it.
   psxIoAbort("out of file descriptors", "");
-  return nullptr;
 }
 
 int32_t psxGetError(int32_t fd) {
@@ -157,11 +157,9 @@ const char* psxResolveFileName(const char* name, PsxDevice** device, int32_t* un
 // -- FILE-5, FILE-6: the lifecycle ----------------------------------------------------
 
 int32_t psxOpen(const char* name, int32_t mode) {
+  // ABORT-3a: no full-table branch. psxAllocFileControlBlock aborts rather than
+  // returning null, so kPsxEMFile is a value the reference defines and never writes.
   PsxFileControlBlock* file = psxAllocFileControlBlock();
-  if (file == nullptr) {
-    g_errno = kPsxEMFile;
-    return -1;
-  }
 
   PsxDevice* device = nullptr;
   int32_t unit = 0;

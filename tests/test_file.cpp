@@ -1,5 +1,6 @@
 // Tests for docs/spec/21-file-descriptor-table.md and docs/spec/22-file-functions.md.
 
+#include "console_stub.hpp"
 #include "device_stub.hpp"
 #include "file_stub.hpp"
 
@@ -179,7 +180,9 @@ void testAllocExhaustion() {
     psxFileTable()[i].device = psxDeviceAddr(device);
   }
   // FD-5a: null, and the diagnostic is emitted rather than deferred.
-  expect(psxAllocFileControlBlock() == nullptr, "FD-5: a full table gives null");
+  // FD-5 as corrected by ABORT-3a: it does not give null, it does not come back.
+  expect(testAborts([] { (void)psxAllocFileControlBlock(); }),
+         "FD-5, ABORT-3a: a full table aborts");
 
   // Freeing one word is enough to make the slot available again, as EVT-6 and DEV-5 do.
   psxFileTable()[9].flags = 0;
@@ -403,8 +406,9 @@ void testOpenFailures() {
     psxFileTable()[i].flags = kPsxFileOpen;
     psxFileTable()[i].device = psxDeviceAddr(full);
   }
-  expectEq(psxOpen("bu:", 1), -1, "FILE-5: a full table fails");
-  expectEq(psxGetErrno(), kPsxEMFile, "FILE-5: with EMFILE");
+  // FILE-5 as corrected by ABORT-3a: no EMFILE, because the allocator never returns.
+  expect(testAborts([] { (void)psxOpen("bu:", 1); }),
+         "FILE-5, ABORT-3a: a full table aborts rather than reporting EMFILE");
 }
 
 void testCloseFreesEvenWhenTheDeviceFails() {

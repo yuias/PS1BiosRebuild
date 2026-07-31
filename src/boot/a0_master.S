@@ -118,7 +118,9 @@ kA0Master:
     Unimplemented 0x52                  /* A0(46h)-A0(97h) */
     .word psxAddConsoleDevice           /* A0(98h) */
     .word psxAddDummyTtyDevice          /* A0(99h) */
-    Unimplemented 0x26                  /* A0(9Ah)-A0(BFh) */
+    Unimplemented 0x18                  /* A0(9Ah)-A0(B1h) */
+    .word psxIoAbortExit                /* A0(B2h) */
+    Unimplemented 0x0D                  /* A0(B3h)-A0(BFh) */
 
     .set kA0MasterEntries, (. - kA0Master) / 4
     .ifne kA0MasterEntries - PSX_A0_COUNT

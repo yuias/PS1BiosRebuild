@@ -115,19 +115,21 @@ void testCapacityIsOneShort() {
   expect(g_ring.read == g_ring.write, "RING-2b: and exactly 255 came out");
 }
 
-void testUnderflowDiagnosesAndPopsAnyway() {
+void testUnderflowIsFatal() {
   reset();
   resetRing();
   g_ring.data[0] = 'z';  // stale, from a previous owner
 
-  const int32_t c = psxCircGetc(&g_ring);
+  expect(testAborts([] { (void)psxCircGetc(&g_ring); }),
+         "RING-5a, ABORT-3a: the underflow does not return");
 
   // CHR-3b turns the format's '\n' into CRLF, and RING-5c's second argument is "".
   expect(output() == "ioabort exit:_circgetc \r\n",
-         "RING-5a: the underflow is diagnosed through ioabort");
-  // RING-5a: and then the pop happens regardless.
-  expectEq(c, 'z', "RING-5a: a stale byte comes back");
-  expectEq(pending(), -1, "RING-5a: the read end is now PAST the write end");
+         "RING-5a: and it says which function");
+  // ABORT-3a: the pop the earlier reading expected never happens, so the ring is
+  // exactly as it was.
+  expectEq(pending(), 0, "RING-5a: the read end did not move");
+  expectEq(g_ring.data[0], 'z', "RING-5a: and the stale byte was not consumed");
 }
 
 // -- RING-6: the line discipline -------------------------------------------------
@@ -243,16 +245,27 @@ void testFailedLookupClearsTheSwitch() {
 
 void testIoAbortText() {
   reset();
-  psxIoAbort("out of file descriptors", "");
+  expect(testAborts([] { psxIoAbort("out of file descriptors", ""); }),
+         "ABORT-3: it does not return");
   expect(output() == "ioabort exit:out of file descriptors \r\n",
          "RING-8: the format and both arguments");
 }
 
-void testIoAbortReturns() {
+void testIoAbortPrintsBeforeItGoes() {
   reset();
-  psxIoAbort("a", "b");
-  // RING-8a: the abort is deferred, so reaching here at all is the requirement.
-  expect(output() == "ioabort exit:a b\r\n", "RING-8a: ioabort returns to its caller");
+  expect(testAborts([] { psxIoAbort("a", "b"); }), "ABORT-3: again");
+  // The order matters: a diagnostic emitted after the longjmp would never appear.
+  expect(output() == "ioabort exit:a b\r\n", "ABORT-3: the message got out first");
+  expectEq(g_ioAborts, 1, "ABORT-2: through A0(B2h), once");
+}
+
+// RING-6c's Ctrl-C, from the other side (ABORT-1).
+void testCtrlCAbortsWhenTheBitIsSet() {
+  reset();
+  resetRing(kPsxRingAbortOnCtrlC);
+  expect(testAborts([] { psxCdevInput(&g_ring, 0x03); }),
+         "RING-3a, ABORT-1: with the bit set, Ctrl-C does not return");
+  expectEq(pending(), 0, "ABORT-1: and nothing was stored");
 }
 
 }  // namespace
@@ -262,7 +275,7 @@ int main() {
   testUnsignedByte();
   testWrap();
   testCapacityIsOneShort();
-  testUnderflowDiagnosesAndPopsAnyway();
+  testUnderflowIsFatal();
   testOrdinaryCharacterIsStored();
   testNulSkipsTheDiscipline();
   testXoffStopsAndIsNotStored();
@@ -273,7 +286,8 @@ int main() {
   testConsoleInitClearsTheSwitch();
   testFailedLookupClearsTheSwitch();
   testIoAbortText();
-  testIoAbortReturns();
+  testIoAbortPrintsBeforeItGoes();
+  testCtrlCAbortsWhenTheBitIsSet();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

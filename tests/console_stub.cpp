@@ -9,8 +9,13 @@
 
 #include "device_stub.hpp"
 
+#include <psx/console_ring.hpp>
 #include <psx/device.hpp>
 #include <psx/stdio.hpp>
+
+#include <csetjmp>
+#include <cstdio>
+#include <cstdlib>
 
 namespace {
 
@@ -18,9 +23,24 @@ constexpr uint32_t kMaxOps = 16;
 const void* g_ops[kMaxOps] = {};
 uint32_t g_opAddrCount = 0;
 
+std::jmp_buf g_ioAbortJmp;
+bool g_ioAbortArmed = false;
+
 }  // namespace
 
 uint32_t g_addDummyTtyCalls = 0;
+uint32_t g_ioAborts = 0;
+
+bool testAborts(void (*body)()) {
+  g_ioAbortArmed = true;
+  if (setjmp(g_ioAbortJmp) == 0) {
+    body();
+    g_ioAbortArmed = false;
+    return false;
+  }
+  g_ioAbortArmed = false;
+  return true;
+}
 
 const char* testDeviceText(PsxTargetAddr address) {
   return address == 0 ? nullptr : psxDeviceNameText(address);
@@ -39,6 +59,8 @@ const void* testDeviceEntry(PsxTargetAddr address) {
 void resetTestConsole() {
   g_opAddrCount = 0;
   g_addDummyTtyCalls = 0;
+  g_ioAborts = 0;
+  g_ioAbortArmed = false;
   // The text registry is device_stub.cpp's; resetTestDevices() owns clearing it.
 }
 
@@ -66,6 +88,18 @@ PsxTargetAddr psxDeviceEntryAddr(const void* entry) {
 }
 
 void psxRomAddDevice(const PsxDevice* device) { psxAddDevice(device); }
+
+// ABORT-2: a longjmp on the target. Here, a longjmp to whatever testAborts armed --
+// and, with nothing armed, a stop, because the target would jump through a zeroed
+// buffer to address 0 (ABORT-2b) and a test that reaches one has already failed.
+[[noreturn]] void psxVectorIoAbortExit(int32_t code) {
+  ++g_ioAborts;
+  if (g_ioAbortArmed) {
+    std::longjmp(g_ioAbortJmp, code != 0 ? code : 1);
+  }
+  std::fprintf(stderr, "FAIL: an unexpected I/O abort (code %d)\n", code);
+  std::abort();
+}
 
 void psxVectorAddDummyTty() {
   ++g_addDummyTtyCalls;

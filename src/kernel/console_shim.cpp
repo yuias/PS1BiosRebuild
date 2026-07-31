@@ -8,6 +8,7 @@
 
 #include <psx/console.hpp>
 
+#include <psx/console_ring.hpp>
 #include <psx/hardware.inc>
 #include <psx/serial.hpp>
 
@@ -23,6 +24,20 @@ void psxVectorAddDummyTty() {
                    : "r"(vector), "r"(number)
                    : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
                      "$14", "$15", "$24", "$25", "$31", "memory");
+}
+
+[[noreturn]] void psxVectorIoAbortExit(int32_t code) {
+  // ABORT-5: A0(B2h) is ROM-resident and psxIoAbort is kernel code. A helper is fine
+  // here, unlike ABORT-4a's setjmp, because longjmp does not care whose frame calls it.
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t number __asm__("$9") = 0xB2;
+  register int32_t a0 __asm__("$4") = code;
+  __asm__ volatile("jalr %0"
+                   :
+                   : "r"(vector), "r"(number), "r"(a0)
+                   : "$2", "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
+                     "$15", "$24", "$25", "$31", "memory");
+  __builtin_unreachable();
 }
 
 void psxVectorAddSerialTty() {

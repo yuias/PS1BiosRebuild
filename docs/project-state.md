@@ -12,7 +12,7 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 56 | 192 |
+| A0 | 57 | 192 |
 | B0 | 38 | 94 |
 | C0 | 19 | 30 |
 
@@ -79,6 +79,10 @@ is the front door for running. This is the working document.
   line discipline into a ring, `write` spins on the transmitter, and a BREAK steps the
   baud rate down and says so. `C0(1Bh)`'s selector `1` installs it, which closes the one
   place our `C0(1Bh)` used to differ from the reference.
+- **The I/O abort path** (`docs/spec/28-io-abort.md`): `A0(B2h)` is a `longjmp`, so
+  `ioabort` does not return. `kernelInit` arms the buffer and halts with POST `0xFD` if
+  anything unwinds to it — a file table with no free block, a ring popped empty, or a
+  device handed a direction it does not have.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -128,6 +132,7 @@ implementation and tests.
 | `HEAP-0` | Reproduce defects whose effect is an **observable result**; do not reproduce defects whose effect is **undefined behaviour**. Stated in `docs/spec/06-heap-and-random.md` and used everywhere since. |
 | `JMP-6`, `EXC-9`, `WAIT-3a` | What `tests/` cannot reach, `checkimage.py` decodes out of the built image instead — register save offsets, `rfe` placement, `jmp_buf` layout, and that `WaitEvent`'s spin still contains a load. |
 | `DEV-2a`, `FD-2b` | A table's own users are the wrong place to learn who advertises it. Both requirements claimed their table had no low-memory pointer, having read only the functions that consume it; `C0(12h)` publishes both. Read the initialiser too. |
+| `ABORT-3` | **A `jr $ra` is not evidence that a function returns.** `ioabort`'s was believed for three groups running, and the call before it turned out to be a `longjmp`. Read what a function calls, not only how it ends — the same failure as `DEV-2a`, one level down. |
 | `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8`, `DLV-7`, `RCNT-10` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
 
 ### Layout
@@ -309,9 +314,9 @@ Do not "fix" these; the tests assert them.
   the caller was probably about to read with `_get_errno`.
 - `errno` is never cleared on success, so it only means something after a call that
   already reported failure by its return value.
-- A full console ring drops the character silently; an empty one prints a diagnostic and
-  then pops anyway, leaving the read pointer *past* the write pointer and the ring
-  reading as 255 characters full.
+- A full console ring drops the character silently. An empty one is **fatal**: the
+  diagnostic is an `ioabort`, which `longjmp`s out of the kernel, so `_circgetc` cannot
+  underflow and the file allocator has no "table full" result at all.
 - An XOFF discards everything typed until the XON, not just what is being printed — the
   same bit gates input and output. Both are matched on seven bits, so `0x93` stops the
   console too.
@@ -442,8 +447,8 @@ Each is recorded at its site too.
   (`CHR-2`) and `0x890C` is the flow-control kill switch (`RING-7`).
 - Device flag bit `0x01` — set on both tty descriptors, clear on `cdrom` and `bu`.
   "Character device" is the obvious guess and stays one; nothing reads it.
-- `A0(B2h)`, the tail of `ioabort`. It runs after the message `FD-5a` defers, so that
-  deferral is an abort path and not just a missing print.
+- `A0(A1h)`, the system error the reference's boot ends in after an `ioabort` unwinds to
+  it. Named by convention, not read. (`A0(B2h)` itself is closed: it is a `longjmp`.)
 - What `open`'s `mode` bit `0x01` means. Bit `0x02` is closed — the serial console's
   `write` requires it (`SIO-7c`) — and bit `0x04` is its non-blocking flag (`SIO-7b`).
   Nothing anywhere tests `0x01`, which is what `stdin` is opened with.

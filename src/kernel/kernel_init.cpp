@@ -8,6 +8,7 @@
 
 #include <psx/console.hpp>
 
+#include <psx/console_ring.hpp>
 #include <psx/hardware.inc>
 
 // <stdint.h>, not <cstdint>: the latter is a libc++ header and there is no libc++
@@ -69,6 +70,27 @@ void postCode(uint32_t code) {
   }
 }
 
+// ABORT-4a: always_inline, and it has to be. psxSetjmp records the stack pointer and
+// return address as they are when it runs, so the frame that will be longjmp'd back to
+// must be the one that calls it. Wrapped in an ordinary helper this would record the
+// helper's frame, and the abort would restore a stack pointer into a frame that returned
+// long ago.
+//
+// SYS-11b otherwise: A0(13h) is ROM-resident and this is kernel code, so the call is a
+// vector call like every other one here.
+[[gnu::always_inline]] inline int32_t armIoAbort() {
+  register int32_t v0 __asm__("$2");
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t number __asm__("$9") = 0x13;
+  register uint32_t* a0 __asm__("$4") = psxIoAbortBuf;
+  __asm__ volatile("jalr %1"
+                   : "=r"(v0)
+                   : "r"(vector), "r"(number), "r"(a0)
+                   : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
+                     "$24", "$25", "$31", "memory");
+  return v0;
+}
+
 }  // namespace
 
 [[noreturn]] void kernelInit() {
@@ -115,6 +137,16 @@ void postCode(uint32_t code) {
   // master that ROM installed holds stubs in those slots; the implementations
   // live in the B0 table.
   adjustA0Table();
+
+  // ABORT-4: arm the I/O abort buffer before anything can raise one. Until this runs,
+  // an ioabort would longjmp through a zeroed buffer to address 0 (ABORT-2b).
+  //
+  // Arriving here with a non-zero result means something unwound: a file table with no
+  // free block, a console ring popped empty, or a device handed a direction it does not
+  // have. All three are unrecoverable, and the reference's boot stops on them too.
+  if (armIoAbort() != 0) {
+    halt(PSX_POST_IO_ABORT);
+  }
 
   // CON-7: the file system, which publishes both tables, clears the file table and
   // installs the dummy console. After this open("tty00:") succeeds, stdin is descriptor

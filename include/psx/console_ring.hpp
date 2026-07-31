@@ -16,6 +16,8 @@
 //   * An XOFF stops input as well as output, so everything typed before the XON is
 //     lost (RING-6b).
 
+#include <psx/setjmp.hpp>
+
 #include <stdint.h>
 
 extern "C" {
@@ -65,9 +67,24 @@ int32_t psxCircGetc(PsxConsoleRing* ring);
 // C0(15h). The line discipline: XON/XOFF, the Ctrl-C abort, and the store.
 void psxCdevInput(PsxConsoleRing* ring, int32_t c);
 
-// C0(19h). Prints the diagnostic and returns -- the abort itself is deferred (RING-8a),
-// so a caller's result is unaffected.
-void psxIoAbort(const char* a, const char* b);
+// C0(19h). Prints the diagnostic and aborts. ABORT-3: it does NOT return, so everything
+// after a call to it is unreachable -- which is why the file allocator has no full-table
+// result and psxCircGetc cannot underflow.
+[[noreturn]] void psxIoAbort(const char* a, const char* b);
+
+// A0(B2h). ABORT-2: longjmp through the buffer below. Published, unlike RING-8a's
+// deferral, because docs/analysis/31 reads it.
+[[noreturn]] void psxIoAbortExit(int32_t code);
+
+// ABORT-2a: the buffer both regions address as data. ABORT-4: kernelInit arms it, and
+// ABORT-4a is why that setjmp cannot be wrapped in a helper.
+extern PsxJmpBuf psxIoAbortBuf;
+
+// -- Per-configuration ------------------------------------------------------------------
+
+// ABORT-5: A0(B2h) is ROM-resident and psxIoAbort is kernel code, so the call goes
+// through the A0 vector (SYS-11b). tests/ substitutes a host longjmp.
+[[noreturn]] void psxVectorIoAbortExit(int32_t code);
 
 // RING-7: when non-zero, an XOFF is ignored. Cleared with the console by C0(1Bh) and by
 // psxFindDevice's not-found path, and set by nothing in either reference image, so the

@@ -504,7 +504,8 @@ void testWriteNeedsTheWritableBit() {
   file->buffer = testBuffer(buffer);
   file->length = 2;
 
-  psxSerialTransfer(file, kPsxDeviceWrite);
+  expect(testAborts([] { psxSerialTransfer(&g_file, kPsxDeviceWrite); }),
+         "SIO-7c, ABORT-3: it does not return");
   expectEq(g_duartTxCount[0], 0, "SIO-7c: writing to stdin writes nothing");
   expect(output() == "ioabort exit:tty(s2681) bad function \r\n",
          "SIO-7c, SIO-7e: and is diagnosed as a bad function");
@@ -518,9 +519,10 @@ void testBadDirectionAborts() {
 
   PsxFileControlBlock* file = fileFor(0, kPsxStdoutMode | 0x1000);
   file->length = 1;
-  psxSerialTransfer(file, 3);
+  expect(testAborts([] { psxSerialTransfer(&g_file, 3); }),
+         "SIO-7e, ABORT-3: a bad direction does not return");
   expect(output() == "ioabort exit:tty(s2681) bad function \r\n",
-         "SIO-7e: any other direction");
+         "SIO-7e: and says so");
 }
 
 // -- SIO-8: ioctl ----------------------------------------------------------------

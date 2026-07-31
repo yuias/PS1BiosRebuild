@@ -14,12 +14,6 @@ namespace {
 // RING-7.
 int32_t g_ignore_flow_control;
 
-// RING-8a: A0(B2h), which both psxIoAbort and the Ctrl-C branch end in, is unread. One
-// internal entry point rather than two deferrals, so the call sites are already right
-// when it is read. Deliberately not published at A0(B2h) -- claiming the slot would
-// claim an implementation.
-void abortExit(int32_t /*code*/) {}
-
 // RING-2a: the reference compares against ring + 0x10C, which is this.
 char* ringEnd(PsxConsoleRing* ring) { return ring->data + kPsxConsoleRingBytes; }
 
@@ -33,7 +27,10 @@ void psxSetIgnoreFlowControl(int32_t value) { g_ignore_flow_control = value; }
 
 void psxIoAbort(const char* a, const char* b) {
   psxKernelPrintf("ioabort exit:%s %s\n", a, b);
-  abortExit(1);
+  // ABORT-3: and that is the end of the caller. ABORT-3b: the reference has a `jr $ra`
+  // here and a `return 0` in the file allocator, both unreachable and neither
+  // reproduced.
+  psxVectorIoAbortExit(1);
 }
 
 void psxCircPutc(int32_t c, PsxConsoleRing* ring) {
@@ -53,10 +50,10 @@ void psxCircPutc(int32_t c, PsxConsoleRing* ring) {
 
 int32_t psxCircGetc(PsxConsoleRing* ring) {
   if (ring->read == ring->write) {
-    // RING-5a: diagnosed and then popped anyway -- the read pointer advances past the
-    // write pointer and the ring reads as full. Not repaired; the caller is expected to
-    // test emptiness first. RING-5c: the reference's second argument is whatever $a1
-    // held, which is undefined behaviour rather than an observable result (HEAP-0).
+    // RING-5a as corrected by ABORT-3a: fatal. Nothing below runs, so this function
+    // cannot underflow -- the caller is required to test emptiness first, and the
+    // reference's own driver does. RING-5c: the reference's second argument is whatever
+    // $a1 held, which is undefined behaviour rather than an observable result (HEAP-0).
     psxIoAbort("_circgetc", "");
   }
   // RING-5b: unsigned, unlike getc's sign-extended byte (CHR-4a).
@@ -78,7 +75,9 @@ void psxCdevInput(PsxConsoleRing* ring, int32_t c) {
     // Eight bits here, seven below. RING-6c: this falls through to the store, so a
     // Ctrl-C that does not abort still reaches the reader.
     if (static_cast<uint8_t>(ch) == 0x03 && (ring->flags & kPsxRingAbortOnCtrlC) != 0) {
-      abortExit(1);
+      // ABORT-1: the same entry point ioabort ends in, and it does not return either --
+      // so RING-6c's "Ctrl-C is stored as well" only applies when the bit is clear.
+      psxVectorIoAbortExit(1);
     }
     switch (ch & 0x7F) {
       case 0x13:  // XOFF

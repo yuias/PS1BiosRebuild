@@ -189,6 +189,9 @@
 #define PSX_POST_SELFTEST_PASSED 0xF0
 
 /* Distinct high codes so a stall is immediately distinguishable from progress. */
+/* ABORT-4: an I/O abort unwound to the boot. Distinct from a fault and from a halt. */
+#define PSX_POST_IO_ABORT 0xFD
+
 #define PSX_POST_UNHANDLED_EXCEPTION 0xFE
 #define PSX_POST_HALTED 0xFF
 
