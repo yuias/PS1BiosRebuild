@@ -16,18 +16,26 @@ int32_t g_fakeCardWriteTraceCount = 0;
 int32_t g_fakeCardDelivers = 0;
 int32_t g_fakeCardUndelivers = 0;
 int32_t g_fakeCardLastDeliverSpec = 0;
+int32_t g_fakeCardBadSector = -1;
 
 namespace {
 
 int32_t g_lastPort = 0;
 
-void report(FakeCardFault fault) {
+void report(FakeCardFault fault, int32_t sector) {
+  if (fault == kFakeCardBadFrame && sector != g_fakeCardBadSector) {
+    psxCardCallbackDone();
+    return;
+  }
   switch (fault) {
     case kFakeCardFail:
       psxCardCallbackFailed();
       return;
     case kFakeCardNewCard:
       psxCardCallbackNewCard();
+      return;
+    case kFakeCardBadFrame:
+      psxCardCallbackFifth();
       return;
     default:
       psxCardCallbackDone();
@@ -54,6 +62,7 @@ void resetFakeCard() {
   g_fakeCardDelivers = 0;
   g_fakeCardUndelivers = 0;
   g_fakeCardLastDeliverSpec = 0;
+  g_fakeCardBadSector = -1;
   g_lastPort = 0;
 }
 
@@ -95,7 +104,7 @@ int32_t psxRomCardRead(int32_t port, int32_t sector, void* buffer) {
       out[i] = g_fakeCard[chan][sector][i];
     }
   }
-  report(g_fakeCardReadFault);
+  report(g_fakeCardReadFault, sector);
   return 1;
 }
 
@@ -116,7 +125,7 @@ int32_t psxRomCardWrite(int32_t port, int32_t sector, void* buffer) {
       g_fakeCard[chan][sector][i] = in[i];
     }
   }
-  report(g_fakeCardWriteFault);
+  report(g_fakeCardWriteFault, sector);
   return 1;
 }
 

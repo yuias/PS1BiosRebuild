@@ -35,6 +35,17 @@ volatile int32_t g_flags[kPsxCardOutcomeCount];
 // open and close refuse a channel that has one (DIR-9, DIR-11).
 int32_t g_operation[kPsxCardChannels];
 
+// FIO-7: the asynchronous request in flight, one frame at a time.
+int32_t g_asyncFrame[kPsxCardChannels];
+int32_t g_asyncRemaining[kPsxCardChannels];
+uint8_t* g_asyncBuffer[kPsxCardChannels];
+PsxFileControlBlock* g_asyncFile[kPsxCardChannels];
+// FIO-6b: the outcome the last failed frame reported, negated into the caller's result.
+int32_t g_lastError[kPsxCardChannels];
+
+// FIO-7a: defined below, and reached from a completion slot defined above it.
+void cardContinueTransfer(int32_t chan, int32_t write);
+
 // DIR-5c. The find mode is not here: C0(1Ah) and C0(1Dh) are C-functions, so they live
 // in the relocated kernel and this reaches them through the vector (DIR-10).
 int32_t g_autoFormat;
@@ -89,7 +100,13 @@ void finishOperation(int32_t chan, int32_t spec) {
 // request of DIR-8c -- belongs to this group.
 void completeOperation(int32_t spec) {
   const int32_t chan = channelOf(psxRomCardPort());
-  if (g_operation[chan] == 0) {
+  const int32_t operation = g_operation[chan];
+  if (operation == 0) {
+    return;
+  }
+  // FIO-7a: codes 2 and 3 have a frame left to start; code 1 and every failure do not.
+  if (spec == 0x0004 && (operation == 2 || operation == 3)) {
+    cardContinueTransfer(chan, operation == 3 ? 1 : 0);
     return;
   }
   finishOperation(chan, spec);
@@ -185,6 +202,13 @@ int32_t psxCardWaitOk() {
         return 0;
       }
     }
+  }
+}
+
+// FIO-7b: the only thing outside the five slots that writes a flag.
+void psxSetCardFlag(int32_t outcome, int32_t value) {
+  if (outcome >= 0 && outcome < kPsxCardOutcomeCount) {
+    g_flags[outcome] = value;
   }
 }
 
@@ -622,11 +646,248 @@ int32_t psxCardFormat(int32_t unit) {
   return 0;
 }
 
+// -- FIO-1 .. FIO-7: read and write ------------------------------------------------------
+
+int32_t psxCardSectorOf(int32_t chan, int32_t entry, int32_t frame) {
+  PsxCardDirEntry* dir = g_directory[chan];
+  while (frame >= kPsxCardFramesPerBlock) {
+    const uint16_t next = dir[entry].next;
+    frame -= kPsxCardFramesPerBlock;
+    // Tested after the subtraction, so the first frame past the last block answers -1
+    // rather than walking off the end.
+    if (next == kPsxCardChainEnd) {
+      return -1;
+    }
+    entry = next;
+  }
+  return entry * kPsxCardFramesPerBlock + frame + kPsxCardFrameDataBase;
+}
+
+int32_t psxCardBrokenSlot(int32_t chan, int32_t sector) {
+  const uint32_t want = static_cast<uint32_t>(static_cast<int16_t>(sector));
+  for (int32_t i = 0; i < kPsxCardBrokenEntries; ++i) {
+    if (g_broken[chan][i] == want) {
+      return kPsxCardFrameSpareBase + i;
+    }
+  }
+  return -1;
+}
+
+}  // extern "C"
+
+// Outside `extern "C"`: cardContinueTransfer is forward-declared at the top of the file
+// in an anonymous namespace, and a definition with C linkage would not match it.
+namespace {
+
+// FIO-3: every transfer goes through the remap first.
+int32_t cardMappedSector(int32_t chan, int32_t sector) {
+  const int32_t spare = psxCardBrokenSlot(chan, sector);
+  return spare == -1 ? sector : spare;
+}
+
+// FIO-4. The frame the card would not write is retired and its data moved to a spare.
+int32_t cardReallocate(int32_t unit, int32_t badSector, uint8_t* buffer) {
+  const int32_t chan = channelOf(unit);
+  uint32_t* broken = g_broken[chan];
+
+  int32_t slot = 0;
+  for (;;) {
+    while (slot < kPsxCardBrokenEntries && broken[slot] != kPsxCardSpareUnused) {
+      ++slot;
+    }
+    if (slot >= kPsxCardBrokenEntries) {
+      return 0;
+    }
+    // Claimed before the data goes in, and only named after it arrives -- so a spare is
+    // never recorded as replacing a frame it did not take.
+    broken[slot] = kPsxCardSpareDead;
+    if (psxRomCardWrite(unit, kPsxCardFrameSpareBase + slot, buffer) != 1) {
+      return 0;
+    }
+    if (psxCardWaitOk() != 0) {
+      break;
+    }
+    // This spare will not take data either. It stays dead, and the scan restarts at 0.
+    slot = 0;
+  }
+  broken[slot] = static_cast<uint32_t>(badSector);
+
+  uint8_t* frame = g_frame[chan];
+  psxBzero(frame, kPsxCardSectorBytes);
+  psxMemcpy(frame, &broken[slot], 4);
+  psxCardStampFrame(frame);
+  if (psxRomCardWrite(unit, kPsxCardFrameBrokenBase + slot, frame) != 1) {
+    return 0;
+  }
+  return psxCardWaitOk();
+}
+
+// FIO-6a. Returns the bytes moved: 0 for a refused request, and short of
+// `count * kPsxCardSectorBytes` for one that failed part way.
+int32_t cardFrameRun(int32_t unit, int32_t sector, int32_t count, uint8_t* buffer,
+                       int32_t write) {
+  const int32_t chan = channelOf(unit);
+  int32_t moved = 0;
+  for (int32_t i = 0; i < count; ++i) {
+    const int32_t s = cardMappedSector(chan, sector);
+    const int32_t accepted =
+        write != 0 ? psxRomCardWrite(unit, s, buffer) : psxRomCardRead(unit, s, buffer);
+    if (accepted != 1) {
+      // FIO-6b: no outcome to record, so the caller's negated error is whatever the
+      // previous failure left behind.
+      return 0;
+    }
+    const int32_t outcome = psxCardWaitOutcome();
+    if (outcome != kPsxCardOutcomeDone) {
+      // FIO-4: the fifth outcome is the card refusing a frame, not the transfer failing.
+      if (write != 0 && outcome == kPsxCardOutcomeFifth &&
+          cardReallocate(unit, s, buffer) != 0) {
+        ++sector;
+        buffer += kPsxCardSectorBytes;
+        moved += kPsxCardSectorBytes;
+        continue;
+      }
+      g_lastError[chan] = outcome;
+      return moved;
+    }
+    ++sector;
+    buffer += kPsxCardSectorBytes;
+    moved += kPsxCardSectorBytes;
+  }
+  return moved;
+}
+
+void cardContinueTransfer(int32_t chan, int32_t write) {
+  if (--g_asyncRemaining[chan] == 0) {
+    finishOperation(chan, 0x0004);
+    return;
+  }
+  g_asyncBuffer[chan] += kPsxCardSectorBytes;
+  PsxFileControlBlock* file = g_asyncFile[chan];
+  file->position += kPsxCardSectorBytes;
+  ++g_asyncFrame[chan];
+
+  const int32_t unit = static_cast<int32_t>(file->unit);
+  const int32_t sector =
+      cardMappedSector(chan, psxCardSectorOf(chan, file->entry, g_asyncFrame[chan]));
+  const int32_t accepted = write != 0
+                               ? psxRomCardWrite(unit, sector, g_asyncBuffer[chan])
+                               : psxRomCardRead(unit, sector, g_asyncBuffer[chan]);
+  if (accepted != 1) {
+    // FIO-7b: no transfer will report an outcome, so the driver writes the flags itself.
+    psxSetCardFlag(kPsxCardOutcomeDone, 0);
+    psxSetCardFlag(kPsxCardOutcomeFailed, 1);
+    finishOperation(chan, 0x8000);
+  }
+}
+
+// FIO-5, FIO-6, FIO-7: read and write differ by four things, and this is all of them.
+int32_t cardTransfer(PsxFileControlBlock* file, uint8_t* buffer, int32_t length,
+                 int32_t write) {
+  file->error = kPsxCardErrorGeneric;
+  const int32_t unit = static_cast<int32_t>(file->unit);
+  const int32_t chan = channelOf(unit);
+  if (g_operation[chan] != 0) {
+    return -1;
+  }
+  psxCardResetState();
+
+  const int32_t position = file->position;
+  if ((position & (kPsxCardSectorBytes - 1)) != 0) {
+    file->error = kPsxCardErrorInvalid;
+    return -1;
+  }
+  // Only a transfer that STARTS past the end is refused; one that runs past it simply
+  // ends short when FIO-2 runs out of chain.
+  if (static_cast<uint32_t>(position) >= file->size) {
+    file->error = kPsxCardErrorInvalid;
+    return -1;
+  }
+
+  int32_t frame = position / kPsxCardSectorBytes;
+  // Rounded up: a one-byte request moves a whole frame.
+  int32_t frames = (length + kPsxCardSectorBytes - 1) / kPsxCardSectorBytes;
+
+  if ((file->flags & kPsxCardTransferAsync) == kPsxCardTransferAsync) {
+    // FIO-8: checked again, with nothing between that could have changed it.
+    if (g_operation[chan] != 0) {
+      return -1;
+    }
+    g_operation[chan] = write != 0 ? 3 : 2;
+    g_asyncFrame[chan] = frame;
+    g_asyncRemaining[chan] = frames;
+    g_asyncBuffer[chan] = buffer;
+    g_asyncFile[chan] = file;
+    psxCardResetState();
+
+    if (frames == 0) {
+      // FIO-7c: nothing to start, so the completion is raised by hand.
+      file->error = 0;
+      psxSetCardFlag(kPsxCardOutcomeDone, 1);
+      finishOperation(chan, 0x0004);
+      return 0;
+    }
+
+    const int32_t sector = cardMappedSector(chan, psxCardSectorOf(chan, file->entry, frame));
+    file->error = kPsxCardErrorGeneric;
+    const int32_t accepted = write != 0 ? psxRomCardWrite(unit, sector, buffer)
+                                        : psxRomCardRead(unit, sector, buffer);
+    if (accepted != 1) {
+      return -1;
+    }
+    file->error = 0;
+    return 0;
+  }
+
+  // FIO-6: chunked by block, because a chunk is contiguous only within one.
+  int32_t done = 0;
+  while (frames > 0) {
+    const int32_t room = kPsxCardFramesPerBlock - (frame % kPsxCardFramesPerBlock);
+    const int32_t chunk = room < frames ? room : frames;
+    const int32_t moved = cardFrameRun(
+        unit, psxCardSectorOf(chan, file->entry, frame), chunk, buffer, write);
+    if (moved != chunk * kPsxCardSectorBytes) {
+      break;
+    }
+    frame += chunk;
+    buffer += moved;
+    done += chunk;
+    frames -= chunk;
+  }
+
+  const int32_t bytes = done * kPsxCardSectorBytes;
+  file->position += bytes;
+  file->error = 0;
+  g_operation[chan] = 0;
+  if (bytes == length) {
+    return length;
+  }
+  // FIO-6c: the negated outcome index, which collides with the -1 above.
+  return -g_lastError[chan];
+}
+
+}  // namespace
+
+extern "C" {
+
+int32_t psxCardDeviceRead(PsxFileControlBlock* file, void* buffer, int32_t length) {
+  return cardTransfer(file, static_cast<uint8_t*>(buffer), length, 0);
+}
+
+int32_t psxCardDeviceWrite(PsxFileControlBlock* file, void* buffer, int32_t length) {
+  return cardTransfer(file, static_cast<uint8_t*>(buffer), length, 1);
+}
+
 // -- DIR-12: the device -----------------------------------------------------------------
 
 void psxCardInitDirectoryState() {
   for (int32_t chan = 0; chan < kPsxCardChannels; ++chan) {
     g_operation[chan] = 0;
+    g_asyncFrame[chan] = 0;
+    g_asyncRemaining[chan] = 0;
+    g_asyncBuffer[chan] = nullptr;
+    g_asyncFile[chan] = nullptr;
+    g_lastError[chan] = 0;
     for (int32_t i = 0; i < kPsxCardDirEntries; ++i) {
       psxBzero(&g_directory[chan][i], kPsxCardDirEntryBytes);
       g_directory[chan][i].state = kPsxCardEntryFree;
@@ -671,9 +932,8 @@ void psxAddMemCardDevice() {
   device.transfer = stub;
   device.close = psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceClose));
   device.ioctl = stub;
-  // DIR-12a: groups 3b and 4.
-  device.read = stub;
-  device.write = stub;
+  device.read = psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceRead));
+  device.write = psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceWrite));
   for (auto& reserved : device.reserved2C) {
     reserved = stub;
   }

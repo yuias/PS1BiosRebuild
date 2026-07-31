@@ -9,7 +9,8 @@
 
 #include <stdint.h>
 
-inline constexpr int32_t kFakeCardFrames = 64;
+// A whole card: FIO-1 puts the data blocks at frames 64-1023.
+inline constexpr int32_t kFakeCardFrames = 1024;
 inline constexpr int32_t kFakeCardFrameBytes = 128;
 
 // How the next request should end. kFakeCardOk copies the frame and reports Done.
@@ -18,7 +19,11 @@ enum FakeCardFault {
   kFakeCardRefuse,    // the request is not even accepted
   kFakeCardFail,      // accepted, then reported through A0(A8h)
   kFakeCardNewCard,   // accepted, then reported through A0(AAh)
+  kFakeCardBadFrame,  // accepted, then reported through A0(AEh) -- FIO-4's trigger
 };
+
+// kFakeCardBadFrame applies to this sector only, so FIO-4's spare can still take data.
+extern int32_t g_fakeCardBadSector;
 
 extern uint8_t g_fakeCard[2][kFakeCardFrames][kFakeCardFrameBytes];
 extern FakeCardFault g_fakeCardReadFault;

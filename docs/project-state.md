@@ -109,6 +109,12 @@ is the front door for running. This is the working document.
   and either finds a file or claims blocks for one and writes the directory back. The
   self-test drives it to the point the emulator allows -- the request is queued and the
   watchdog ends the wait (`DIR-14`).
+- **The memory card's `read` and `write`** (`docs/spec/34-card-file-io.md`): a file offset
+  becomes a card frame by walking the chain, transfers are chunked by block, and a frame
+  the card refuses is retired into the broken-frame list with its data moved to a spare.
+  The `"bu"` device is the first to set `kPsxDeviceBlock`, so `FILE-8`'s block arithmetic
+  finally runs against something. Both the synchronous and the asynchronous paths are
+  implemented; only the write's completion case is taken on symmetry (`FIO-7d`).
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -120,10 +126,8 @@ is the front door for running. This is the working document.
 - **Drivers for most of the non-timer sources.** `C0(0Ch)` reports CD-ROM, DMA, GPU, SPU
   and the rest as events, and nothing configures that hardware. The controller port
   (`I_STAT` bit 7) is the exception: the memory card transport claims it and drives it.
-- **The card's `read` and `write`, and its directory API.** `A0(97h)` is published and
-  `open("bu00:")` resolves, but the device's `read`, `write` and the seven entry points at
-  `+0x2C` are still the shared stub -- groups 3b and 4. The CD-ROM (`A0(96h)`) is
-  untouched.
+- **The card's directory API.** The seven entry points at `+0x2C` are still the shared
+  stub, and so is format -- group 4. The CD-ROM (`A0(96h)`) is untouched.
 - **The asynchronous A0-level card API.** `A0(ACh)`, `A0(AFh)` and the seven operation
   codes their completions dispatch on (`DIR-4f`). Only the info request group 3a raises is
   implemented.
@@ -356,6 +360,12 @@ Do not "fix" these; the tests assert them.
   resumes without advancing `EPC` past it, so the instruction is retried and preempted
   forever. Found by adding a self-test step after one that left a `0x100`-target timer
   running (`SELF-6`).
+- A memory card `read` or `write` **returns the byte count only when the length was a
+  whole number of `0x80`-byte frames**. A one-byte read moves a frame, advances the
+  position by `0x80` and reports `0` -- the same value it reports for "moved nothing, and
+  nothing went wrong".
+- **`mode` bit `0x8000` means two unrelated things on one descriptor**: skip the directory
+  read at `open`, and take the asynchronous path on `read` and `write`.
 - A memory card **filename is a pattern**: `'?'` in it matches any character, and the
   device's `open` passes the caller's name straight through as one. There is no way to
   ask for a literal name.
@@ -447,13 +457,10 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The memory card, groups 3b and 4.** `docs/analysis/32-memory-card-survey.md` maps the
-   whole subsystem and splits it; the transport (groups 1, 2a, 2b, 2c) and the directory
-   (group 3a) are done. What is left:
+1. **The memory card, group 4.** `docs/analysis/32-memory-card-survey.md` maps the whole
+   subsystem and splits it; the transport (groups 1, 2a, 2b, 2c), the directory (3a) and
+   the file transfers (3b) are done. What is left:
 
-   - **Group 3b, `read` and `write`.** `0xBFC09D3C` and `0xBFC0A080`. The first device to
-     set `kPsxDeviceBlock` and `kPsxDeviceDirect`, so `FILE-8`'s block arithmetic finally
-     runs against something.
    - **Group 4, the directory API.** `FILE-14`'s seven reserved entry points, plus
      `0xBFC0B170`, format, which `DIR-5c` can already reach.
    - **The asynchronous A0-level card API**, which group 3a met at one point and deferred

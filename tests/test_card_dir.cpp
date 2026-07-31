@@ -345,6 +345,155 @@ void testAutoFormatIsOffAndSwaps() {
   expectEq(psxCardReadDirectory(0), 0, "DIR-5c: no header, no format");
 }
 
+// -- FIO-1, FIO-2, FIO-3 -------------------------------------------------------------------
+
+void testAFileOffsetBecomesASector() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 0, kPsxCardEntryFirst, 0x4000, 1, "BIG");
+  putEntry(0, 1, kPsxCardEntryLast, 0, kPsxCardChainEnd, "");
+  psxCardLoadDirectory(0);
+
+  // FIO-1: data block N starts at frame 64*(N+1).
+  expectEq(psxCardSectorOf(0, 0, 0), 64, "FIO-1 block 0 is frame 64");
+  expectEq(psxCardSectorOf(0, 0, 63), 127, "FIO-1 the block's last frame");
+  // Entry 1 is the second block of the chain.
+  expectEq(psxCardSectorOf(0, 0, 64), 1 * 64 + 64, "FIO-2 follows the chain");
+  expectEq(psxCardSectorOf(0, 0, 128), -1, "FIO-2 answers -1 past the chain");
+}
+
+void testTheBrokenListRemaps() {
+  reset();
+  formatFakeCard(0);
+  psxCardLoadDirectory(0);
+  expectEq(psxCardBrokenSlot(0, 200), -1, "FIO-3: nothing is retired");
+  psxCardBrokenList(0)[3] = 200;
+  expectEq(psxCardBrokenSlot(0, 200), kPsxCardFrameSpareBase + 3,
+           "FIO-3: slot 3's spare is frame 0x27");
+  // FIO-3a: neither marker can match a real sector.
+  psxCardBrokenList(0)[4] = kPsxCardSpareDead;
+  expectEq(psxCardBrokenSlot(0, 300), -1, "FIO-3a: a dead spare replaces nothing");
+}
+
+// -- FIO-5, FIO-6 ----------------------------------------------------------------------------
+
+PsxFileControlBlock openOneBlockFile() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 0, kPsxCardEntryFirst, 0x2000, kPsxCardChainEnd, "DATA");
+  psxCardLoadDirectory(0);
+  PsxFileControlBlock file = makeFile(0);
+  psxCardDeviceOpen(&file, "DATA", 0x8000);
+  return file;
+}
+
+void testReadRejectsAMisalignedPosition() {
+  PsxFileControlBlock file = openOneBlockFile();
+  uint8_t buffer[128] = {};
+  file.position = 1;
+  expectEq(psxCardDeviceRead(&file, buffer, 128), -1, "FIO-5 refuses");
+  expectEq(file.error, kPsxCardErrorInvalid, "FIO-5: EINVAL for a misaligned position");
+
+  file.position = 0x2000;
+  expectEq(psxCardDeviceRead(&file, buffer, 128), -1, "FIO-5 refuses at the end");
+  expectEq(file.error, kPsxCardErrorInvalid, "FIO-5: EINVAL for starting past the end");
+}
+
+void testReadMovesWholeFrames() {
+  PsxFileControlBlock file = openOneBlockFile();
+  g_fakeCard[0][64][0] = 0xAB;
+  uint8_t buffer[256] = {};
+
+  // FIO-5: a one-byte request moves a whole frame -- and FIO-6c reports 0, because the
+  // byte count only comes back when the length was a whole number of frames.
+  expectEq(psxCardDeviceRead(&file, buffer, 1), 0, "FIO-6c: a partial length reports 0");
+  expectEq(buffer[0], 0xAB, "FIO-6 moved the frame anyway");
+  expectEq(file.position, 128, "FIO-6 advanced the position by a frame");
+
+  file.position = 0;
+  expectEq(psxCardDeviceRead(&file, buffer, 128), 128, "FIO-6c: a whole frame reports it");
+}
+
+void testReadChunksByBlock() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 0, kPsxCardEntryFirst, 0x4000, 1, "BIG");
+  putEntry(0, 1, kPsxCardEntryLast, 0, kPsxCardChainEnd, "");
+  psxCardLoadDirectory(0);
+  PsxFileControlBlock file = makeFile(0);
+  psxCardDeviceOpen(&file, "BIG", 0x8000);
+
+  static uint8_t buffer[128 * 65];
+  g_fakeCardReads = 0;
+  expectEq(psxCardDeviceRead(&file, buffer, 128 * 65), 128 * 65, "FIO-6 spans two blocks");
+  expectEq(g_fakeCardReads, 65, "FIO-6a: one request per frame");
+  expectEq(file.position, 128 * 65, "FIO-6 advanced once, at the end");
+}
+
+void testAFailedFrameIsANegatedOutcome() {
+  PsxFileControlBlock file = openOneBlockFile();
+  uint8_t buffer[128] = {};
+  g_fakeCardReadFault = kFakeCardFail;
+  // FIO-6c: the outcome index, negated. Failed is outcome 1.
+  expectEq(psxCardDeviceRead(&file, buffer, 128), -kPsxCardOutcomeFailed,
+           "FIO-6c returns the negated outcome");
+}
+
+void testWriteRetiresABadFrame() {
+  PsxFileControlBlock file = openOneBlockFile();
+  uint8_t buffer[128] = {};
+  buffer[0] = 0x5A;
+  g_fakeCardWriteFault = kFakeCardBadFrame;
+  g_fakeCardBadSector = 64;
+
+  // FIO-4: the first spare takes the data, and the list frame records the retirement.
+  const int32_t result = psxCardDeviceWrite(&file, buffer, 128);
+  expectEq(result, 128, "FIO-4: the write succeeds through a spare");
+  expectEq(static_cast<long>(psxCardBrokenList(0)[0]), 64,
+           "FIO-4: slot 0 now names frame 64");
+  expectEq(g_fakeCard[0][kPsxCardFrameSpareBase][0], 0x5A,
+           "FIO-4: the data went to the spare");
+}
+
+// -- FIO-7 -------------------------------------------------------------------------------------
+
+void testTheAsyncPathStartsOneFrame() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 0, kPsxCardEntryFirst, 0x2000, kPsxCardChainEnd, "DATA");
+  psxCardLoadDirectory(0);
+  PsxFileControlBlock file = makeFile(0);
+  psxCardDeviceOpen(&file, "DATA", 0x8000);
+  // FIO-5a: the same bit that skipped the directory read now selects asynchronous.
+  file.flags = kPsxCardTransferAsync;
+
+  static uint8_t buffer[128 * 3];
+  g_fakeCardReads = 0;
+  // The stub reports Done synchronously, so each completion starts the next frame and
+  // the whole transfer unwinds inside this one call -- three requests, not one.
+  expectEq(psxCardDeviceRead(&file, buffer, 128 * 3), 0, "FIO-7 returns 0 at once");
+  expectEq(g_fakeCardReads, 3, "FIO-7a: one request per completion");
+  expectEq(psxCardOperation(0), 0, "FIO-7a: the last completion releases the channel");
+  expectEq(file.position, 128 * 2, "FIO-7a: the position advanced per frame");
+}
+
+void testAZeroFrameAsyncRequestCompletesItself() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 0, kPsxCardEntryFirst, 0x2000, kPsxCardChainEnd, "DATA");
+  psxCardLoadDirectory(0);
+  PsxFileControlBlock file = makeFile(0);
+  psxCardDeviceOpen(&file, "DATA", 0x8000);
+  file.flags = kPsxCardTransferAsync;
+
+  uint8_t buffer[128] = {};
+  g_fakeCardReads = 0;
+  expectEq(psxCardDeviceRead(&file, buffer, 0), 0, "FIO-7c returns 0");
+  expectEq(g_fakeCardReads, 0, "FIO-7c starts nothing");
+  expectEq(file.error, 0, "FIO-7c clears the error");
+  expectEq(psxCardOperation(0), 0, "FIO-7c released the channel");
+}
+
 }  // namespace
 
 int main() {
@@ -370,6 +519,15 @@ int main() {
   testAFailedWriteRollsBack();
   testCloseRefusesABusyChannel();
   testAutoFormatIsOffAndSwaps();
+  testAFileOffsetBecomesASector();
+  testTheBrokenListRemaps();
+  testReadRejectsAMisalignedPosition();
+  testReadMovesWholeFrames();
+  testReadChunksByBlock();
+  testAFailedFrameIsANegatedOutcome();
+  testWriteRetiresABadFrame();
+  testTheAsyncPathStartsOneFrame();
+  testAZeroFrameAsyncRequestCompletesItself();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

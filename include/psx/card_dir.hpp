@@ -96,6 +96,10 @@ void psxCardResetState();
 // A0-level API and cleared when an outcome arrives.
 int32_t psxCardOperation(int32_t chan);
 
+// FIO-7b: the driver forging an outcome, which DIR-4b's waits cannot tell apart from a
+// real one. Exposed so a test can see that it happened.
+void psxSetCardFlag(int32_t outcome, int32_t value);
+
 // -- DIR-3: the frame checksum ---------------------------------------------------------
 
 uint8_t psxCardFrameChecksum(const uint8_t* frame);
@@ -127,21 +131,46 @@ int32_t psxCardAuto(int32_t flag);
 // A0(ABh). Marks the channel busy and queues an info request; 1 when it was accepted.
 int32_t psxCardInfoOperation(int32_t unit);
 
+// -- FIO-1, FIO-2, FIO-3: the data blocks ----------------------------------------------
+
+inline constexpr int32_t kPsxCardFramesPerBlock = 0x40;
+// FIO-1: block 0 is the directory's, so data block N starts here.
+inline constexpr int32_t kPsxCardFrameDataBase = 0x40;
+// FIO-3: slot i's replacement frame.
+inline constexpr int32_t kPsxCardFrameSpareBase = 0x24;
+// FIO-3a: neither can match a real sector.
+inline constexpr uint32_t kPsxCardSpareUnused = 0xFFFFFFFFu;
+inline constexpr uint32_t kPsxCardSpareDead = 0xFFFFFFFEu;
+
+// FIO-2. The absolute frame a file offset names, or -1 past the end of the chain.
+int32_t psxCardSectorOf(int32_t chan, int32_t entry, int32_t frame);
+
+// FIO-3. The replacement frame for a retired one, or -1 when it is not retired.
+int32_t psxCardBrokenSlot(int32_t chan, int32_t sector);
+
 // -- DIR-9, DIR-11, DIR-12: the device -------------------------------------------------
 
 int32_t psxCardDeviceOpen(PsxFileControlBlock* file, const char* name, uint32_t mode);
 int32_t psxCardDeviceClose(PsxFileControlBlock* file);
+// FIO-5. The byte count on success; FIO-6c's overloaded negative otherwise.
+int32_t psxCardDeviceRead(PsxFileControlBlock* file, void* buffer, int32_t length);
+int32_t psxCardDeviceWrite(PsxFileControlBlock* file, void* buffer, int32_t length);
 void psxCardDeviceDeinit();
 
 // DIR-9a: open's mode. The high half is a block count, so this is not a bit field alone.
 inline constexpr uint32_t kPsxCardOpenCreate = 0x0200;
+// FIO-5a: the same bit selects the asynchronous path on read and write. One bit, two
+// unrelated meanings, on one word.
 inline constexpr uint32_t kPsxCardOpenKeepCache = 0x8000;
+inline constexpr uint32_t kPsxCardTransferAsync = 0x8000;
 
 // DIR-9e.
 inline constexpr int32_t kPsxCardErrorNotFound = 0x02;
 inline constexpr int32_t kPsxCardErrorGeneric = 0x10;
 inline constexpr int32_t kPsxCardErrorExists = 0x11;
 inline constexpr int32_t kPsxCardErrorNoSpace = 0x1C;
+// FIO-5: EINVAL -- a misaligned position, or one at or past the end of the file.
+inline constexpr int32_t kPsxCardErrorInvalid = 0x16;
 
 // A0(97h). Registers the "bu" device.
 void psxAddMemCardDevice();

@@ -168,11 +168,21 @@ A refusal returns `0` without setting `lastError`, so the caller's negated error
 whatever the previous failure left there. Reproduced — `DIR-9e`'s "the last failure wins"
 one level down.
 
-### FIO-6c: The return value overloads `-1`
+### FIO-6c: The return value is the byte count only for a whole number of frames
 
-The byte count on success, and the **negated outcome index** otherwise: `-1` refused,
-`-2` timed out, `-3` a card not seen before. `FIO-5`'s early checks also return `-1`, so
-that value means either "busy or misaligned" or "the transport refused". Reproduced.
+The comparison is `length == done * 0x80`, against the **caller's** length and not against
+what was asked of the card. `FIO-5` rounded the length up to whole frames, so a request
+that is not a multiple of `0x80` can never match — a one-byte read moves a frame, advances
+the position by `0x80`, and returns **`0`**.
+
+Everything else returns the **negated outcome index**: `-1` refused, `-2` timed out, `-3`
+a card not seen before, `-4` a frame the card would not write that could not be
+reallocated. And `-lastError` is `0` when nothing has failed, which is where the
+zero-for-a-partial-length above comes from — the same value means "moved a frame
+successfully" and "moved nothing, and nothing went wrong".
+
+`FIO-5`'s early checks also return `-1`, so that value means either "busy or misaligned"
+or "the transport refused". All of it reproduced.
 
 ## FIO-7: The asynchronous path
 
@@ -261,7 +271,7 @@ the shared stub.
 | FIO-6 | The synchronous path, chunked by block. |
 | FIO-6a | The frame loop, one untimed wait per frame. |
 | FIO-6b | A refused request and a failed one report the same thing. |
-| FIO-6c | The return value overloads `-1`. |
+| FIO-6c | The byte count comes back only for a whole number of frames; `-1` is overloaded. |
 | FIO-7 | The asynchronous path records the request and starts one frame. |
 | FIO-7a | Each completion advances by one frame and starts the next. |
 | FIO-7b | A refused continuation makes the driver forge an outcome. |
