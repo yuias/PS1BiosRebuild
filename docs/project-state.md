@@ -13,7 +13,7 @@ is the front door for running. This is the working document.
 | Table | Implemented | Total |
 | --- | --- | --- |
 | A0 | 57 | 192 |
-| B0 | 38 | 94 |
+| B0 | 49 | 94 |
 | C0 | 19 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
@@ -83,6 +83,13 @@ is the front door for running. This is the working document.
   `ioabort` does not return. `kernelInit` arms the buffer and halts with POST `0xFD` if
   anything unwinds to it — a file table with no free block, a ring popped empty, or a
   device handed a direction it does not have.
+- **The card request queue** (`docs/spec/29-card-request-queue.md`): `InitCard`,
+  `StartCard`, `StopCard`, the three `_card_*` requests, and the state readers. Group 1
+  of four for the memory card, and inert on its own — a request records itself and sets a
+  pending bit, and the transport that acts on it is group 2. **Nothing calls `StartCard`
+  yet** (`CARD-7c`): it unmasks VBLANK and takes the acknowledge away from the timer
+  node, so until group 2's chain node acknowledges it the first frame interrupt would
+  never clear.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -386,16 +393,22 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The remaining two devices.** `A0(97h)` (memory card, `0x80`-byte blocks) and
-   `A0(96h)` (CD-ROM, `0x800`). `docs/analysis/25` records the entry points each has to
-   supply and `docs/analysis/26` the descriptor's shape; both need hardware analysis of
-   their own, as the serial console did.
+1. **The memory card, groups 2 to 4.** `docs/analysis/32-memory-card-survey.md` maps the
+   whole subsystem and splits it; group 1 is done. What is left:
 
-   The serial console (`A0(98h)`) is done, and it is the template: analyse the part,
-   put every register access behind one accessor, and let `tests/` substitute a fake so
-   the register sequences are checked somewhere. Neither of these two is emulated here
-   either — see `docs/emulator-harness.md` §5a before deciding what a self-test step can
-   do with one.
+   - **Group 2, the transport.** The three SIO0 state machines, the two callbacks
+     `InitCard` installs, and the completion events. `CARD-7c` is the first thing it has
+     to make true, and `CARD-6b` — the reference patches its own exception entry, which
+     we cannot do literally — is the design question it opens with.
+   - **Group 3, the `"bu"` file system.** `A0(97h)`, the descriptor, and open/close/
+     read/write. The first device to set `kPsxDeviceBlock` and `kPsxDeviceDirect`, so
+     `FILE-8`'s block arithmetic finally runs against something.
+   - **Group 4, the directory API.** `FILE-14`'s seven reserved entry points.
+
+   Then `A0(96h)`, the CD-ROM. The serial console is the template for all of them:
+   analyse the part, put every register access behind one accessor, and let `tests/`
+   substitute a fake. None of this hardware is emulated here — see
+   `docs/emulator-harness.md` §5a before deciding what a self-test step can do with it.
 
 2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour

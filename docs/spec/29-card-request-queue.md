@@ -41,6 +41,17 @@ The shift is arithmetic, so a **negative port is not rejected**: `-1` gives chan
 Reproduced — the reference has no lower-bound check and inventing one would change which
 calls succeed.
 
+### CARD-2b: The channel index is bounded — deviation
+
+`port >> 4` can name a channel that does not exist, and the reference indexes its state
+array with it unchecked: `port = 0x20` reads whatever kernel data follows the second
+channel's byte and treats it as a state byte.
+
+Bounded here, and the request refused. `HEAP-0`: reading past an array is undefined
+behaviour rather than an observable result, and refusing is what the reference does
+whenever that byte happens not to have `0x01` set. `FILE-4d` is the same call — the
+reference overruns a stack frame there and ours does not.
+
 ## CARD-3: The per-channel state
 
 | Field | Contents |
@@ -260,6 +271,7 @@ it. Two things are not:
 | CARD-1 | Eleven `B0` slots, one of them a pad function `StartCard` needs. |
 | CARD-2 | Two channels, marked usable without asking the hardware. |
 | CARD-2a | `port >> 4` is arithmetic; a negative port is not rejected. |
+| CARD-2b | The channel index is bounded, where the reference's is not. Deviation. |
 | CARD-3 | The per-channel state block. |
 | CARD-3a | The state byte's four values. |
 | CARD-3b | One request per channel; a busy channel refuses. |

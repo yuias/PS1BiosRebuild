@@ -117,12 +117,23 @@ kB0Table:
     .word psxAddDevice                  /* B0(47h) */
     .word psxRemoveDevice               /* B0(48h) */
     .word psxPrintInstalledDevices      /* B0(49h) */
-    Unimplemented 0x0A                  /* B0(4Ah)-B0(53h) */
+    .word psxInitCard                   /* B0(4Ah) */
+    .word psxStartCard                  /* B0(4Bh) */
+    .word psxStopCard                   /* B0(4Ch) */
+    .word psxCardInfo                   /* B0(4Dh) */
+    .word psxCardWrite                  /* B0(4Eh) */
+    .word psxCardRead                   /* B0(4Fh) */
+    .word psxNewCard                    /* B0(50h) */
+    Unimplemented 0x03                  /* B0(51h)-B0(53h) */
     .word psxGetErrno                   /* B0(54h) */
     .word psxGetError                   /* B0(55h) */
     .word getC0TableAddr                /* B0(56h) */
     .word getB0TableAddr                /* B0(57h) */
-    Unimplemented 0x06                  /* B0(58h)-B0(5Dh) */
+    .word psxCardPort                   /* B0(58h) */
+    Unimplemented 0x02                  /* B0(59h)-B0(5Ah) */
+    .word psxChangeClearPad             /* B0(5Bh) */
+    .word psxCardState                  /* B0(5Ch) */
+    .word psxCardWait                   /* B0(5Dh) */
 
     .set kB0TableEntries, (. - kB0Table) / 4
     .ifne kB0TableEntries - PSX_B0_COUNT

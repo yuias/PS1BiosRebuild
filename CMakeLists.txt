@@ -61,6 +61,7 @@ add_executable(bios.elf
     src/kernel/table_publish.cpp
     src/kernel/file_shim.cpp
     src/kernel/console_shim.cpp
+    src/kernel/card_shim.cpp
     src/kernel/printf_thunk.S
     src/kernel/kernel_init.cpp
     src/kernel/self_test.cpp
@@ -82,6 +83,7 @@ add_executable(bios.elf
     src/lib/file.cpp
     src/lib/console.cpp
     src/lib/console_ring.cpp
+    src/lib/card.cpp
     src/lib/stdio.cpp
     src/lib/setjmp.S)
 

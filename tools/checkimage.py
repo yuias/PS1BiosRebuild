@@ -146,6 +146,18 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     # the stub: each dispatches through a device entry point that is not established yet.
     0x54: ("psxGetErrno", "FD-1"),
     0x55: ("psxGetError", "FD-1"),
+    # docs/spec/29-card-request-queue.md, CARD-1.
+    0x4A: ("psxInitCard", "CARD-1"),
+    0x4B: ("psxStartCard", "CARD-1"),
+    0x4C: ("psxStopCard", "CARD-1"),
+    0x4D: ("psxCardInfo", "CARD-1"),
+    0x4E: ("psxCardWrite", "CARD-1"),
+    0x4F: ("psxCardRead", "CARD-1"),
+    0x50: ("psxNewCard", "CARD-1"),
+    0x58: ("psxCardPort", "CARD-1"),
+    0x5B: ("psxChangeClearPad", "CARD-1"),
+    0x5C: ("psxCardState", "CARD-1"),
+    0x5D: ("psxCardWait", "CARD-1"),
     # docs/spec/22-file-functions.md, FILE-1. B0(38h) exit is not in the group.
     0x32: ("psxOpen", "FILE-1"),
     0x33: ("psxLseek", "FILE-1"),
@@ -629,8 +641,8 @@ def checkJumpRegions(rom: Rom, functions: list[tuple[str, int, int]]) -> None:
                   f"cross between ROM and the kernel; see SYS-11b.")
 
 
-def checkWaitEventSpins(rom: Rom) -> None:
-    """WAIT-3a: every loop in psxWaitEvent must contain a load.
+def checkSpinsContainLoads(rom: Rom, name: str, requirement: str) -> None:
+    """WAIT-3a, CARD-5b: every loop in a spin must contain a load.
 
     The spin is ended only by an interrupt writing the descriptor's status, so nothing in
     tests/ can reach it -- the same position setjmp and the exception entry are in, and
@@ -639,10 +651,10 @@ def checkWaitEventSpins(rom: Rom) -> None:
     A hoisted status read is the failure this exists for, and it leaves a loop body with
     no memory access in it at all, which is mechanical to spot.
     """
-    addr = rom.symbols.get("psxWaitEvent")
-    size = rom.symbols_size.get("psxWaitEvent")
+    addr = rom.symbols.get(name)
+    size = rom.symbols_size.get(name)
     if addr is None or not size:
-        check(False, "WAIT-3a", "psxWaitEvent is missing or has no size information")
+        check(False, requirement, f"{name} is missing or has no size information")
         return
 
     words = [rom.kernelWord(addr + off) for off in range(0, size, 4)]
@@ -665,11 +677,11 @@ def checkWaitEventSpins(rom: Rom) -> None:
         loops += 1
         # The delay slot executes as part of the loop, so it counts as body.
         body = words[target:index + 2]
-        check(any((w >> 26) in LOADS for w in body), "WAIT-3a",
-              f"psxWaitEvent loops at +{target * 4:#x} with no load in the body -- "
+        check(any((w >> 26) in LOADS for w in body), requirement,
+              f"{name} loops at +{target * 4:#x} with no load in the body -- "
               f"the status read has been hoisted and the spin cannot terminate")
 
-    check(loops > 0, "WAIT-3a", "psxWaitEvent contains no loop at all")
+    check(loops > 0, requirement, f"{name} contains no loop at all")
 
 
 def checkFlushCacheIsUncached(rom: Rom) -> None:
@@ -700,7 +712,8 @@ def main() -> int:
     checkSetjmpLayout(rom)
     checkExceptionEntry(rom)
     checkJumpRegions(rom, functions)
-    checkWaitEventSpins(rom)
+    checkSpinsContainLoads(rom, "psxWaitEvent", "WAIT-3a")
+    checkSpinsContainLoads(rom, "psxCardWait", "CARD-5b")
     checkFlushCacheIsUncached(rom)
 
     if failures:
