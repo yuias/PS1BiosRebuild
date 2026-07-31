@@ -12,9 +12,9 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 57 | 192 |
+| A0 | 65 | 192 |
 | B0 | 49 | 94 |
-| C0 | 19 | 30 |
+| C0 | 21 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
 
@@ -102,6 +102,13 @@ is the front door for running. This is the working document.
   The memory card is now complete as far as the transport goes: a request queued through
   `_card_read` is scheduled, driven byte by byte and reported. The self-test drives one
   end to end on a CPU (`PROTO-11`).
+- **The memory card's directory** (`docs/spec/33-card-directory.md`): the `"bu"` device,
+  its `open`, `close` and `deinit`, the two directory transfers, the name lookup and the
+  five A0 slots the whole thing is built on. A filename now resolves to a memory card:
+  `open("bu00:NAME", mode)` reads the header, reuses or reloads a fifteen-entry cache,
+  and either finds a file or claims blocks for one and writes the directory back. The
+  self-test drives it to the point the emulator allows -- the request is queued and the
+  watchdog ends the wait (`DIR-14`).
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -113,9 +120,13 @@ is the front door for running. This is the working document.
 - **Drivers for most of the non-timer sources.** `C0(0Ch)` reports CD-ROM, DMA, GPU, SPU
   and the rest as events, and nothing configures that hardware. The controller port
   (`I_STAT` bit 7) is the exception: the memory card transport claims it and drives it.
-- **The `"bu"` file system and the CD-ROM (`A0(96h)`).** The card's transport is done and
-  its file system is not, so `A0(97h)` is still unpublished and `open("bu00:")` still
-  resolves to nothing. The CD-ROM is untouched.
+- **The card's `read` and `write`, and its directory API.** `A0(97h)` is published and
+  `open("bu00:")` resolves, but the device's `read`, `write` and the seven entry points at
+  `+0x2C` are still the shared stub -- groups 3b and 4. The CD-ROM (`A0(96h)`) is
+  untouched.
+- **The asynchronous A0-level card API.** `A0(ACh)`, `A0(AFh)` and the seven operation
+  codes their completions dispatch on (`DIR-4f`). Only the info request group 3a raises is
+  implemented.
 - **Any of it against real hardware.** Nothing this project drives — the DUART, the
   controller port — is emulated here, so every device's register sequence is verified
   against a fake in `tests/` and by nothing else.
@@ -154,6 +165,7 @@ implementation and tests.
 | `HEAP-0` | Reproduce defects whose effect is an **observable result**; do not reproduce defects whose effect is **undefined behaviour**. Stated in `docs/spec/06-heap-and-random.md` and used everywhere since. |
 | `JMP-6`, `EXC-9`, `WAIT-3a` | What `tests/` cannot reach, `checkimage.py` decodes out of the built image instead — register save offsets, `rfe` placement, `jmp_buf` layout, and that `WaitEvent`'s spin still contains a load. |
 | `DEV-2a`, `FD-2b` | A table's own users are the wrong place to learn who advertises it. Both requirements claimed their table had no low-memory pointer, having read only the functions that consume it; `C0(12h)` publishes both. Read the initialiser too. |
+| `DIR-4a`, `FILE-2a` | The same again, twice more, and both were load-bearing. `PROTO-8` called five A0 slots "read by nothing" having read only the driver that calls them; they are the card file system's completion flags. `FILE-2a` called `open`'s third argument a leftover register; it is `mode`, and the memory card reads a block count out of it. **"Nothing reads it" is a claim about code that does not exist yet.** |
 | `ABORT-3` | **A `jr $ra` is not evidence that a function returns.** `ioabort`'s was believed for three groups running, and the call before it turned out to be a `longjmp`. Read what a function calls, not only how it ends — the same failure as `DEV-2a`, one level down. |
 | `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8`, `DLV-7`, `RCNT-10` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
 
@@ -344,6 +356,16 @@ Do not "fix" these; the tests assert them.
   resumes without advancing `EPC` past it, so the instruction is retried and preempted
   forever. Found by adding a self-test step after one that left a `0x100`-target timer
   running (`SELF-6`).
+- A memory card **filename is a pattern**: `'?'` in it matches any character, and the
+  device's `open` passes the caller's name straight through as one. There is no way to
+  ask for a literal name.
+- A memory card **file's size comes out of `open`'s `mode`** -- the high sixteen bits are
+  a block count. `mode` is not only bits.
+- **Merely opening a file on a memory card writes to it.** The directory load sends the
+  header's own bytes back to frame `0x3F`, unstamped, and ignores whether it worked.
+- A directory load whose transfers fail leaves the cache **zeroed rather than freed**, and
+  a zeroed entry is not a free one -- so the next create reports "not enough free blocks"
+  on a card that is not there.
 - The memory card driver is a **VBLANK client**: it takes the frame interrupt's
   acknowledge away from the timer node so that its own node can service one channel per
   frame. A transfer that has not finished by the next frame is abandoned, and that one
@@ -425,19 +447,18 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The memory card, groups 3 and 4.** `docs/analysis/32-memory-card-survey.md` maps the
-   whole subsystem and splits it; the transport (groups 1, 2a, 2b, 2c) is done. What is
-   left:
+1. **The memory card, groups 3b and 4.** `docs/analysis/32-memory-card-survey.md` maps the
+   whole subsystem and splits it; the transport (groups 1, 2a, 2b, 2c) and the directory
+   (group 3a) are done. What is left:
 
-   - **Group 3a, the directory and `open`.** Analysed (`docs/analysis/38`) and not yet
-     specified: the on-card directory format — 15 entries of `0x20` bytes, 8 KiB blocks,
-     a chain through each entry's `+0x08` — plus `open`'s create path, `close` and
-     `deinit`. The open-an-existing-file path and the two directory transfers are still
-     unread.
    - **Group 3b, `read` and `write`.** `0xBFC09D3C` and `0xBFC0A080`. The first device to
      set `kPsxDeviceBlock` and `kPsxDeviceDirect`, so `FILE-8`'s block arithmetic finally
      runs against something.
-   - **Group 4, the directory API.** `FILE-14`'s seven reserved entry points.
+   - **Group 4, the directory API.** `FILE-14`'s seven reserved entry points, plus
+     `0xBFC0B170`, format, which `DIR-5c` can already reach.
+   - **The asynchronous A0-level card API**, which group 3a met at one point and deferred
+     (`DIR-4f`): `A0(ACh)`, `A0(AFh)`, and the eight operation codes the five completion
+     slots dispatch on. Only code `1` is implemented.
 
    Then `A0(96h)`, the CD-ROM. The serial console is the template for all of them:
    analyse the part, put every register access behind one accessor, and let `tests/`
@@ -482,7 +503,8 @@ Each is recorded at its site too.
   the event group is now read, and none addresses either word (`DLV-6`). Why the
   descriptor is `0x1C` bytes rather than `0x14` is unestablished.
 - Event class `0xF0000010`'s name.
-- File control block word `+0x24`. `+0x20` is closed — it is the file's size in bytes,
+- ~~File control block word `+0x24`.~~ Closed: it is the file's directory entry index,
+  written by the memory card's `open` (`DIR-9d`). `+0x20` is closed — it is the file's size in bytes,
   written by the memory card's `open` (`docs/analysis/38`). `+0x04` is closed twice over: it is the
   unit number the filename's device prefix carried, and `SIO-5a` is the first thing to
   read it back.
@@ -497,12 +519,12 @@ Each is recorded at its site too.
   "Character device" is the obvious guess and stays one; nothing reads it.
 - `A0(A1h)`, the system error the reference's boot ends in after an `ioabort` unwinds to
   it. Named by convention, not read. (`A0(B2h)` itself is closed: it is a `longjmp`.)
-- What `open`'s `mode` bit `0x01` means. The **high sixteen bits are a block count** on
-  the memory card, and `0x0200` and `0x8000` are its create and skip-the-directory-read
-  bits (`docs/analysis/38`) — so `mode` is not only bits.
 - What `open`'s `mode` bit `0x01` means. Bit `0x02` is closed — the serial console's
   `write` requires it (`SIO-7c`) — and bit `0x04` is its non-blocking flag (`SIO-7b`).
-  Nothing anywhere tests `0x01`, which is what `stdin` is opened with.
+  Nothing anywhere tests `0x01`, which is what `stdin` is opened with. The **high sixteen
+  bits are a block count** on the memory card, and `0x0200` and `0x8000` are its create
+  and skip-the-directory-read bits (`DIR-9`), so `mode` is not only bits — but `0x01`
+  itself is untouched by any of that. (One entry, not the two this list carried.)
 - `ctype` flag bit `0x80`. `putchar` tests it and no table entry sets it, so it is inert
   wherever it is read.
 - `0xBFC02CC0` and `0xBFC03494`, taken to be `memchr` and `strlen` from `printf`'s use of
