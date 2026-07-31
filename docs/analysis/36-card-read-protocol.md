@@ -176,8 +176,23 @@ Three options, none of them free:
    simpler than either, and it holds the CPU inside an interrupt handler for the length of
    a sector.
 
-Recorded here rather than decided, because the choice changes what the group's
-implementation touches.
+**Decided: option 1.** The payload becomes steps, and the exception entry is not touched.
+It keeps the reference's one-interrupt-per-byte structure, it is self-contained, and the
+only difference is that each byte costs a chain walk rather than a handful of
+instructions — which a one-frame watchdog (`SCHED-4a`) has room for.
+
+Option 2 is **kept open on purpose**, and this is what it would need:
+
+- `XFER-1b`'s flag already exists, is cleared where the reference clears it, and is never
+  set. Setting it is what hands a transfer to a fast path.
+- `src/kernel/exception_entry.S` would gain one indirect call before the chain walk,
+  through a kernel variable that is null by default — a structural hook rather than the
+  reference's rewritten instructions. `CARD-6b` is the requirement that says why the
+  rewrite itself is not reproducible here.
+- The payload steps would move behind it unchanged; they are the same loop either way.
+
+The reason to reach for it is latency, and the way to know is to measure a real card. Until
+then option 1 is the smaller change and the one that can be undone.
 
 ## What this leaves
 
