@@ -73,14 +73,14 @@ The channel flips every frame whether or not either has work. A request queued o
 channel that has just been serviced therefore waits a full frame before it begins, and
 `CARD-4a`'s "accepted, not done" is the reason a caller cannot tell.
 
-### SCHED-3b: Starting a transfer is deferred
+### SCHED-3b: Starting a transfer is deferred — since answered
 
-Registering the SIO chain node, preparing the context and kicking the port are all group
-2b, and the node's handler does not exist yet. This group notices the pending request and
-does nothing with it.
+This deferred registering the transfer node, preparing the context and kicking the port to
+group 2b, leaving a noticed request queued and nothing in flight.
 
-That is inert rather than dangerous: nothing sets the in-flight flag, so `SCHED-4` never
-fires either, and the request simply stays queued. It is the same shape as `CARD-6a`.
+**Answered by `XFER-2`.** The scheduler now registers the node, clears the step and the
+suppression flag, marks the transfer in flight and runs the first step immediately.
+`XFER-2c` is what makes that complete without the state machines.
 
 ## SCHED-4: The watchdog
 
@@ -136,11 +136,11 @@ direct calls (`SYS-11` does not apply within a region).
 ### SCHED-5a: The self-test still does not start the card
 
 `CARD-7c` is answered — the node now acknowledges VBLANK, so `StartCard` no longer wedges
-the machine. But `SCHED-3b` means a started card does nothing, and a self-test step that
-proved that would be proving the absence of group 2b.
+the machine — and `XFER-8a` records that a step is now possible at all.
 
-The step to write is the one that starts the card, queues a request and watches it
-complete, and that belongs to the group that can make it complete.
+It is still not written. `StartCard` leaves VBLANK unmasked and the card node registered,
+which changes what every self-test step after it runs under, and the step worth writing is
+one that observes a transfer *succeed*. That belongs to group 2c.
 
 ## Requirements summary
 

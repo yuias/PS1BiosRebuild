@@ -309,16 +309,20 @@ void testTheChannelAlternates() {
   expectEq(psxCardServicedChannel(), 0, "SCHED-3: then 0 again");
 }
 
-void testAnIdleChannelIsLeftAlone() {
+void testAnIdleChannelWaitsItsTurn() {
   reset();
   psxCardRead(0x00, 5, g_buffer);
   // SCHED-3a: channel 1 is serviced first, so the request on channel 0 waits a frame.
   psxCardTick();
   expectEq(psxCardChannel(0)->state, kPsxCardReadPending, "SCHED-3a: still queued");
+  expectEq(psxCardInFlight(), 0, "SCHED-3a: and nothing has started");
+
   psxCardTick();
-  // SCHED-3b: and then noticed and left alone, because starting it is group 2b.
-  expectEq(psxCardChannel(0)->state, kPsxCardReadPending, "SCHED-3b: still queued");
-  expectEq(psxCardInFlight(), 0, "SCHED-3b: and nothing is in flight");
+  // XFER-2c: and is then started, run and reported -- as a failure, because group 2c's
+  // machines do not exist. What matters here is that it was picked up at all.
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent | kPsxCardTransferFailed,
+           "XFER-2c: started, stopped and reported");
+  expectEq(psxCardInFlight(), 0, "XFER-2c: and no longer in flight");
 }
 
 // -- SCHED-4: the watchdog ------------------------------------------------------
@@ -376,6 +380,101 @@ void testTheErrorFlagSurvivesUntilTheNextRequest() {
   expectEq(psxCardState(chan), kPsxCardReadPending, "SCHED-4b: assigned over");
 }
 
+// -- XFER-1, XFER-2: the transfer node ------------------------------------------
+
+void testXferVerifier() {
+  reset();
+  g_cardIrqMask = 0;
+  g_cardIrqStat = 0;
+  expectEq(psxCardXferVerifier(), 0, "XFER-1a: neither");
+  g_cardIrqStat = kPsxCardIrqPort;
+  expectEq(psxCardXferVerifier(), 0, "XFER-1a: pending but masked");
+  g_cardIrqMask = kPsxCardIrqPort;
+  expectEq(psxCardXferVerifier(), 1, "XFER-1a: pending and unmasked");
+  // XFER-1a: bit 7, not VBLANK's bit 0.
+  g_cardIrqStat = kPsxCardIrqVblank;
+  g_cardIrqMask = kPsxCardIrqVblank;
+  expectEq(psxCardXferVerifier(), 0, "XFER-1a: VBLANK is the other node's");
+}
+
+void testInitInstallsBothNodes() {
+  reset();
+  expect(psxCardXferNode()->verifier == psxCardXferVerifier, "XFER-1: the verifier");
+  expect(psxCardXferNode()->handler == psxCardXferHandler, "XFER-1: the handler");
+  expect(psxCardXferNode() != psxCardNode(), "XFER-1: and it is a second node");
+}
+
+// The whole pipeline: queue, schedule, start, run, report.
+void testARequestRunsEndToEnd() {
+  reset();
+  psxStartCard();
+  const int32_t handle = psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass), 0x8000,
+                                      kPsxEventModeNoCallback, 0);
+  psxEnableEvent(handle);
+
+  expectEq(psxCardRead(0x00, 5, g_buffer), 1, "CARD-4: queued");
+  psxCardTick();                                  // channel 1: nothing
+  g_cardPortWriteCount = 0;
+  psxCardTick();                                  // channel 0: started and run
+
+  // XFER-2c: an absent machine answers Stop, so this takes XFER-5.
+  expectEq(psxTestEvent(handle), 1, "XFER-5: the failure event was delivered");
+  expectEq(psxCardChannel(0)->state, kPsxCardPresent | kPsxCardTransferFailed,
+           "XFER-7a: present | transfer failed");
+  expectEq(psxCardPort(), 0x00, "XFER-5: and B0(58h) names the channel");
+  expectEq(psxCardStep(), 0, "XFER-5: the step is reset");
+  expectEq(psxCardInFlight(), 0, "XFER-5: nothing in flight");
+  // XFER-5: the node is unregistered and the interrupt masked again.
+  expect(g_testChains[1] == nullptr, "XFER-5: the transfer node is gone");
+  expectEq(g_cardIrqMask & kPsxCardIrqPort, 0, "XFER-5: IRQ 7 masked");
+  psxCloseEvent(handle);
+
+  // XFER-2b: the first thing the handler did was or 0x12 into the control register, and
+  // the last was clear it.
+  expect(g_cardPortWriteCount >= 2, "XFER-2b: the port was driven");
+  expectEq(g_cardPortWrites[0].value, 0x12, "XFER-2b: 0x12 or-ed in for channel 0");
+  expectEq(g_cardPortWrites[g_cardPortWriteCount - 1].value, 0,
+           "XFER-5: and cleared on the way out");
+}
+
+void testTheConnectorBitFollowsTheChannel() {
+  reset();
+  psxStartCard();
+  psxCardRead(0x10, 5, g_buffer);        // channel 1
+  g_cardPortWriteCount = 0;
+  psxCardTick();                          // channel 1 is serviced first
+  expectEq(psxCardConnectorBit(), 0x2000, "XFER-2: the second connector");
+  expectEq(g_cardPortWrites[0].value, 0x2012, "XFER-2b: 0x2000 | 0x12");
+}
+
+void testTheSuppressionFlag() {
+  reset();
+  psxStartCard();
+  const int32_t handle = psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass), 0x8000,
+                                      kPsxEventModeNoCallback, 0);
+  psxEnableEvent(handle);
+  psxCardRead(0x00, 5, g_buffer);
+  psxCardTick();                         // channel 1
+  psxCardTick();                         // channel 0: started, run and reported
+
+  // Queue another and drive the node directly, which is the only way to reach XFER-6
+  // without a machine: the scheduler clears the flag when it starts a transfer, so a
+  // machine sets it from inside a step and this stands in for that.
+  psxCardRead(0x00, 6, g_buffer);
+  // Clear what the first transfer reported, so what is checked below is this one.
+  psxUnDeliverEvent(static_cast<int32_t>(kPsxCardEventClass), 0x8000);
+  psxSetCardReportSuppressed(1);
+  psxCardXferHandler(0);
+
+  expectEq(psxTestEvent(handle), 0, "XFER-6: no failure event");
+  expectEq(psxCardChannel(0)->state, kPsxCardReadPending,
+           "XFER-6: and the state byte is left alone");
+  // XFER-5: but everything else still happened.
+  expectEq(psxCardInFlight(), 0, "XFER-6: the transfer still ended");
+  expectEq(psxCardReportSuppressed(), 0, "XFER-6: and the flag is cleared");
+  psxCloseEvent(handle);
+}
+
 }  // namespace
 
 int main() {
@@ -399,9 +498,14 @@ int main() {
   testTheTickOnlyRunsWhileStarted();
   testEveryEventIsUndeliveredEachFrame();
   testTheChannelAlternates();
-  testAnIdleChannelIsLeftAlone();
+  testAnIdleChannelWaitsItsTurn();
   testTheWatchdog();
   testTheErrorFlagSurvivesUntilTheNextRequest();
+  testXferVerifier();
+  testInitInstallsBothNodes();
+  testARequestRunsEndToEnd();
+  testTheConnectorBitFollowsTheChannel();
+  testTheSuppressionFlag();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

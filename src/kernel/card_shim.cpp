@@ -51,10 +51,13 @@ void psxCardAcknowledgeIrq(uint32_t bit) {
 
 void psxCardMaskIrq(uint32_t bit) { *irqRegister(PSX_IRQ_MASK_OFF) &= ~bit; }
 
+void psxCardIrqUnmask(uint32_t bit) { *irqRegister(PSX_IRQ_MASK_OFF) |= bit; }
+
 // SCHED-4d: the controller port. Halfword registers, like the root counters' (RCNT-2).
 void psxCardWritePortControl(uint16_t value) { *portRegister(0x0A) = value; }
 void psxCardWritePortBaud(uint16_t value) { *portRegister(0x0E) = value; }
 void psxCardWritePortMode(uint16_t value) { *portRegister(0x08) = value; }
+uint16_t psxCardReadPortControl() { return *portRegister(0x0A); }
 
 void psxCardEnterCriticalSection() { criticalSection(1); }
 

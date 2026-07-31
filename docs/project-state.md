@@ -90,8 +90,14 @@ is the front door for running. This is the working document.
   VBLANK chain node. It acknowledges the frame interrupt — which is what `StartCard`'s
   `ChangeClearRCnt(3, 0)` takes away from the timer node — undelivers all five card
   events every frame, alternates the serviced channel, and abandons a transfer that has
-  not finished within one frame. **Starting a transfer is still deferred** (`SCHED-3b`),
-  so a started card notices a pending request and does nothing with it.
+  not finished within one frame.
+- **The card transfer driver** (`docs/spec/31-card-transfer-driver.md`): the second chain
+  node, on the controller port's interrupt. It runs one protocol step per interrupt and
+  turns the step's answer into "keep going", "done" or "stop" — releasing the port,
+  reporting through one of five events, and leaving a cause of death in the channel's
+  state byte. **The three protocol state machines are group 2c** (`XFER-2c`); until they
+  exist a machine answers "stop", so a request runs the whole pipeline and is reported as
+  a failure.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -405,11 +411,12 @@ Four layers, none of which is complete:
 1. **The memory card, groups 2 to 4.** `docs/analysis/32-memory-card-survey.md` maps the
    whole subsystem and splits it; group 1 is done. What is left:
 
-   - **Group 2b, the transport.** The three SIO0 state machines, the two callbacks
-     `InitCard` installs, the SIO chain node on priority 1, and four of the five event
-     specs. `SCHED-3b` is the hole it fills. `CARD-6b` — the reference patches its own
-     exception entry, which we cannot do literally — is the design question it opens
-     with.
+   - **Group 2c, the protocol.** The three state machines — read (13 steps), write and
+     info — and the event spec `0x0200` none of them has been seen to deliver yet.
+     `XFER-2c` is the hole they fill, and `CARD-6b`/`XFER-1b` — the reference patches a
+     faster path into its own exception entry, which we cannot do literally — is the
+     design question they open with. `XFER-8a` describes the self-test step that becomes
+     writable with them.
    - **Group 3, the `"bu"` file system.** `A0(97h)`, the descriptor, and open/close/
      read/write. The first device to set `kPsxDeviceBlock` and `kPsxDeviceDirect`, so
      `FILE-8`'s block arithmetic finally runs against something.

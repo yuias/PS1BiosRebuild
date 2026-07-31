@@ -40,6 +40,9 @@ enum PsxCardStateBit : uint8_t {
   // SCHED-4b: a fifth value, and only the watchdog produces it. A timed-out channel goes
   // back to Present | Error, so it is usable again and flagged.
   kPsxCardError = 0x10,
+  // XFER-7a: the other cause of death -- the transfer itself failed rather than timing
+  // out. Both leave Present set, so the channel is usable either way.
+  kPsxCardTransferFailed = 0x20,
 };
 
 // SCHED-2a. Four of the five specs are group 2b's; only the timeout is delivered here.
@@ -99,6 +102,30 @@ int32_t psxCardWait(int32_t chan);
 int32_t psxCardVerifier();
 void psxCardHandler(int32_t);
 
+// XFER-1: the transfer node's two halves, on chain priority 1. Registered by the
+// scheduler for the duration of one transfer.
+int32_t psxCardXferVerifier();
+void psxCardXferHandler(int32_t);
+PsxExcNode* psxCardXferNode();
+
+// XFER-2c: what a machine answers. Group 2c supplies the machines; until then every
+// request's machine is absent, which answers Stop and completes the pipeline as a
+// failure.
+enum PsxCardStepResult : int32_t {
+  kPsxCardStepMore = 0,
+  kPsxCardStepDone = 1,
+  kPsxCardStepStop = -1,
+};
+
+// XFER-6: set by a machine that has already delivered an event of its own, so the driver
+// does not overwrite it with a completion report.
+int32_t psxCardReportSuppressed();
+void psxSetCardReportSuppressed(int32_t value);
+
+// XFER-2: the connector bit for the step in progress, which a machine reads rather than
+// working out which channel it is on.
+int32_t psxCardConnectorBit();
+
 // SCHED-2: what the handler runs while the card is started. Exposed so a test can drive
 // a frame without an interrupt.
 void psxCardTick();
@@ -135,9 +162,12 @@ uint32_t psxCardIrqMask();
 // I_STAT = ~bit, which clears that source and preserves every other (IRQ-6).
 void psxCardAcknowledgeIrq(uint32_t bit);
 void psxCardMaskIrq(uint32_t bit);
+void psxCardIrqUnmask(uint32_t bit);
 void psxCardWritePortControl(uint16_t value);
 void psxCardWritePortBaud(uint16_t value);
 void psxCardWritePortMode(uint16_t value);
+// XFER-2b: read-modify-write, so the accessor has to read as well.
+uint16_t psxCardReadPortControl();
 
 // SCHED-1a, SCHED-4: the two I_STAT bits this group touches. Bit 7 is the
 // controller/memory-card line, which is the transport's, not the serial port's.

@@ -7,6 +7,7 @@
 
 uint32_t g_cardIrqMask = 0;
 uint32_t g_cardIrqStat = 0;
+uint16_t g_cardPortControl = 0;
 CardPortWrite g_cardPortWrites[kMaxPortWrites];
 uint32_t g_cardPortWriteCount = 0;
 uint32_t g_cardCriticalDepth = 0;
@@ -25,6 +26,7 @@ void recordPortWrite(uint32_t reg, uint16_t value) {
 
 void resetTestCard() {
   g_cardIrqStat = 0;
+  g_cardPortControl = 0;
   g_cardPortWriteCount = 0;
   g_cardIrqMask = 0;
   g_cardCriticalDepth = 0;
@@ -51,7 +53,14 @@ void psxCardAcknowledgeIrq(uint32_t bit) { g_cardIrqStat &= ~bit; }
 
 void psxCardMaskIrq(uint32_t bit) { g_cardIrqMask &= ~bit; }
 
-void psxCardWritePortControl(uint16_t value) { recordPortWrite(0x0A, value); }
+void psxCardIrqUnmask(uint32_t bit) { g_cardIrqMask |= bit; }
+
+void psxCardWritePortControl(uint16_t value) {
+  g_cardPortControl = value;
+  recordPortWrite(0x0A, value);
+}
+
+uint16_t psxCardReadPortControl() { return g_cardPortControl; }
 void psxCardWritePortBaud(uint16_t value) { recordPortWrite(0x0E, value); }
 void psxCardWritePortMode(uint16_t value) { recordPortWrite(0x08, value); }
 

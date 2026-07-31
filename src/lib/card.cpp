@@ -15,6 +15,8 @@ namespace {
 
 PsxCardChannel g_channels[kPsxCardChannels];
 PsxExcNode g_node;
+// XFER-1: the transfer node, on priority 1.
+PsxExcNode g_xferNode;
 
 // The transport's, cleared here and read there (CARD-6a).
 int32_t g_step;
@@ -24,6 +26,12 @@ int32_t g_requestScalar;
 
 int32_t g_running;
 int32_t g_inFlight;
+// XFER-1b: cleared per transfer and never set -- our fast path does not exist (CARD-6b).
+int32_t g_fastPathHandled;
+// XFER-6.
+int32_t g_reportSuppressed;
+// XFER-2.
+int32_t g_connectorBit;
 int32_t g_newCard;
 int32_t g_pad;
 int32_t g_initFlag;
@@ -71,6 +79,19 @@ int32_t queue(int32_t port, int32_t sector, void* buffer, PsxCardMachine machine
   return 1;
 }
 
+// XFER-2c: group 2c's machines. Until they exist every request's machine is absent,
+// which answers Stop -- so a request runs end to end and is reported as a failure.
+int32_t runStep(PsxCardMachine machine) {
+  switch (machine) {
+    case kPsxCardMachineRead:
+    case kPsxCardMachineWrite:
+    case kPsxCardMachineInfo:
+    case kPsxCardMachineNone:
+    default:
+      return kPsxCardStepStop;
+  }
+}
+
 // SCHED-3: alternate every frame, then look at that one channel only.
 void schedule() {
   g_servicedChannel = 1 - g_servicedChannel;
@@ -79,9 +100,17 @@ void schedule() {
   if ((channel.state & kPsxCardPresent) != 0) {
     return;
   }
-  // SCHED-3b: registering the SIO node, preparing the context and kicking the port are
-  // group 2b. Inert rather than dangerous -- nothing sets the in-flight flag, so the
-  // watchdog never fires either and the request just stays queued.
+
+  // XFER-1b: the fast path's flag, cleared where the reference clears it. Group 2c's
+  // context goes here too.
+  g_fastPathHandled = 0;
+  psxSysDeqIntRP(1, &g_xferNode);
+  psxSysEnqIntRP(1, &g_xferNode);
+  g_step = 0;
+  g_reportSuppressed = 0;
+  g_inFlight = 1;
+  // The first step runs immediately rather than waiting for an interrupt.
+  psxCardXferHandler(0);
 }
 
 // SCHED-4: the previous frame's transfer did not finish.
@@ -189,6 +218,25 @@ void psxCardHandler(int32_t) {
   // thread instead; this one deliberately gets out of the way.
 }
 
+// XFER-4, XFER-5: the shared tail. `state` and `spec` are what the outcome reports.
+void finish(uint8_t state, int32_t spec) {
+  if (g_reportSuppressed != 0) {
+    return;
+  }
+  g_newCard = 0;
+  g_channels[g_servicedChannel].state = state;
+  g_reportChannel = g_servicedChannel;
+  // XFER-7b: A0(A7h) and A0(A8h) go here, and stay deferred -- both are unread, so the
+  // slots keep the unimplemented stub.
+  psxDeliverEvent(kPsxCardEventClass, spec);
+}
+
+void releasePort() {
+  psxSysDeqIntRP(1, &g_xferNode);
+  psxCardAcknowledgeIrq(kPsxCardIrqPort);
+  psxCardMaskIrq(kPsxCardIrqPort);
+}
+
 void psxCardTick() {
   // SCHED-2b: all five, every frame. DLV-2 is why -- a descriptor still marked delivered
   // would swallow the next one, so a reader has exactly one frame to notice.
@@ -203,6 +251,63 @@ void psxCardTick() {
   }
 }
 
+// -- XFER-1, XFER-2: the transfer node ------------------------------------------------
+
+PsxExcNode* psxCardXferNode() { return &g_xferNode; }
+int32_t psxCardReportSuppressed() { return g_reportSuppressed; }
+void psxSetCardReportSuppressed(int32_t value) { g_reportSuppressed = value; }
+int32_t psxCardConnectorBit() { return g_connectorBit; }
+
+int32_t psxCardXferVerifier() {
+  // XFER-1a: bit 7, the controller port's.
+  if ((psxCardIrqMask() & kPsxCardIrqPort) == 0) {
+    return 0;
+  }
+  if ((psxCardIrqStat() & kPsxCardIrqPort) == 0) {
+    return 0;
+  }
+  // XFER-1b: unreachable here, and kept so group 2c has somewhere to put the fast path.
+  return (g_fastPathHandled & 1) != 0 ? 0 : 1;
+}
+
+void psxCardXferHandler(int32_t) {
+  // XFER-2b: or-ed in, not assigned. 0x2000 is the second connector.
+  g_connectorBit = g_servicedChannel != 0 ? 0x2000 : 0;
+  psxCardWritePortControl(static_cast<uint16_t>(psxCardReadPortControl() |
+                                                g_connectorBit | 0x12));
+  // XFER-2a: before the machine runs, so its first call is step 1.
+  g_step += 1;
+
+  const int32_t result = runStep(g_channels[g_servicedChannel].machine);
+
+  if (result == kPsxCardStepMore) {
+    // XFER-3: the port will interrupt again when the next byte has moved.
+    psxCardAcknowledgeIrq(kPsxCardIrqPort);
+    psxCardIrqUnmask(kPsxCardIrqPort);
+    return;
+  }
+
+  if (result == kPsxCardStepDone) {
+    // XFER-4.
+    g_requestScalar = 0;
+    psxCardWritePortControl(0);
+    g_inFlight = 0;
+    g_step = 0;
+    releasePort();
+    // XFER-5a: success reports after releasing the port; failure reports before.
+    finish(kPsxCardPresent, 0x0004);
+    return;
+  }
+
+  // XFER-5.
+  psxCardWritePortControl(0);
+  g_inFlight = 0;
+  finish(kPsxCardPresent | kPsxCardTransferFailed, 0x8000);
+  g_step = 0;
+  g_reportSuppressed = 0;
+  releasePort();
+}
+
 // -- CARD-6, CARD-7, CARD-8: the lifecycle --------------------------------------------
 
 void psxInitCard(int32_t pad) {
@@ -211,6 +316,10 @@ void psxInitCard(int32_t pad) {
   g_node.next = nullptr;
   g_node.handler = psxCardHandler;
   g_node.verifier = psxCardVerifier;
+  // XFER-1: the second node, which the scheduler registers per transfer.
+  g_xferNode.next = nullptr;
+  g_xferNode.handler = psxCardXferHandler;
+  g_xferNode.verifier = psxCardXferVerifier;
 
   g_servicedChannel = 0;
   for (auto& channel : g_channels) {
@@ -221,6 +330,8 @@ void psxInitCard(int32_t pad) {
   g_reportChannel = 0;
   g_requestScalar = 0;
   g_inFlight = 0;
+  g_reportSuppressed = 0;
+  g_fastPathHandled = 0;
   // CARD-6b: the reference also patches four instructions over its own exception entry
   // and calls flushCache. Not reproduced -- our exception entry is our own code at our
   // own offsets, so there is nothing to patch that would mean the same thing. Group 2
