@@ -118,8 +118,42 @@ undelivered. This is its consumer: **the card reporting a frame it could not wri
 the driver retiring that frame into the broken-sector list and rewriting the data into a
 spare. That is what frames `36`-`55` are for.
 
-`0xBFC09598` is not read here. It is the rest of the reallocation and is what group 3b's
-specification will need before it can claim the write path is complete.
+### `0xBFC09598` — retiring a frame
+
+```
+reallocate(unit, badSector, buffer):
+    broken = brokenList[unit / 16]
+    for (;;):
+        i = the first slot with broken[i] == -1
+        if (i >= 20) return 0                        # no spare left
+        broken[i] = -2                               # claimed, provisionally
+        if (_card_write(unit, 0x24 + i, buffer) != 1) return 0
+        if (waitOk() != 0) break
+        # the spare would not take the data either -- leave it at -2 and try the next
+    broken[i] = badSector
+    frame = the channel's frame buffer
+    bzero(frame, 0x80); memcpy(frame, &broken[i], 4); stampChecksum(frame)
+    if (_card_write(unit, 0x10 + i, frame) != 1) return 0
+    return waitOk()
+```
+
+So the twenty words have **three** kinds of value, not two:
+
+| Value | Meaning |
+| --- | --- |
+| `-1` | the spare is unused |
+| `-2` | the spare was tried and would not take data; permanently retired |
+| anything else | the frame number this spare stands in for |
+
+`-2` is written **before** the data goes to the spare and overwritten with the real frame
+number only once it has. A spare that fails is therefore skipped by every later scan and
+by `brokenSlot`, which matches neither `-1` nor `-2` against a real sector. The rescan
+restarts from slot `0` each time, so the search is quadratic in the number of dead
+spares — twenty at worst, which is why nobody cared.
+
+Only the four bytes that changed are written back: the list frame is zeroed, given the one
+word, stamped and sent. The other 124 bytes of frame `0x10 + i` are destroyed, which is
+consistent with nothing ever reading them (§3).
 
 ## 5. What `read` and `write` do
 
@@ -189,6 +223,31 @@ Then it returns `0` immediately. The rest of the transfer is driven by the compl
 slots of `DIR-4e` — this is what the seven operation codes `DIR-4f` deferred are for, and
 codes `2` and `3` are two of them.
 
+Code `2`, at `0xBFC0B6BC`, is the read's:
+
+```
+if (--remaining[chan] == 0) { finishOperation(chan, 0x0004); return }
+buffer[chan] += 0x80
+ctlblock[chan]->position += 0x80
+frameIndex[chan] += 1
+sector = sectorOf(chan, ctlblock[chan]->entry, frameIndex[chan])
+if (_card_read(unit, brokenSlot(sector), buffer[chan]) != 1):
+    flag[0] = 0; flag[1] = 1                 # the driver forges an outcome
+    finishOperation(chan, 0x8000)
+```
+
+One frame per completion, so the asynchronous path is the synchronous one turned inside
+out — and it advances `fcb->position` a frame at a time, where the synchronous path
+advances it once at the end. A caller polling the descriptor mid-transfer sees different
+things depending on which path it asked for.
+
+**The forged outcome is worth naming.** When the next request is refused there is no
+transfer to report one, so the driver clears the Done flag and sets the Failed flag by
+hand before finishing. It is the only place anything writes the flags other than the five
+slots.
+
+Code `3`, at `0xBFC0B7F4`, is the write's counterpart and is not read here.
+
 **A zero-frame asynchronous request completes itself**: it clears the error, sets the Done
 flag by hand and calls the shared completion, so a caller waiting on the event still gets
 one.
@@ -204,10 +263,12 @@ convention, and the shape of the asynchronous request.
 
 Not settled:
 
-- `0xBFC09598` and the rest of the write's reallocation path, and with it the last
-  unexplained event spec in the subsystem.
-- The seven operation codes' completion cases (`DIR-4f`), of which `read` and `write`
-  supply two. The asynchronous half of this group cannot be specified without them.
+- Operation code `3`'s completion at `0xBFC0B7F4` — the write's, and the other place the
+  reallocation of §4 is reached from.
+- The remaining five operation codes (`DIR-4f`), which belong to the asynchronous
+  A0-level API rather than to this group.
+- What **delivers** spec `0x0200`. Its consumer is settled; its producer is not, and
+  nothing in the transport (`docs/spec/32`) sends it.
 - Whether anything ever sets `mode` bit `0x8000` on a `"bu"` descriptor, given `open`
   reads the same bit for something else.
 - Group 4: the seven directory-API entry points, and `0xBFC0B170`, format.
