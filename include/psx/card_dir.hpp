@@ -49,6 +49,10 @@ enum PsxCardEntryState : uint32_t {
   kPsxCardEntryMiddle = 0x52,
   // DIR-1a: two or more blocks. A one-block file's only entry keeps kPsxCardEntryFirst.
   kPsxCardEntryLast = 0x53,
+  // DAPI-6: deleting sets bit 0x80 and keeps the rest, so the chain survives intact and
+  // undelete is a pure state change. kPsxCardEntryDeleted is the head's.
+  kPsxCardEntryDeletedMiddle = 0xA2,
+  kPsxCardEntryDeletedLast = 0xA3,
 };
 
 // DIR-1. One frame holds one entry, so this is 0x20 of a 0x80-byte frame and the rest of
@@ -175,9 +179,32 @@ inline constexpr int32_t kPsxCardErrorInvalid = 0x16;
 // A0(97h). Registers the "bu" device.
 void psxAddMemCardDevice();
 
-// Group 4's, and unread. Reached only when A0(ADh) has turned auto-format on (DIR-5c),
-// and reports failure until that group lands.
+// DAPI-9. Thirty-six writes -- the header, the fifteen directory frames and the twenty
+// broken-list frames -- and not one outcome is checked (DAPI-9a), so this reports success
+// on a card that accepted every request and wrote nothing. Also reached from both
+// directory reads when A0(ADh) has turned auto-format on (DIR-5c).
 int32_t psxCardFormat(int32_t unit);
+
+// -- DAPI-4 .. DAPI-9: the directory API -----------------------------------------------
+//
+// The device's +0x2C .. +0x44. Every one refuses a channel with an operation running and
+// answers 0 for success, exactly as open and close do.
+
+int32_t psxCardDeviceDelete(PsxFileControlBlock* file, const char* name);
+int32_t psxCardDeviceUndelete(PsxFileControlBlock* file, const char* name);
+// DAPI-4c: the find mode is NOT forced here, so a listing made after C0(1Ah) has been set
+// enumerates deleted files. That is the only way to find a name for the undelete above.
+PsxDirEntry* psxCardDeviceFirstFile(PsxFileControlBlock* file, const char* name,
+                                    PsxDirEntry* entry);
+PsxDirEntry* psxCardDeviceNextFile(PsxFileControlBlock* file, PsxDirEntry* entry);
+int32_t psxCardDeviceFormat(PsxFileControlBlock* file, const char* name);
+// DAPI-2: `file2` and `name2` are the destination's. Both are ignored -- the rename runs
+// on `file`'s unit and `name2` is taken from the caller's second argument.
+int32_t psxCardDeviceRename(PsxFileControlBlock* file, const char* name,
+                            PsxFileControlBlock* file2, const char* name2);
+// DAPI-10: the memory card declines +0x40 and +0x4C. The reference's stub returns its
+// caller's $v0, which is always non-zero at these two dispatch sites; ours says so.
+int32_t psxCardDeviceDecline(PsxFileControlBlock* file, const char* name);
 
 // The cache, for tests and for group 3b.
 PsxCardDirEntry* psxCardDirectory(int32_t chan);

@@ -54,6 +54,35 @@ int32_t psxInvokeDeviceReadWrite(PsxTargetAddr op, PsxFileControlBlock* file,
       file, buffer, length);
 }
 
+// DAPI-12: the directory API's four. The first serves five slots -- +0x2C, +0x30, +0x3C,
+// +0x40 and +0x4C all take the same two arguments.
+int32_t psxInvokeDeviceDirName(PsxTargetAddr op, PsxFileControlBlock* file,
+                               const char* name) {
+  return reinterpret_cast<int32_t (*)(PsxFileControlBlock*, const char*)>(op)(file, name);
+}
+
+PsxDirEntry* psxInvokeDeviceFirstFile(PsxTargetAddr op, PsxFileControlBlock* file,
+                                      const char* name, PsxDirEntry* entry) {
+  // DAPI-3: a pointer, not a status. The reference tail-calls, so this value is what the
+  // B0 slot's caller receives.
+  return reinterpret_cast<PsxDirEntry* (*)(PsxFileControlBlock*, const char*,
+                                           PsxDirEntry*)>(op)(file, name, entry);
+}
+
+PsxDirEntry* psxInvokeDeviceNextFile(PsxTargetAddr op, PsxFileControlBlock* file,
+                                     PsxDirEntry* entry) {
+  return reinterpret_cast<PsxDirEntry* (*)(PsxFileControlBlock*, PsxDirEntry*)>(op)(
+      file, entry);
+}
+
+int32_t psxInvokeDeviceRename(PsxTargetAddr op, PsxFileControlBlock* file1,
+                              const char* name1, PsxFileControlBlock* file2,
+                              const char* name2) {
+  return reinterpret_cast<int32_t (*)(PsxFileControlBlock*, const char*,
+                                      PsxFileControlBlock*, const char*)>(op)(
+      file1, name1, file2, name2);
+}
+
 [[noreturn]] void psxTrapZeroBlockSize() {
   // FILE-8c: the same breakpoint the reference's divu guard takes, so a device that
   // advertises a block size of zero stops here rather than dividing. Code 7 is what

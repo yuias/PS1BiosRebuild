@@ -345,4 +345,143 @@ int32_t psxIsatty(int32_t fd) {
   return (psxDeviceFromAddr(file->device)->flags & kPsxDeviceTty) != 0 ? 1 : 0;
 }
 
+// -- DAPI-1: the directory API ----------------------------------------------------------
+
+namespace {
+
+// DAPI-1a. `offset` names the entry point within the descriptor, which is the only thing
+// that differs between five of the eight slots. Taking a member pointer keeps the
+// dispatch one line and the offsets in one place.
+using PsxDeviceOpField = PsxTargetAddr PsxDevice::*;
+
+int32_t dirOp(const char* name, PsxDeviceOpField op) {
+  // DAPI-1b: no full-table branch. psxAllocFileControlBlock aborts instead of returning
+  // null (ABORT-3a), so this group's five kPsxEMFile writes are unreachable too.
+  PsxFileControlBlock* file = psxAllocFileControlBlock();
+
+  PsxDevice* device = nullptr;
+  int32_t unit = 0;
+  const char* rest = psxResolveFileName(name, &device, &unit);
+  if (rest == nullptr) {
+    g_errno = kPsxENoDev;
+    file->flags = 0;
+    return 0;
+  }
+
+  // Not a descriptor: `flags` is never given a mode, so the block reads as free the whole
+  // time it is in use. Only the unit and the device are carried.
+  file->unit = static_cast<uint32_t>(unit);
+  file->device = psxDeviceAddr(device);
+  const int32_t result = psxInvokeDeviceDirName(device->*op, file, rest);
+  file->flags = 0;
+  if (result != 0) {
+    g_errno = file->error;
+    return 0;
+  }
+  // The sense inverts exactly once: a device answers 0 for success and this answers 1.
+  return 1;
+}
+
+// DAPI-3: the listing's control block, allocated by the first firstfile and never
+// released. The reference keeps it at 0x7480, which project-state listed as unidentified.
+PsxFileControlBlock* g_listing;
+
+}  // namespace
+
+int32_t psxDeleteFile(const char* name) { return dirOp(name, &PsxDevice::erase); }
+
+int32_t psxUndeleteFile(const char* name) { return dirOp(name, &PsxDevice::undelete); }
+
+int32_t psxFormatDevice(const char* name) { return dirOp(name, &PsxDevice::format); }
+
+int32_t psxFileOp40(const char* name) { return dirOp(name, &PsxDevice::op40); }
+
+int32_t psxFileOp4C(const char* name) { return dirOp(name, &PsxDevice::op4C); }
+
+PsxDirEntry* psxFirstFile(const char* name, PsxDirEntry* entry) {
+  if (g_listing == nullptr) {
+    g_listing = psxAllocFileControlBlock();
+  }
+
+  PsxDevice* device = nullptr;
+  int32_t unit = 0;
+  const char* rest = psxResolveFileName(name, &device, &unit);
+  if (rest == nullptr) {
+    g_errno = kPsxENoDev;
+    // DAPI-3b: released to the allocator and still recorded as the listing's block, so a
+    // later open can be handed it and then have its unit and device overwritten.
+    g_listing->flags = 0;
+    return nullptr;
+  }
+
+  g_listing->unit = static_cast<uint32_t>(unit);
+  g_listing->device = psxDeviceAddr(device);
+  // DAPI-3: a tail call. The device's own value reaches the caller, and a device failure
+  // writes no errno.
+  return psxInvokeDeviceFirstFile(device->firstfile, g_listing, rest, entry);
+}
+
+PsxDirEntry* psxNextFile(PsxDirEntry* entry) {
+  // DAPI-3a: the reference dereferences the null and calls whatever address 0x1C holds.
+  // HEAP-0: a wild jump is undefined behaviour, not an observable result. The device test
+  // is the same split psxIsatty makes (FILE-11a) -- a block that was never a listing's
+  // holds no device, and the reference calls through the zero anyway.
+  if (g_listing == nullptr || g_listing->device == 0) {
+    return nullptr;
+  }
+  PsxDevice* device = psxDeviceFromAddr(g_listing->device);
+  return psxInvokeDeviceNextFile(device->nextfile, g_listing, entry);
+}
+
+int32_t psxRenameFile(const char* old_name, const char* new_name) {
+  // DAPI-2: these are the SAME block. The allocator marks nothing (FD-5) and nothing here
+  // writes a flags word, so both calls find the same free slot -- which is why the second
+  // pair of stores below decides the unit the entry point sees. Left as written.
+  PsxFileControlBlock* file1 = psxAllocFileControlBlock();
+  PsxFileControlBlock* file2 = psxAllocFileControlBlock();
+
+  PsxDevice* device1 = nullptr;
+  PsxDevice* device2 = nullptr;
+  int32_t unit1 = 0;
+  int32_t unit2 = 0;
+
+  const char* rest1 = psxResolveFileName(old_name, &device1, &unit1);
+  if (rest1 == nullptr) {
+    g_errno = kPsxENoDev;
+    file2->flags = 0;
+    file1->flags = 0;
+    return 0;
+  }
+  const char* rest2 = psxResolveFileName(new_name, &device2, &unit2);
+  // DAPI-2: the DEVICES are compared, not the units -- so "bu00:A" to "bu01:B" passes
+  // and then happens entirely on unit 0. And this runs before rest2's own test, so a
+  // second name that names no device reports EXDEV rather than ENODEV.
+  if (device1 != device2) {
+    g_errno = kPsxEXDev;
+    file2->flags = 0;
+    file1->flags = 0;
+    return 0;
+  }
+  if (rest2 == nullptr) {
+    g_errno = kPsxENoDev;
+    file2->flags = 0;
+    file1->flags = 0;
+    return 0;
+  }
+
+  file1->unit = static_cast<uint32_t>(unit1);
+  file1->device = psxDeviceAddr(device1);
+  file2->unit = static_cast<uint32_t>(unit2);
+  file2->device = psxDeviceAddr(device2);
+  const int32_t result =
+      psxInvokeDeviceRename(device1->rename, file1, rest1, file2, rest2);
+  file2->flags = 0;
+  file1->flags = 0;
+  if (result != 0) {
+    g_errno = file1->error;
+    return 0;
+  }
+  return 1;
+}
+
 }  // extern "C"

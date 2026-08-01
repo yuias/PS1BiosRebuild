@@ -26,6 +26,14 @@ extern uint32_t g_opCount;
 // What every dispatch returns. Tests set it to drive the failure paths.
 extern int32_t g_opResult;
 
+// DAPI-3: what the two listing dispatches return, which is a pointer rather than a
+// status. Null by default, so a test opts into a successful listing.
+extern PsxDirEntry* g_listResult;
+// The second control block a rename dispatch was given, so a test can see it aliasing the
+// first (DAPI-2).
+extern PsxFileControlBlock* g_renameSecondFile;
+extern const char* g_renameSecondName;
+
 // FILE-8c. The host cannot take a breakpoint, so this counts instead -- and the stub
 // aborts, because the caller's next act would be the division the trap exists to stop.
 extern uint32_t g_zeroBlockTraps;

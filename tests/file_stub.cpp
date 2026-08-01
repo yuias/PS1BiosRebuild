@@ -7,6 +7,9 @@
 RecordedOp g_ops[kMaxRecordedOps];
 uint32_t g_opCount = 0;
 int32_t g_opResult = 0;
+PsxDirEntry* g_listResult = nullptr;
+PsxFileControlBlock* g_renameSecondFile = nullptr;
+const char* g_renameSecondName = nullptr;
 uint32_t g_zeroBlockTraps = 0;
 char g_writtenBytes[kMaxWrittenBytes];
 uint32_t g_writtenCount = 0;
@@ -77,6 +80,9 @@ void resetTestFileOps() {
   }
   g_opCount = 0;
   g_opResult = 0;
+  g_listResult = nullptr;
+  g_renameSecondFile = nullptr;
+  g_renameSecondName = nullptr;
   g_zeroBlockTraps = 0;
   g_bufferCount = 0;
   g_writtenCount = 0;
@@ -131,6 +137,35 @@ int32_t psxInvokeDeviceIoctl(PsxTargetAddr op, PsxFileControlBlock* file, int32_
 int32_t psxInvokeDeviceReadWrite(PsxTargetAddr op, PsxFileControlBlock* file,
                                  PsxTargetAddr buffer, int32_t length) {
   return record(op, file, static_cast<int32_t>(buffer), length, nullptr);
+}
+
+int32_t psxInvokeDeviceDirName(PsxTargetAddr op, PsxFileControlBlock* file,
+                               const char* name) {
+  return record(op, file, 0, 0, name);
+}
+
+PsxDirEntry* psxInvokeDeviceFirstFile(PsxTargetAddr op, PsxFileControlBlock* file,
+                                      const char* name, PsxDirEntry* entry) {
+  record(op, file, 0, 0, name);
+  // The device decides; g_listResult is how a test plays one. `entry` is recorded through
+  // the pointer a successful listing hands back, which is the device's own convention.
+  return g_listResult == nullptr ? nullptr : entry;
+}
+
+PsxDirEntry* psxInvokeDeviceNextFile(PsxTargetAddr op, PsxFileControlBlock* file,
+                                     PsxDirEntry* entry) {
+  record(op, file, 0, 0, nullptr);
+  return g_listResult == nullptr ? nullptr : entry;
+}
+
+int32_t psxInvokeDeviceRename(PsxTargetAddr op, PsxFileControlBlock* file1,
+                              const char* name1, PsxFileControlBlock* file2,
+                              const char* name2) {
+  // One dispatch, four arguments. RecordedOp holds one control block and one name, so the
+  // second pair goes into globals of its own rather than becoming a second entry.
+  g_renameSecondFile = file2;
+  g_renameSecondName = name2;
+  return record(op, file1, 0, 0, name1);
 }
 
 [[noreturn]] void psxTrapZeroBlockSize() {

@@ -61,13 +61,12 @@ void testDummyDescriptor() {
   const PsxTargetAddr op = d.init;
   expect(op != 0, "CON-2c: no null entry point");
   expect(testDeviceOp(op) == &psxDummyDeviceOp, "CON-2: and it is the do-nothing one");
-  const PsxTargetAddr entries[] = {d.init, d.open, d.transfer, d.close, d.ioctl,
-                                   d.read, d.write, d.deinit, d.reserved4C};
+  const PsxTargetAddr entries[] = {
+      d.init,     d.open,      d.transfer, d.close,  d.ioctl, d.read,
+      d.write,    d.erase,     d.undelete, d.firstfile, d.nextfile, d.format,
+      d.op40,     d.rename,    d.deinit,   d.op4C};
   for (PsxTargetAddr entry : entries) {
-    expect(entry == op, "CON-2c: every named entry point is the same routine");
-  }
-  for (PsxTargetAddr entry : d.reserved2C) {
-    expect(entry == op, "CON-2c: the directory API entries too");
+    expect(entry == op, "CON-2c: every entry point is the same routine");
   }
   expectEq(psxDummyDeviceOp(), 0, "CON-2: it returns 0");
 }

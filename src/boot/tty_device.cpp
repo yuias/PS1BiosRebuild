@@ -42,11 +42,15 @@ void psxFillDummyTtyDescriptor(PsxDevice* out) {
   out->ioctl = op;
   out->read = op;
   out->write = op;
-  for (auto& reserved : out->reserved2C) {
-    reserved = op;
-  }
+  out->erase = op;
+  out->undelete = op;
+  out->firstfile = op;
+  out->nextfile = op;
+  out->format = op;
+  out->op40 = op;
+  out->rename = op;
   out->deinit = op;
-  out->reserved4C = op;
+  out->op4C = op;
 }
 
 void psxAddDummyTtyDevice() {

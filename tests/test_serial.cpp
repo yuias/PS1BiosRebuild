@@ -136,8 +136,10 @@ void testDescriptor() {
   expectEq(d.read, stub, "SIO-3b: no direct read");
   expectEq(d.write, stub, "SIO-3b: no direct write");
   expectEq(d.deinit, stub, "SIO-3: deinit does nothing");
-  for (auto reserved : d.reserved2C) {
-    expectEq(reserved, stub, "FILE-2b: no null entry point");
+  const PsxTargetAddr directory[] = {d.erase, d.undelete, d.firstfile, d.nextfile,
+                                     d.format, d.op40, d.rename, d.op4C};
+  for (auto entry : directory) {
+    expectEq(entry, stub, "FILE-2b: no null entry point");
   }
 }
 

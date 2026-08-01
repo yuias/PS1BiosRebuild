@@ -56,11 +56,19 @@ struct PsxDevice {
   PsxTargetAddr ioctl;        // 0x20 -- ioctl(fcb, cmd, arg)
   PsxTargetAddr read;         // 0x24 -- read(fcb, buf, len)  under kPsxDeviceDirect
   PsxTargetAddr write;        // 0x28 -- write(fcb, buf, len) under kPsxDeviceDirect
-  // FILE-14: the directory API. Populated on the reference's memory card and partly on
-  // its CD-ROM, and reached by nothing implemented here.
-  PsxTargetAddr reserved2C[7];  // 0x2C
-  PsxTargetAddr deinit;         // 0x48 -- deinit()
-  PsxTargetAddr reserved4C;     // 0x4C
+  // DAPI-1: the directory API. One B0 slot dispatches through each, and the memory card
+  // is the first device to populate them.
+  PsxTargetAddr erase;      // 0x2C -- erase(fcb, name)              B0(45h)
+  PsxTargetAddr undelete;   // 0x30 -- undelete(fcb, name)           B0(46h)
+  PsxTargetAddr firstfile;  // 0x34 -- firstfile(fcb, name, entry)   B0(42h)
+  PsxTargetAddr nextfile;   // 0x38 -- nextfile(fcb, entry)          B0(43h)
+  PsxTargetAddr format;     // 0x3C -- format(fcb, name)             B0(41h)
+  // DAPI-1: reached by B0(40h) and B0(59h). Named after their slots because what they
+  // are for is unestablished -- the memory card declines both (DAPI-10).
+  PsxTargetAddr op40;    // 0x40 -- op40(fcb, name)
+  PsxTargetAddr rename;  // 0x44 -- rename(fcb1, name1, fcb2, name2) B0(44h)
+  PsxTargetAddr deinit;  // 0x48 -- deinit()
+  PsxTargetAddr op4C;    // 0x4C -- op4C(fcb, name)
 };
 
 // DEV-2: our choice, matching the reference's count. Nothing outside the kernel walks

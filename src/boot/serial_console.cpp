@@ -365,11 +365,15 @@ void psxFillSerialDescriptor(PsxDevice* out) {
   out->close = stub;
   out->read = stub;
   out->write = stub;
-  for (auto& reserved : out->reserved2C) {
-    reserved = stub;
-  }
+  out->erase = stub;
+  out->undelete = stub;
+  out->firstfile = stub;
+  out->nextfile = stub;
+  out->format = stub;
+  out->op40 = stub;
+  out->rename = stub;
   out->deinit = stub;
-  out->reserved4C = stub;
+  out->op4C = stub;
 }
 
 void psxAddConsoleDevice() {

@@ -45,6 +45,15 @@ constexpr PsxTargetAddr kOpClose = 0x300;
 constexpr PsxTargetAddr kOpIoctl = 0x400;
 constexpr PsxTargetAddr kOpRead = 0x500;
 constexpr PsxTargetAddr kOpWrite = 0x600;
+// DAPI-1: one per directory-API offset, so a test can name which slot dispatched.
+constexpr PsxTargetAddr kOpErase = 0x700;
+constexpr PsxTargetAddr kOpUndelete = 0x800;
+constexpr PsxTargetAddr kOpFirstFile = 0x900;
+constexpr PsxTargetAddr kOpNextFile = 0xA00;
+constexpr PsxTargetAddr kOpFormat = 0xB00;
+constexpr PsxTargetAddr kOp40 = 0xC00;
+constexpr PsxTargetAddr kOpRename = 0xD00;
+constexpr PsxTargetAddr kOp4C = 0xE00;
 
 // FILE-2b: every entry point populated, as every reference device does.
 PsxDevice* installDevice(const char* name, uint32_t flags, int32_t block_size = 1) {
@@ -59,6 +68,14 @@ PsxDevice* installDevice(const char* name, uint32_t flags, int32_t block_size = 
   d.ioctl = kOpIoctl;
   d.read = kOpRead;
   d.write = kOpWrite;
+  d.erase = kOpErase;
+  d.undelete = kOpUndelete;
+  d.firstfile = kOpFirstFile;
+  d.nextfile = kOpNextFile;
+  d.format = kOpFormat;
+  d.op40 = kOp40;
+  d.rename = kOpRename;
+  d.op4C = kOp4C;
   psxAddDevice(&d);
   return psxFindDevice(name);
 }
@@ -611,6 +628,141 @@ void testIsatty() {
   expectEq(psxIsatty(0), 0, "FILE-11a: and a never-opened block is 0, not a fault");
 }
 
+// -- DAPI-1: the directory API ---------------------------------------------------
+
+void testEachSlotDispatchesThroughItsOwnEntryPoint() {
+  resetTable();
+  installDevice("bu", kPsxDeviceBlock);
+
+  struct Case {
+    int32_t (*call)(const char*);
+    PsxTargetAddr op;
+    const char* what;
+  };
+  const Case cases[] = {
+      {psxDeleteFile, kOpErase, "DAPI-1: B0(45h) -> +0x2C"},
+      {psxUndeleteFile, kOpUndelete, "DAPI-1: B0(46h) -> +0x30"},
+      {psxFormatDevice, kOpFormat, "DAPI-1: B0(41h) -> +0x3C"},
+      {psxFileOp40, kOp40, "DAPI-1: B0(40h) -> +0x40"},
+      {psxFileOp4C, kOp4C, "DAPI-1: B0(59h) -> +0x4C"},
+  };
+  for (const Case& c : cases) {
+    resetTestFileOps();
+    expectEq(c.call("bu03:NAME"), 1, "DAPI-1a: 0 from the device means success here");
+    expectEq(static_cast<long>(g_opCount), 1, c.what);
+    expectEq(static_cast<long>(g_ops[0].op), static_cast<long>(c.op), c.what);
+    // The remainder of the name, not the whole of it.
+    expect(std::strcmp(g_ops[0].name, "NAME") == 0, "DAPI-1a: the resolved remainder");
+    expectEq(static_cast<long>(g_ops[0].file->unit), 3, "DAPI-1a: the unit is carried");
+    expect(g_ops[0].file->device != 0, "DAPI-1a: and so is the device");
+    // DAPI-1a: never a descriptor, and released on every path.
+    expectEq(static_cast<long>(g_ops[0].file->flags), 0, "DAPI-1a: not a descriptor");
+  }
+}
+
+void testTheDirectoryApiInvertsTheResultSense() {
+  resetTable();
+  installDevice("bu", kPsxDeviceBlock);
+
+  g_opResult = 1;
+  psxFileTable()[0].error = 0x11;
+  expectEq(psxDeleteFile("bu00:NAME"), 0, "DAPI-1a: a device failure is 0");
+  expectEq(psxGetErrno(), 0x11, "DAPI-1a: errno comes from the block, on failure only");
+
+  resetTestFileOps();
+  psxSetErrno(0);
+  psxFileTable()[0].error = 0x11;
+  expectEq(psxDeleteFile("bu00:NAME"), 1, "DAPI-1a: and 0 from the device is 1");
+  expectEq(psxGetErrno(), 0, "DAPI-1a: success writes no errno");
+}
+
+void testAnUnresolvableNameNeverReachesADevice() {
+  resetTable();
+  installDevice("bu", kPsxDeviceBlock);
+  expectEq(psxDeleteFile("zz00:NAME"), 0, "DAPI-1a: no device");
+  expectEq(psxGetErrno(), kPsxENoDev, "DAPI-1a: ENODEV");
+  expectEq(static_cast<long>(g_opCount), 0, "DAPI-1a: nothing dispatched");
+  expectEq(static_cast<long>(psxFileTable()[0].flags), 0, "DAPI-1a: the block is released");
+}
+
+void testRenamesTwoBlocksAreOneBlock() {
+  resetTable();
+  installDevice("bu", kPsxDeviceBlock);
+
+  expectEq(psxRenameFile("bu00:OLD", "bu01:NEW"), 1, "DAPI-2: same device, so accepted");
+  expectEq(static_cast<long>(g_opCount), 1, "DAPI-2: one dispatch, four arguments");
+  expectEq(static_cast<long>(g_ops[0].op), static_cast<long>(kOpRename), "DAPI-2: +0x44");
+  expect(g_ops[0].file == g_renameSecondFile,
+         "DAPI-2: the allocator marks nothing, so both blocks are the same block");
+  // Which is why the second pair of stores decides the unit the device sees.
+  expectEq(static_cast<long>(g_ops[0].file->unit), 1, "DAPI-2: the NEW name's unit wins");
+  expect(std::strcmp(g_ops[0].name, "OLD") == 0, "DAPI-2: the old name is the first");
+  expect(std::strcmp(g_renameSecondName, "NEW") == 0, "DAPI-2: and the new one the last");
+}
+
+void testRenameAcrossDevicesAndItsOrdering() {
+  resetTable();
+  installDevice("bu", kPsxDeviceBlock);
+  installDevice("tty", kPsxDeviceTty);
+
+  expectEq(psxRenameFile("bu00:OLD", "tty00:NEW"), 0, "DAPI-2: two devices");
+  expectEq(psxGetErrno(), kPsxEXDev, "DAPI-2: EXDEV");
+  expectEq(static_cast<long>(g_opCount), 0, "DAPI-2: nothing dispatched");
+
+  // The device comparison runs before the second name's own result is tested, so an
+  // unresolvable second name reports EXDEV rather than ENODEV.
+  psxSetErrno(0);
+  expectEq(psxRenameFile("bu00:OLD", "zz00:NEW"), 0, "DAPI-2: no such device");
+  expectEq(psxGetErrno(), kPsxEXDev, "DAPI-2: EXDEV, not ENODEV");
+
+  psxSetErrno(0);
+  expectEq(psxRenameFile("zz00:OLD", "bu00:NEW"), 0, "DAPI-2: the first name still fails");
+  expectEq(psxGetErrno(), kPsxENoDev, "DAPI-2: ENODEV for the first");
+}
+
+void testTheListingKeepsItsControlBlock() {
+  resetTable();
+  installDevice("bu", kPsxDeviceBlock);
+  g_listResult = reinterpret_cast<PsxDirEntry*>(1);  // the device answers successfully
+
+  PsxDirEntry entry{};
+  expect(psxFirstFile("bu02:*", &entry) == &entry, "DAPI-3: the device's own value");
+  expectEq(static_cast<long>(g_ops[0].op), static_cast<long>(kOpFirstFile), "DAPI-1: +0x34");
+  PsxFileControlBlock* listing = g_ops[0].file;
+  expectEq(static_cast<long>(listing->unit), 2, "DAPI-3: the unit is carried");
+
+  expect(psxNextFile(&entry) == &entry, "DAPI-3: nextfile answers too");
+  expectEq(static_cast<long>(g_ops[1].op), static_cast<long>(kOpNextFile), "DAPI-1: +0x38");
+  expect(g_ops[1].file == listing, "DAPI-3: and it is the same block, kept across calls");
+}
+
+void testAFailedFirstFileReleasesTheBlockAndKeepsIt() {
+  resetTable();
+  installDevice("bu", kPsxDeviceBlock);
+  g_listResult = reinterpret_cast<PsxDirEntry*>(1);
+
+  PsxDirEntry entry{};
+  expect(psxFirstFile("zz00:*", &entry) == nullptr, "DAPI-3b: no device");
+  expectEq(psxGetErrno(), kPsxENoDev, "DAPI-3b: ENODEV");
+  expectEq(static_cast<long>(g_opCount), 0, "DAPI-3b: nothing dispatched");
+
+  // DAPI-3b: released to the allocator and still recorded as the listing's block, so the
+  // next firstfile hands the same block back out without asking for one.
+  expect(psxFirstFile("bu00:*", &entry) == &entry, "DAPI-3b: the next one works");
+  expect(g_ops[0].file == psxFileTable(), "DAPI-3b: on the block it just released");
+}
+
+void testNextFileWithoutAFirstFile() {
+  // DAPI-3a: the reference calls whatever address 0x1C holds. A wild jump is undefined
+  // behaviour, not an observable result, so this stops instead (HEAP-0). The listing's
+  // block is never released, so this holds after a firstfile too -- resetTable clears the
+  // block it points at, which is all a caller could do about it either.
+  resetTable();
+  PsxDirEntry entry{};
+  expect(psxNextFile(&entry) == nullptr, "DAPI-3a: null rather than a wild jump");
+  expectEq(static_cast<long>(g_opCount), 0, "DAPI-3a: nothing dispatched");
+}
+
 }  // namespace
 
 int main() {
@@ -648,6 +800,16 @@ int main() {
   testIoctlHandles6601Itself();
   testIoctlReturnValuesDoNotNest();
   testIsatty();
+  testEachSlotDispatchesThroughItsOwnEntryPoint();
+  testTheDirectoryApiInvertsTheResultSense();
+  testAnUnresolvableNameNeverReachesADevice();
+  testRenamesTwoBlocksAreOneBlock();
+  testRenameAcrossDevicesAndItsOrdering();
+  testNextFileWithoutAFirstFile();
+  // DAPI-3: from here on the listing's control block exists and is never released, so
+  // these two run last.
+  testTheListingKeepsItsControlBlock();
+  testAFailedFirstFileReleasesTheBlockAndKeepsIt();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

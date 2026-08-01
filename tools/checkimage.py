@@ -175,6 +175,15 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     0x36: ("psxClose", "FILE-1"),
     0x37: ("psxIoctl", "FILE-1"),
     0x39: ("psxIsatty", "FILE-1"),
+    # docs/spec/35-directory-api.md, DAPI-1. Eight slots, one device entry point each.
+    0x40: ("psxFileOp40", "DAPI-1"),
+    0x41: ("psxFormatDevice", "DAPI-1"),
+    0x42: ("psxFirstFile", "DAPI-1"),
+    0x43: ("psxNextFile", "DAPI-1"),
+    0x44: ("psxRenameFile", "DAPI-1"),
+    0x45: ("psxDeleteFile", "DAPI-1"),
+    0x46: ("psxUndeleteFile", "DAPI-1"),
+    0x59: ("psxFileOp4C", "DAPI-1"),
     # docs/spec/24-character-io.md, CHR-1. 0x3E (gets) stays on the stub, see CHR-8.
     0x3A: ("psxGetc", "CHR-1"),
     0x3B: ("psxPutc", "CHR-1"),

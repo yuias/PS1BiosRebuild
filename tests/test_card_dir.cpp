@@ -494,6 +494,310 @@ void testAZeroFrameAsyncRequestCompletesItself() {
   expectEq(psxCardOperation(0), 0, "FIO-7c released the channel");
 }
 
+// -- DAPI-6, DAPI-7: delete ------------------------------------------------------------
+
+// A two-block file at entries 0 and 1, loaded into the cache.
+void loadTwoBlockFile() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 0, kPsxCardEntryFirst, 0x4000, 1, "SAVE");
+  putEntry(0, 1, kPsxCardEntryLast, 0, kPsxCardChainEnd, "");
+  psxCardLoadDirectory(0);
+}
+
+void testDeleteSetsBit0x80AlongTheChain() {
+  loadTwoBlockFile();
+  PsxFileControlBlock file = makeFile(0);
+  g_fakeCardWriteTraceCount = 0;
+
+  expectEq(psxCardDeviceDelete(&file, "SAVE"), 0, "DAPI-7 deletes");
+  expectEq(file.error, 0, "DAPI-7 clears the error");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryDeleted,
+           "DAPI-6: the head becomes 0xA1");
+  expectEq(static_cast<long>(psxCardDirectory(0)[1].state), kPsxCardEntryDeletedLast,
+           "DAPI-6: and the terminal entry 0xA3");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].next), 1,
+           "DAPI-6: the chain is left intact, which is what undelete needs");
+
+  // DAPI-7a: create's order, which for a delete leaves a live head over a deleted chain
+  // if it is interrupted.
+  expectEq(g_fakeCardWriteTrace[0], 2, "DAPI-7a: the continuation frame first");
+  expectEq(g_fakeCardWriteTrace[1], 1, "DAPI-7a: the head last");
+}
+
+// FIO-7: an asynchronous request whose first frame is refused leaves the operation
+// recorded with nothing left to report an outcome, which is how a channel stays busy.
+void leaveChannelZeroBusy(uint8_t* buffer) {
+  static PsxFileControlBlock async;
+  async = makeFile(0);
+  psxCardDeviceOpen(&async, "SAVE", 0x8000);
+  async.flags = kPsxCardTransferAsync;
+  g_fakeCardReadFault = kFakeCardRefuse;
+  psxCardDeviceRead(&async, buffer, 128);
+  g_fakeCardReadFault = kFakeCardOk;
+}
+
+void testDeleteNeedsTheNameAndAnIdleChannel() {
+  loadTwoBlockFile();
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceDelete(&file, "NOPE"), 1, "DAPI-7: no such file");
+  expectEq(file.error, kPsxCardErrorNotFound, "DAPI-7: ENOENT");
+
+  // DIR-11's test, which every entry point in the group makes.
+  uint8_t buffer[128] = {};
+  leaveChannelZeroBusy(buffer);
+  expect(psxCardOperation(0) != 0, "FIO-7: the channel is busy");
+  PsxFileControlBlock busy = makeFile(0);
+  expectEq(psxCardDeviceDelete(&busy, "SAVE"), 1, "DAPI-1: a busy channel is refused");
+  expectEq(busy.error, kPsxCardErrorGeneric, "DAPI-1: 0x10");
+}
+
+void testAFailedDeleteFreesTheFile() {
+  loadTwoBlockFile();
+  PsxFileControlBlock file = makeFile(0);
+  g_fakeCardWriteFault = kFakeCardFail;
+
+  expectEq(psxCardDeviceDelete(&file, "SAVE"), 1, "DAPI-7c: the write failed");
+  expectEq(file.error, kPsxCardErrorGeneric, "DAPI-7c: 0x10");
+  // Neither deleted nor as it was: the rollback frees, so the file is gone.
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryFree,
+           "DAPI-7c: the head is freed");
+  expectEq(static_cast<long>(psxCardDirectory(0)[1].state), kPsxCardEntryFree,
+           "DAPI-7c: and so is the chain");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].next), kPsxCardChainEnd,
+           "DAPI-7c: freeEntry terminates it");
+}
+
+void testTheBlockCountTruncates() {
+  loadTwoBlockFile();
+  // DAPI-11: a size that is not a whole number of blocks. Written into the cache rather
+  // than the card, because the load's reachability pass uses the same count and would
+  // collect the second entry before delete ever saw it.
+  psxCardDirectory(0)[0].size = 0x3000;
+  psxCardDirectory(0)[1].state = kPsxCardEntryMiddle;
+  g_fakeCardWriteTraceCount = 0;
+
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceDelete(&file, "SAVE"), 0, "DAPI-11 deletes");
+  // Truncating gives 0x3000/0x2000 - 1 = 0 continuations. Rounding up would give 1, and
+  // the second entry would have been retired with the head.
+  expectEq(static_cast<long>(psxCardDirectory(0)[1].state), kPsxCardEntryMiddle,
+           "DAPI-11: the count truncates, so the chain is not walked");
+  expectEq(g_fakeCardWriteTrace[0], 1, "DAPI-11: and only the head frame is written");
+}
+
+// -- DAPI-8: undelete ------------------------------------------------------------------
+
+void testUndeleteRestoresTheChain() {
+  loadTwoBlockFile();
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceDelete(&file, "SAVE"), 0, "DAPI-8: delete first");
+
+  expectEq(psxCardDeviceUndelete(&file, "SAVE"), 0, "DAPI-8 undeletes");
+  expectEq(file.error, 0, "DAPI-8 clears the error");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryFirst,
+           "DAPI-8: the head is live again");
+  expectEq(static_cast<long>(psxCardDirectory(0)[1].state), kPsxCardEntryLast,
+           "DAPI-8: and so is the terminal entry");
+  // DAPI-4c is what makes this reachable: the find mode has to be swapped to see 0xA1,
+  // and undelete puts it back.
+  expectEq(psxCardFindMode(), 0, "DAPI-8: the find mode is restored");
+}
+
+void testUndeleteRefusesALiveNameAndABrokenChain() {
+  loadTwoBlockFile();
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceUndelete(&file, "SAVE"), 1, "DAPI-8: the name is taken");
+  expectEq(file.error, kPsxCardErrorExists, "DAPI-8: 0x11, DIR-9b's error");
+
+  // A deleted head whose chain runs through a live block: the validation pass ends on
+  // something that is not a deleted terminator.
+  psxCardDirectory(0)[0].state = kPsxCardEntryDeleted;
+  psxCardDirectory(0)[1].state = kPsxCardEntryMiddle;
+  expectEq(psxCardDeviceUndelete(&file, "SAVE"), 1, "DAPI-8: the chain does not validate");
+  expectEq(file.error, kPsxCardErrorNotFound, "DAPI-8: ENOENT for a broken chain");
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryDeleted,
+           "DAPI-8: and nothing was written");
+}
+
+// -- DAPI-2: rename --------------------------------------------------------------------
+
+void testRenameNeedsAFreeNameAndAnExistingFile() {
+  loadTwoBlockFile();
+  PsxFileControlBlock file = makeFile(0);
+  PsxFileControlBlock second = makeFile(0);
+
+  expectEq(psxCardDeviceRename(&file, "SAVE", &second, "SAVE2"), 0, "DAPI-2 renames");
+  expect(std::strncmp(psxCardDirectory(0)[0].name, "SAVE2", 5) == 0,
+         "DAPI-2: the new name is in the cache");
+  expectEq(psxCardFindEntry(0, 0, "SAVE"), -1, "DAPI-2: the old one is gone");
+
+  expectEq(psxCardDeviceRename(&file, "SAVE2", &second, "SAVE2"), 1,
+           "DAPI-2: the destination already exists");
+  expectEq(file.error, kPsxCardErrorExists, "DAPI-2: 0x11");
+
+  expectEq(psxCardDeviceRename(&file, "NOPE", &second, "OTHER"), 1,
+           "DAPI-2: no such source");
+  expectEq(file.error, kPsxCardErrorNotFound, "DAPI-2: ENOENT");
+}
+
+void testAFailedRenamePutsTheNameBack() {
+  loadTwoBlockFile();
+  PsxFileControlBlock file = makeFile(0);
+  PsxFileControlBlock second = makeFile(0);
+  g_fakeCardWriteFault = kFakeCardFail;
+
+  expectEq(psxCardDeviceRename(&file, "SAVE", &second, "SAVE2"), 1, "DAPI-2: it failed");
+  expectEq(file.error, kPsxCardErrorGeneric, "DAPI-2: 0x10");
+  expect(std::strncmp(psxCardDirectory(0)[0].name, "SAVE", 5) == 0,
+         "DAPI-2: the cache goes back, though the card may not have");
+}
+
+// -- DAPI-4, DAPI-5: the listing -------------------------------------------------------
+
+void loadTwoFiles() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 0, kPsxCardEntryFirst, 0x2000, kPsxCardChainEnd, "AAA");
+  putEntry(0, 3, kPsxCardEntryFirst, 0x2000, kPsxCardChainEnd, "BBB");
+  psxCardLoadDirectory(0);
+}
+
+void testAListingWalksTheDirectory() {
+  loadTwoFiles();
+  PsxFileControlBlock file = makeFile(0);
+  PsxDirEntry entry{};
+
+  expect(psxCardDeviceFirstFile(&file, "*", &entry) == &entry, "DAPI-4 lists");
+  expect(std::strcmp(entry.name, "AAA") == 0, "DAPI-5: the name");
+  expectEq(static_cast<long>(entry.attribute), 0x50,
+           "DAPI-5: the attribute is state & 0xF0");
+  expectEq(static_cast<long>(entry.size), 0x2000, "DAPI-5: the size");
+  expectEq(static_cast<long>(entry.head), 0x40, "DAPI-5: entry 0's first data frame");
+  expectEq(file.error, 0, "DAPI-5 clears the error");
+
+  expect(psxCardDeviceNextFile(&file, &entry) == &entry, "DAPI-5 continues");
+  expect(std::strcmp(entry.name, "BBB") == 0, "DAPI-5: the second file");
+  expectEq(static_cast<long>(entry.head), 0x100, "DAPI-5: entry 3 starts at 64 * 4");
+
+  expect(psxCardDeviceNextFile(&file, &entry) == nullptr, "DAPI-5: and then it ends");
+  expectEq(file.error, kPsxCardErrorNotFound, "DAPI-5: ENOENT ends a listing");
+  expect(psxCardDeviceNextFile(&file, &entry) == nullptr,
+         "DAPI-5a: a finished listing stays finished");
+}
+
+void testAnEmptyNameAndAStarAreTheSamePattern() {
+  loadTwoFiles();
+  PsxFileControlBlock file = makeFile(0);
+  PsxDirEntry entry{};
+  expect(psxCardDeviceFirstFile(&file, "", &entry) == &entry, "DAPI-4a: an empty name");
+  expect(std::strcmp(entry.name, "AAA") == 0, "DAPI-4a: lists the card");
+
+  // DAPI-4a: '*' is expanded here into the '?' DIR-10a already understood, so a prefix
+  // works without the comparator knowing anything about it.
+  expect(psxCardDeviceFirstFile(&file, "B*", &entry) == &entry, "DAPI-4a: a prefix");
+  expect(std::strcmp(entry.name, "BBB") == 0, "DAPI-4a: matches the second file only");
+  expect(psxCardDeviceNextFile(&file, &entry) == nullptr, "DAPI-4a: and nothing else");
+}
+
+void testTheListingCursorIsGlobal() {
+  loadTwoFiles();
+  PsxFileControlBlock file = makeFile(0);
+  PsxDirEntry entry{};
+  expect(psxCardDeviceFirstFile(&file, "*", &entry) == &entry, "DAPI-5a: starts");
+
+  // DAPI-5a: open's own lookup writes the same cursor, so it moves a listing in progress.
+  PsxFileControlBlock other = makeFile(0);
+  expectEq(psxCardDeviceOpen(&other, "BBB", 0x8000), 0, "DAPI-5a: an open in between");
+  expect(psxCardDeviceNextFile(&file, &entry) == nullptr,
+         "DAPI-5a: which leaves nothing after entry 3");
+}
+
+void testAListingCanEnumerateDeletedFiles() {
+  loadTwoFiles();
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceDelete(&file, "AAA"), 0, "DAPI-4c: delete one");
+
+  PsxDirEntry entry{};
+  expect(psxCardDeviceFirstFile(&file, "*", &entry) == &entry, "DAPI-4c: list");
+  expect(std::strcmp(entry.name, "BBB") == 0, "DAPI-4c: the live file by default");
+
+  // DAPI-4c: firstfile does not force the mode, unlike open (DIR-9d). This is the only
+  // way to find a name to hand to undelete.
+  psxSetCardFindMode(1);
+  expect(psxCardDeviceFirstFile(&file, "*", &entry) == &entry, "DAPI-4c: list again");
+  expect(std::strcmp(entry.name, "AAA") == 0, "DAPI-4c: and now the deleted one");
+  expectEq(static_cast<long>(entry.attribute), 0xA0, "DAPI-5: its attribute says so");
+  psxSetCardFindMode(0);
+}
+
+// -- DAPI-9, DAPI-10: format, and the two declined slots -------------------------------
+
+void testFormatWritesThirtySixFrames() {
+  reset();
+  g_fakeCard[0][0x24][0] = 0x5A;  // a spare frame, which format must not touch
+
+  expectEq(psxCardFormat(0), 1, "DAPI-9 formats");
+  expectEq(g_fakeCardWrites, 36, "DAPI-9: the header, fifteen entries and twenty slots");
+  expectEq(g_fakeCard[0][0][0], 'M', "DAPI-9: the header");
+  expectEq(g_fakeCard[0][0][1], 'C', "DAPI-9: both bytes");
+  expectEq(psxCardVerifyFrame(g_fakeCard[0][0]), 1, "DAPI-9: stamped");
+  expectEq(g_fakeCard[0][1][0], kPsxCardEntryFree, "DAPI-9: a free directory entry");
+  expectEq(g_fakeCard[0][0x10][0], 0xFF, "DAPI-9: an unused broken-list slot");
+  expectEq(g_fakeCard[0][0x24][0], 0x5A, "DAPI-9c: the spares are not written");
+
+  // DAPI-9b: the frame buffer is never cleared, so a broken-list frame carries the last
+  // directory entry's bytes 4-0x1F. Bytes 8 and 9 are that entry's chain terminator.
+  expectEq(g_fakeCard[0][0x10][8], 0xFF, "DAPI-9b: the previous phase's leftovers");
+  expectEq(g_fakeCard[0][0x10][9], 0xFF, "DAPI-9b: both bytes of it");
+
+  // DAPI-9d: the cache is formatted with the card.
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryFree,
+           "DAPI-9d: an empty cache");
+  expectEq(static_cast<long>(psxCardBrokenList(0)[0]),
+           static_cast<long>(kPsxCardSpareUnused), "DAPI-9d: and no remappings");
+}
+
+void testFormatIgnoresEveryOutcome() {
+  reset();
+  // Every request accepted, every one reported failed. DAPI-9a: format cannot tell.
+  g_fakeCardWriteFault = kFakeCardFail;
+  expectEq(psxCardFormat(0), 1, "DAPI-9a: a card that wrote nothing formats successfully");
+  expectEq(g_fakeCardWrites, 36, "DAPI-9a: all thirty-six were attempted");
+
+  // A refusal is the only thing it does notice.
+  reset();
+  g_fakeCardWriteFault = kFakeCardRefuse;
+  expectEq(psxCardFormat(0), 0, "DAPI-9: a refused request fails it");
+  expectEq(g_fakeCardWrites, 1, "DAPI-9: at the first frame");
+}
+
+void testTheFormatEntryPointRefusesABusyChannel() {
+  loadTwoBlockFile();
+  uint8_t buffer[128] = {};
+  leaveChannelZeroBusy(buffer);
+  g_fakeCardWrites = 0;
+
+  PsxFileControlBlock file = makeFile(0);
+  expectEq(psxCardDeviceFormat(&file, ""), 1, "DAPI-9: busy");
+  expectEq(file.error, kPsxCardErrorGeneric, "DAPI-9: 0x10");
+  expectEq(g_fakeCardWrites, 0, "DAPI-9: and nothing was written");
+
+  reset();
+  PsxFileControlBlock idle = makeFile(0);
+  expectEq(psxCardDeviceFormat(&idle, ""), 0, "DAPI-9: an idle channel formats");
+  expectEq(idle.error, 0, "DAPI-9 clears the error");
+}
+
+void testTheDeclinedSlots() {
+  // DAPI-10: the reference's stub returns its caller's $v0, which is never 0 at either
+  // dispatch site. Non-zero is the whole of the behaviour.
+  PsxFileControlBlock file = makeFile(0);
+  file.error = 0x5A;
+  expectEq(psxCardDeviceDecline(&file, "NAME"), 1, "DAPI-10: declined");
+  expectEq(file.error, 0x5A, "DAPI-10: and the error word is left alone");
+}
+
 }  // namespace
 
 int main() {
@@ -528,6 +832,22 @@ int main() {
   testWriteRetiresABadFrame();
   testTheAsyncPathStartsOneFrame();
   testAZeroFrameAsyncRequestCompletesItself();
+  testDeleteSetsBit0x80AlongTheChain();
+  testDeleteNeedsTheNameAndAnIdleChannel();
+  testAFailedDeleteFreesTheFile();
+  testTheBlockCountTruncates();
+  testUndeleteRestoresTheChain();
+  testUndeleteRefusesALiveNameAndABrokenChain();
+  testRenameNeedsAFreeNameAndAnExistingFile();
+  testAFailedRenamePutsTheNameBack();
+  testAListingWalksTheDirectory();
+  testAnEmptyNameAndAStarAreTheSamePattern();
+  testTheListingCursorIsGlobal();
+  testAListingCanEnumerateDeletedFiles();
+  testFormatWritesThirtySixFrames();
+  testFormatIgnoresEveryOutcome();
+  testTheFormatEntryPointRefusesABusyChannel();
+  testTheDeclinedSlots();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

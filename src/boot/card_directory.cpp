@@ -81,11 +81,13 @@ void invalidate(int32_t unit) {
   }
 }
 
-// DIR-1b: how many blocks a file of this size occupies, and how many follow its head.
+// DIR-1b: how many blocks follow a file's head.
+//
+// DAPI-11: the reference truncates, and the four sites that need this all emit the same
+// signed shift. It rounded up here, which agrees for every size the create path can build
+// (DIR-9a makes them whole blocks) and disagrees for any other size a card holds.
 int32_t continuationBlocks(uint32_t size) {
-  const int32_t blocks =
-      static_cast<int32_t>((size + kPsxCardBlockBytes - 1) / kPsxCardBlockBytes);
-  return blocks - 1;
+  return static_cast<int32_t>(size) / kPsxCardBlockBytes - 1;
 }
 
 // DIR-4e: the shared completion. Clears the channel's operation state and reports on
@@ -639,11 +641,347 @@ int32_t psxCardDeviceClose(PsxFileControlBlock* file) {
 
 void psxCardDeviceDeinit() { psxCardResetState(); }
 
+// -- DAPI-9: format ----------------------------------------------------------------------
+
 int32_t psxCardFormat(int32_t unit) {
-  // Group 4's, and unread. DIR-5c keeps auto-format off, so nothing reaches this unless
-  // A0(ADh) turned it on -- and then a failure is the honest answer.
-  (void)unit;
+  const int32_t chan = channelOf(unit);
+  PsxCardDirEntry* dir = g_directory[chan];
+  uint8_t* frame = g_frame[chan];
+
+  psxBzero(frame, kPsxCardSectorBytes);
+  frame[0] = 'M';
+  frame[1] = 'C';
+  psxCardStampFrame(frame);
+  psxRomNewCard();
+  if (psxRomCardWrite(unit, kPsxCardFrameHeader, frame) != 1) {
+    return 0;
+  }
+  // DAPI-9a: the wait is what lets the next request be queued; its answer is discarded.
+  // So a card that accepts every request and writes nothing formats successfully.
+  psxCardWaitOk();
+
+  for (int32_t i = 0; i < kPsxCardDirEntries; ++i) {
+    psxBzero(&dir[i], kPsxCardDirEntryBytes);
+    dir[i].state = kPsxCardEntryFree;
+    dir[i].size = 0;
+    dir[i].next = kPsxCardChainEnd;
+    // DAPI-9b: the frame is not cleared between phases, so bytes past this entry are the
+    // previous one's. Nothing reads them.
+    psxMemcpy(frame, &dir[i], kPsxCardDirEntryBytes);
+    psxCardStampFrame(frame);
+    if (psxRomCardWrite(unit, kPsxCardFrameDirBase + i, frame) != 1) {
+      return 0;
+    }
+    psxCardWaitOutcome();
+  }
+
+  for (int32_t i = 0; i < kPsxCardBrokenEntries; ++i) {
+    g_broken[chan][i] = kPsxCardSpareUnused;
+    psxMemcpy(frame, &g_broken[chan][i], 4);
+    psxCardStampFrame(frame);
+    if (psxRomCardWrite(unit, kPsxCardFrameBrokenBase + i, frame) != 1) {
+      return 0;
+    }
+    psxCardWaitOutcome();
+  }
+  // DAPI-9c: frames 0x24-0x3E keep whatever they held. A spare is reachable only through
+  // a broken-list slot, and every slot has just been cleared.
+  return 1;
+}
+
+// -- DAPI-4 .. DAPI-10: the directory API ------------------------------------------------
+
+namespace {
+
+// DAPI-4a: twenty characters and a terminator, shared by every channel exactly as the
+// reference's is. firstfile fills it; DIR-10's lookup is what reads it.
+char g_pattern[kPsxCardNameBytes + 1];
+
+// Every entry point below starts here: the error is set before the test that can fail,
+// and a channel with an operation running is refused.
+int32_t cardOpBegin(PsxFileControlBlock* file) {
+  file->error = kPsxCardErrorGeneric;
+  if (g_operation[channelOf(static_cast<int32_t>(file->unit))] != 0) {
+    return 0;
+  }
+  psxCardResetState();
+  return 1;
+}
+
+// DAPI-7b: a link the reference follows without checking. `0xFFFF` reaches two megabytes
+// past the table and a corrupt index reaches somewhere inside it; both are out-of-range
+// reads, so HEAP-0 stops the walk instead of reproducing them.
+int32_t chainIndex(uint16_t next) {
+  return next < kPsxCardDirEntries ? static_cast<int32_t>(next) : -1;
+}
+
+// DAPI-7c, DAPI-8: the rollback both take. Every entry the write touched goes back to
+// free -- head included, so the file is gone rather than as it was.
+void freeMarked(PsxCardDirEntry* dir, const uint8_t* marks) {
+  for (int32_t i = 0; i < kPsxCardDirEntries; ++i) {
+    if (marks[i] != 0) {
+      freeEntry(&dir[i]);
+    }
+  }
+}
+
+// DAPI-4a: '*' becomes a run of '?', which is the only wildcard DIR-10a knows.
+void buildPattern(const char* name) {
+  int32_t i = 0;
+  if (psxStrlen(name) != 0) {
+    // DAPI-4b: bounded. The reference copies to the terminator with no limit and runs off
+    // the end of its own buffer, which is FILE-4d's undefined behaviour again.
+    while (i < kPsxCardNameBytes && name[i] != '\0' && name[i] != '*') {
+      g_pattern[i] = name[i];
+      ++i;
+    }
+    if (name[i] != '*') {
+      g_pattern[i] = '\0';
+      return;
+    }
+  }
+  // An empty name lists the card, and so does one that is just '*'.
+  while (i < kPsxCardNameBytes) {
+    g_pattern[i++] = '?';
+  }
+  g_pattern[i] = '\0';
+}
+
+}  // namespace
+
+int32_t psxCardDeviceDelete(PsxFileControlBlock* file, const char* name) {
+  const int32_t unit = static_cast<int32_t>(file->unit);
+  if (cardOpBegin(file) == 0 || psxCardReadDirectory(unit) == 0) {
+    return 1;
+  }
+
+  psxRomSetCardFindMode(0);
+  const int32_t head = psxCardFindEntry(unit, 0, name);
+  if (head == -1) {
+    file->error = kPsxCardErrorNotFound;
+    return 1;
+  }
+
+  const int32_t chan = channelOf(unit);
+  PsxCardDirEntry* dir = g_directory[chan];
+  uint8_t marks[kPsxCardDirEntries] = {};
+
+  // DAPI-6: bit 0x80 goes on and nothing else changes, so the chain survives and DAPI-8
+  // can put it back.
+  dir[head].state = kPsxCardEntryDeleted;
+  marks[head] = kPsxCardEntryFirst;
+
+  int32_t remaining = continuationBlocks(dir[head].size);
+  int32_t i = chainIndex(dir[head].next);
+  // DAPI-7b: the walk trusts the chain. A continuation that is not 0x52, or one that ends
+  // the chain early, stops it -- and the rest of the file is orphaned rather than freed.
+  while (remaining > 0 && i != -1 && dir[i].next != kPsxCardChainEnd &&
+         dir[i].state == kPsxCardEntryMiddle) {
+    dir[i].state = kPsxCardEntryDeletedMiddle;
+    marks[i] = kPsxCardEntryMiddle;
+    --remaining;
+    i = chainIndex(dir[i].next);
+  }
+  if (remaining > 0 && i != -1 && dir[i].next == kPsxCardChainEnd &&
+      dir[i].state == kPsxCardEntryLast) {
+    dir[i].state = kPsxCardEntryDeletedLast;
+    marks[i] = kPsxCardEntryMiddle;
+  }
+
+  // DAPI-7a: the marks put the continuations on the card before the head, which is
+  // create's order and the wrong one here. writeDirectory owns that, not this.
+  if (psxCardWriteDirectory(unit, marks) != 0) {
+    freeMarked(dir, marks);
+    file->error = kPsxCardErrorGeneric;
+    return 1;
+  }
+  file->error = 0;
   return 0;
+}
+
+int32_t psxCardDeviceUndelete(PsxFileControlBlock* file, const char* name) {
+  const int32_t unit = static_cast<int32_t>(file->unit);
+  if (cardOpBegin(file) == 0 || psxCardReadDirectory(unit) == 0) {
+    return 1;
+  }
+
+  // DIR-9b's error, for the same reason: the name has to be free to take.
+  psxRomSetCardFindMode(0);
+  if (psxCardFindEntry(unit, 0, name) != -1) {
+    file->error = kPsxCardErrorExists;
+    return 1;
+  }
+  psxRomSetCardFindMode(1);
+  const int32_t head = psxCardFindEntry(unit, 0, name);
+  psxRomSetCardFindMode(0);
+
+  const int32_t chan = channelOf(unit);
+  PsxCardDirEntry* dir = g_directory[chan];
+  if (head == -1 || dir[head].state != kPsxCardEntryDeleted) {
+    file->error = kPsxCardErrorNotFound;
+    return 1;
+  }
+
+  // DAPI-8: the validation pass, and the only chain check made before a write anywhere in
+  // the subsystem. It walks to the end and requires the end to be a deleted terminator.
+  int32_t remaining = continuationBlocks(dir[head].size);
+  int32_t last = head;
+  int32_t i = chainIndex(dir[head].next);
+  if (i != -1 && remaining > 0) {
+    for (;;) {
+      const int32_t next = chainIndex(dir[i].next);
+      if (next == -1 || dir[i].state != kPsxCardEntryDeletedMiddle) {
+        last = i;
+        break;
+      }
+      if (--remaining <= 0) {
+        last = next;
+        break;
+      }
+      i = next;
+    }
+  } else if (i != -1) {
+    last = i;
+  }
+  if (dir[last].state != kPsxCardEntryDeleted &&
+      dir[last].state != kPsxCardEntryDeletedLast) {
+    file->error = kPsxCardErrorNotFound;
+    return 1;
+  }
+
+  uint8_t marks[kPsxCardDirEntries] = {};
+  dir[head].state = kPsxCardEntryFirst;
+  marks[head] = kPsxCardEntryFirst;
+
+  remaining = continuationBlocks(dir[head].size);
+  i = chainIndex(dir[head].next);
+  // The restoring walk tests the index itself where DAPI-7's tests the entry's link. Not
+  // the same walk written twice -- the reference's two differ here, and so do these.
+  while (remaining > 0 && i != -1 && dir[i].state == kPsxCardEntryDeletedMiddle) {
+    dir[i].state = kPsxCardEntryMiddle;
+    marks[i] = kPsxCardEntryMiddle;
+    i = chainIndex(dir[i].next);
+    --remaining;
+  }
+  if (remaining > 0 && i != -1 && dir[i].state == kPsxCardEntryDeletedLast) {
+    dir[i].state = kPsxCardEntryLast;
+    marks[i] = kPsxCardEntryMiddle;
+  }
+
+  if (psxCardWriteDirectory(unit, marks) != 0) {
+    // The file was recoverable before this and is not afterwards, so the obvious retry
+    // cannot work. Reproduced.
+    freeMarked(dir, marks);
+    file->error = kPsxCardErrorGeneric;
+    return 1;
+  }
+  file->error = 0;
+  return 0;
+}
+
+PsxDirEntry* psxCardDeviceNextFile(PsxFileControlBlock* file, PsxDirEntry* entry) {
+  const int32_t unit = static_cast<int32_t>(file->unit);
+  if (cardOpBegin(file) == 0) {
+    return nullptr;
+  }
+
+  // DAPI-5a: the cursor is DIR-10's own, one word for the whole subsystem -- so an open
+  // between two of these moves the listing, because open's lookup writes it too.
+  const int32_t index = psxCardFindEntry(unit, g_lastFound + 1, g_pattern);
+  if (index == -1) {
+    // Left where it was, which is what makes a finished listing stay finished.
+    file->error = kPsxCardErrorNotFound;
+    return nullptr;
+  }
+
+  const PsxCardDirEntry* found = &g_directory[channelOf(unit)][index];
+  // DAPI-5: the caller sees 0x50 or 0xA0 and cannot tell a head from a continuation. It
+  // never sees a continuation -- DIR-10 matches heads only.
+  entry->attribute = found->state & 0xF0u;
+  entry->size = found->size;
+  // FIO-1's map: data block N starts at frame 64 * (N + 1).
+  entry->head = static_cast<uint32_t>(index * kPsxCardFramesPerBlock +
+                                      kPsxCardFrameDataBase);
+  // Bounded, where the reference's strcpy is not. A name filling all twenty characters
+  // has its terminator written into the next field there; ours simply has none.
+  psxStrncpy(entry->name, found->name, kPsxCardNameBytes);
+  file->error = 0;
+  return entry;
+}
+
+PsxDirEntry* psxCardDeviceFirstFile(PsxFileControlBlock* file, const char* name,
+                                    PsxDirEntry* entry) {
+  const int32_t unit = static_cast<int32_t>(file->unit);
+  if (cardOpBegin(file) == 0 || psxCardReadDirectory(unit) == 0) {
+    return nullptr;
+  }
+  buildPattern(name);
+  g_lastFound = -1;
+  // DAPI-4c: the find mode is deliberately not forced, unlike open's (DIR-9d). A listing
+  // taken with C0(1Ah) set enumerates deleted files, which is how a name reaches undelete.
+  return psxCardDeviceNextFile(file, entry);
+}
+
+int32_t psxCardDeviceRename(PsxFileControlBlock* file, const char* name,
+                            PsxFileControlBlock* file2, const char* name2) {
+  // DAPI-2: the destination's control block is not read. It is also the same block as
+  // `file` by the time this runs, which is what decides the unit.
+  (void)file2;
+
+  const int32_t unit = static_cast<int32_t>(file->unit);
+  if (cardOpBegin(file) == 0 || psxCardReadDirectory(unit) == 0) {
+    return 1;
+  }
+
+  psxRomSetCardFindMode(0);
+  if (psxCardFindEntry(unit, 0, name2) != -1) {
+    file->error = kPsxCardErrorExists;
+    return 1;
+  }
+  const int32_t index = psxCardFindEntry(unit, 0, name);
+  if (index == -1) {
+    file->error = kPsxCardErrorNotFound;
+    return 1;
+  }
+
+  uint8_t marks[kPsxCardDirEntries] = {};
+  PsxCardDirEntry* found = &g_directory[channelOf(unit)][index];
+  psxStrncpy(found->name, name2, kPsxCardNameBytes);
+  marks[index] = kPsxCardEntryFirst;
+
+  if (psxCardWriteDirectory(unit, marks) != 0) {
+    // The cache goes back; the card may already hold the new name. Only one of the two
+    // is undone, which is the reference's own idea of a rollback.
+    psxStrncpy(found->name, name, kPsxCardNameBytes);
+    file->error = kPsxCardErrorGeneric;
+    return 1;
+  }
+  file->error = 0;
+  return 0;
+}
+
+int32_t psxCardDeviceFormat(PsxFileControlBlock* file, const char* name) {
+  // The name is resolved away by the dispatcher and ignored here: a format takes the
+  // whole card, and the unit is in the control block.
+  (void)name;
+  if (cardOpBegin(file) == 0) {
+    return 1;
+  }
+  if (psxCardFormat(static_cast<int32_t>(file->unit)) == 0) {
+    file->error = kPsxCardErrorGeneric;
+    return 1;
+  }
+  file->error = 0;
+  return 0;
+}
+
+int32_t psxCardDeviceDecline(PsxFileControlBlock* file, const char* name) {
+  // DAPI-10: the reference's `jr $ra` returns its caller's $v0, which at both dispatch
+  // sites is the resolver's non-null remainder. Non-zero is the whole of the behaviour;
+  // `error` is left as the block's previous owner left it, there and here.
+  (void)file;
+  (void)name;
+  return 1;
 }
 
 // -- FIO-1 .. FIO-7: read and write ------------------------------------------------------
@@ -909,8 +1247,8 @@ uint32_t* psxCardBrokenList(int32_t chan) { return g_broken[chan]; }
 
 namespace {
 
-// FILE-2b: the shared do-nothing entry point every unimplemented slot points at. Group
-// 3b replaces read and write; group 4 replaces the seven at +0x2C.
+// FILE-2b: the shared do-nothing entry point every unimplemented slot points at. The
+// memory card has none left -- it is here for `init`, `transfer` and `ioctl`.
 int32_t unimplementedOp() { return 0; }
 
 }  // namespace
@@ -934,11 +1272,21 @@ void psxAddMemCardDevice() {
   device.ioctl = stub;
   device.read = psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceRead));
   device.write = psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceWrite));
-  for (auto& reserved : device.reserved2C) {
-    reserved = stub;
-  }
+  // DAPI-1: the first device to populate any of these.
+  device.erase = psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceDelete));
+  device.undelete =
+      psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceUndelete));
+  device.firstfile =
+      psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceFirstFile));
+  device.nextfile =
+      psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceNextFile));
+  device.format = psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceFormat));
+  device.rename = psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceRename));
+  // DAPI-10: declined, which is not the same as the shared stub -- that one reports
+  // success. The reference uses a second stub of its own here.
+  device.op40 = psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceDecline));
+  device.op4C = device.op40;
   device.deinit = psxDeviceEntryAddr(reinterpret_cast<const void*>(&psxCardDeviceDeinit));
-  device.reserved4C = stub;
 
   psxCardInitDirectoryState();
   // The reference forwards AddDevice's result; nothing analysed reads it, and CON-3's

@@ -113,7 +113,13 @@ kB0Table:
     .word psxPutchar                    /* B0(3Dh) */
     Unimplemented 0x01                  /* B0(3Eh) gets: deferred, see CHR-8 */
     .word psxPuts                       /* B0(3Fh) */
-    Unimplemented 0x07                  /* B0(40h)-B0(46h) */
+    .word psxFileOp40                   /* B0(40h) */
+    .word psxFormatDevice               /* B0(41h) */
+    .word psxFirstFile                  /* B0(42h) */
+    .word psxNextFile                   /* B0(43h) */
+    .word psxRenameFile                 /* B0(44h) */
+    .word psxDeleteFile                 /* B0(45h) */
+    .word psxUndeleteFile               /* B0(46h) */
     .word psxAddDevice                  /* B0(47h) */
     .word psxRemoveDevice               /* B0(48h) */
     .word psxPrintInstalledDevices      /* B0(49h) */
@@ -130,7 +136,8 @@ kB0Table:
     .word getC0TableAddr                /* B0(56h) */
     .word getB0TableAddr                /* B0(57h) */
     .word psxCardPort                   /* B0(58h) */
-    Unimplemented 0x02                  /* B0(59h)-B0(5Ah) */
+    .word psxFileOp4C                   /* B0(59h) */
+    Unimplemented 0x01                  /* B0(5Ah) */
     .word psxChangeClearPad             /* B0(5Bh) */
     .word psxCardState                  /* B0(5Ch) */
     .word psxCardWait                   /* B0(5Dh) */
