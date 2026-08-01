@@ -100,15 +100,16 @@ is the front door for running. This is the working document.
   read, write and info — one step per interrupt, with the sector payload as steps rather
   than as the routine the reference patches into its own exception entry (`PROTO-7`).
   The memory card is now complete as far as the transport goes: a request queued through
-  `_card_read` is scheduled, driven byte by byte and reported. The self-test drives one
-  end to end on a CPU (`PROTO-11`).
+  `_card_read` is scheduled, driven byte by byte and reported. **The self-test drives all
+  140 steps of a read against a real card** (`PROTO-11`, `CARD-7d`) -- one protocol step
+  per interrupt, the payload, the checksum and the report.
 - **The memory card's directory** (`docs/spec/33-card-directory.md`): the `"bu"` device,
   its `open`, `close` and `deinit`, the two directory transfers, the name lookup and the
   five A0 slots the whole thing is built on. A filename now resolves to a memory card:
   `open("bu00:NAME", mode)` reads the header, reuses or reloads a fifteen-entry cache,
   and either finds a file or claims blocks for one and writes the directory back. The
-  self-test drives it to the point the emulator allows -- the request is queued and the
-  watchdog ends the wait (`DIR-14`).
+  self-test opens a name on a real card, so the header and directory are read over the
+  transport rather than timed out (`DIR-14`).
 - **The memory card's `read` and `write`** (`docs/spec/34-card-file-io.md`): a file offset
   becomes a card frame by walking the chain, transfers are chunked by block, and a frame
   the card refuses is retired into the broken-frame list with its data moved to a spare.
@@ -152,11 +153,10 @@ is the front door for running. This is the working document.
   not register a device yet and nothing can read a disc. The driver underneath it is
   complete: a command can be issued, the drive answers, and every one of the five causes
   does what `docs/analysis/47` found.
-- **Any of it against real hardware.** The DUART is not emulated here, so the serial
-  console's register sequence is verified against a fake in `tests/` and by nothing else.
-  The CD-ROM is no longer on this list — `CDC-17`'s step runs a whole command against the
-  emulator's drive. The controller port is emulated too and is still not driven from a
-  step, which is §5 item 1.
+- **The DUART, and only the DUART.** It is not emulated here, so the serial console's
+  register sequence is verified against a fake in `tests/` and by nothing else. Everything
+  else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
+  drive, and `CARD-7d` a whole 140-step memory card read against a real card.
 - **Most A-functions are still unexecuted.** `printf` now runs on a CPU (`SELF-8`), but
   the string, memory and conversion library, the heap and sorting have never been called
   there — only host-tested.
@@ -194,6 +194,7 @@ implementation and tests.
 | `DEV-2a`, `FD-2b` | A table's own users are the wrong place to learn who advertises it. Both requirements claimed their table had no low-memory pointer, having read only the functions that consume it; `C0(12h)` publishes both. Read the initialiser too. |
 | `DIR-4a`, `FILE-2a` | The same again, twice more, and both were load-bearing. `PROTO-8` called five A0 slots "read by nothing" having read only the driver that calls them; they are the card file system's completion flags. `FILE-2a` called `open`'s third argument a leftover register; it is `mode`, and the memory card reads a block count out of it. **"Nothing reads it" is a claim about code that does not exist yet.** |
 | `FIO-7d`, `DIR-4f` | **Structural symmetry is a hypothesis, not evidence.** `FIO-7d` implemented the asynchronous write's completion as the read's, on the argument that the two paths mirror each other everywhere else. All three of its claims were wrong (`AOP-4`), and `DIR-4f`'s invented event spec for the fifth outcome was wrong too. Mark what is taken on symmetry, and read it before anything is built on it — which is what `FIO-7d` did, and is why this cost one group rather than three. |
+| `CHAIN-2a`, `CARD-7d` | **A deferred open question is a debt, and the group it was deferred to has to pay it.** The card's `StartCard` calls a routine `docs/analysis/32` recorded as "what is this, group 2's" — and group 2 never came back. Nothing configured the controller port, so no transfer could clock a byte, and `DIR-14` recorded the symptom as an emulator limitation for four groups. Underneath it, the chain table's stride disagreed between the C++ and the assembly, which only a caller using a chain other than `0` could ever notice. **Neither was reachable by any layer below the emulator**, and the host stub for the chain table encoded the same mistake as the code. |
 | `ABORT-3` | **A `jr $ra` is not evidence that a function returns.** `ioabort`'s was believed for three groups running, and the call before it turned out to be a `longjmp`. Read what a function calls, not only how it ends — the same failure as `DEV-2a`, one level down. |
 | `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8`, `DLV-7`, `RCNT-10` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
 
@@ -477,9 +478,13 @@ Four layers, none of which is complete:
   Verified twice, by inverting `psxStartRCnt`'s I_MASK store and by registering the
   default interrupt node before the timer nodes instead of after: both leave `checkimage`
   and every host test passing, and both fail only in `runimage.py`, at `0xE4` and `0xE5`.
-- **`DIR-14`'s timeout has no explanation.** The step passes because the watchdog ends the
-  wait, and "the emulator has no controller port" was why. It has one (§5b), so the pass
-  is currently evidence that the driver gives up, not that it is right. §5 item 1.
+- ~~**`DIR-14`'s timeout has no explanation.**~~ Closed, and it was two of ours stacked:
+  `CHAIN-2a` put the transfer node in a chain the exception walk never visits, and
+  `CARD-7d` -- the port start `StartCard` calls and this project never implemented -- left
+  the baud rate at zero. Both were invisible to every layer below the emulator: the host
+  stub for the chain table had the same four-byte stride as the bug, and no test can
+  notice a routine that was never written. **The lesson is `DEV-2a`'s again: an open
+  question deferred to a later group has to be picked up by that group.**
 - **`src/kernel/rcnt_shim.cpp`** (`RCNT-10`). Every decision the five `B0` entry points
   make is host-tested, but the counter and I_MASK accesses are not — including the field
   offsets and the three-write order `SetRCnt` depends on.
@@ -488,12 +493,11 @@ Four layers, none of which is complete:
   cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
   verifier delivers before it acknowledges" and "a callback is actually reachable" are
   both unverified until something runs the image.
-- **Every device's register sequence except the CD-ROM's.** The DUART (`SIO-13a`) and the
-  controller port (`PROTO-10`) are driven against a fake part in `tests/` and against
-  nothing else — `CDC-17` closed the CD's half of this —
+- **The DUART's register sequence** (`SIO-13a`) is driven against a fake part in `tests/`
+  and against nothing else. It is the last one: `CDC-17` closed the CD-ROM's and
+  `CARD-7d` closed the controller port's —
   see `docs/emulator-harness.md` §5a for why, and read it before writing a self-test step
-  that touches hardware. What the self-test *does* prove for the card (`PROTO-11`) is the
-  chain around the protocol: queue, schedule, register, step, time out, report.
+  that touches hardware.
 - **The serial console's data paths** (`SIO-13a`). The self-test installs it and opens
   both descriptors on a CPU, so `A0(98h)`, the descriptor, `SIO-5`'s and `SIO-6`'s whole
   register sequence and `FILE-8`'s dispatch into a real entry point are all exercised.
@@ -516,18 +520,7 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **Find out why `DIR-14`'s card request times out.** The self-test queues a memory-card
-   read and the watchdog ends the wait, and the explanation on record was "the emulator
-   has no controller port". It has one (`docs/emulator-harness.md` §5b): `SIO0_STAT`
-   reads `0x05` idle and `0x07` with a byte in the receive FIFO after a select. So
-   something in `PROTO`'s register sequence, its timing, or the `I_STAT` bit 7 wiring is
-   wrong, and this is the last device the project drives against its own fake alone.
-
-   `CDC-17` is the worked example to copy: the CD's step failed on its first run, a
-   throwaway step that posted registers and counted iterations said exactly why within two
-   attempts, and the answer corrected a claim in `docs/analysis/45` as well.
-
-2. **The CD-ROM, group 3 — the `"cdrom"` file system.** The driver underneath it is
+1. **The CD-ROM, group 3 — the `"cdrom"` file system.** The driver underneath it is
    complete (`docs/spec/38-cdrom-commands.md`). What is left is the device's seven entry
    points, `A0(A4h)`/`A0(A5h)`, the five events `43` found it opening, and the disc's
    directory format. `A0(96h)` registers the device and is group 3's, so nothing can read
@@ -537,14 +530,14 @@ Four layers, none of which is complete:
    every command and produces nowhere, and **`A0(A1h)` `SystemError`**, which group 3 calls
    eight times and which is still named by convention rather than read.
 
-3. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
+2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
    are unread. Smaller than anything above it.
 
-4. **Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU. What is
+3. **Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU. What is
    missing is the hardware setup that makes an event arrive at all. Neither the controller
    port nor the CD-ROM is on this list any more.
-5. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
+4. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
    calls `printf` through the A0 vector, so the shape exists and the first A-function has
    run on a CPU. Every other one — the string, memory and conversion library, the heap,
    sorting — still has not: the host tests cover their logic but not their ROM residency,
