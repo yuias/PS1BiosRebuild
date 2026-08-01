@@ -12,7 +12,7 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 69 | 192 |
+| A0 | 76 | 192 |
 | B0 | 57 | 94 |
 | C0 | 21 | 30 |
 
@@ -127,6 +127,10 @@ is the front door for running. This is the working document.
   dispatchers, and the card's `delete`, `undelete`, `firstfile`, `nextfile`, `rename` and
   `format` behind them. A card can now be listed, a file deleted and brought back, and a
   blank card formatted.
+- **The CD-ROM's interrupt plumbing** (`docs/spec/37-cdrom-interrupts.md`): the first
+  group of `docs/analysis/43-cdrom-survey.md`'s three. Two chain nodes on **chain `0`**,
+  the drive's five-way interrupt dispatch, the DMA's sector countdown, and the
+  per-node acknowledge switch. The five causes are a stub until group 2.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -138,8 +142,9 @@ is the front door for running. This is the working document.
 - **Drivers for most of the non-timer sources.** `C0(0Ch)` reports CD-ROM, DMA, GPU, SPU
   and the rest as events, and nothing configures that hardware. The controller port
   (`I_STAT` bit 7) is the exception: the memory card transport claims it and drives it.
-- **The CD-ROM** (`A0(96h)`) is untouched, and it is the only device left with the
-  directory API on the shared stub.
+- **The rest of the CD-ROM.** Group 1 of three is in; the command interface (group 2) and
+  the `"cdrom"` file system (group 3) are not, so `A0(96h)` does not register a device yet
+  and nothing can read a disc.
 - **Any of it against real hardware.** Nothing this project drives — the DUART, the
   controller port — is emulated here, so every device's register sequence is verified
   against a fake in `tests/` and by nothing else.
@@ -471,8 +476,9 @@ Four layers, none of which is complete:
   cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
   verifier delivers before it acknowledges" and "a callback is actually reachable" are
   both unverified until something runs the image.
-- **Every device's register sequence.** The DUART (`SIO-13a`) and the controller port
-  (`PROTO-10`) are both driven against a fake part in `tests/` and against nothing else —
+- **Every device's register sequence.** The DUART (`SIO-13a`), the controller port
+  (`PROTO-10`) and now the CD-ROM (`CDI-11`) are all driven against a fake part in
+  `tests/` and against nothing else —
   see `docs/emulator-harness.md` §5a for why, and read it before writing a self-test step
   that touches hardware. What the self-test *does* prove for the card (`PROTO-11`) is the
   chain around the protocol: queue, schedule, register, step, time out, report.
@@ -498,11 +504,19 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **`A0(96h)`, the CD-ROM.** The memory card is finished, and this is the last device
-   with the directory API on the shared stub. The serial console is the template —
-   analyse the part, put every register access behind one accessor, and let `tests/`
-   substitute a fake. None of this hardware is emulated here — see
-   `docs/emulator-harness.md` §5a before deciding what a self-test step can do with it.
+1. **The CD-ROM, groups 2 and 3.** `docs/analysis/43-cdrom-survey.md` maps the subsystem
+   and splits it; the interrupt plumbing (group 1) is done. What is left:
+
+   - **Group 2, the command interface.** `A0(78h)`, `A0(7Ch)`, `A0(7Eh)`, `A0(81h)`,
+     `A0(95h)`, the shared entry at `0xBFC06548`, and the five state functions `CDI-9`
+     leaves stubbed. The busy word and its `0xFFFF` idle value belong here.
+   - **Group 3, the file system.** The `"cdrom"` device's seven entry points,
+     `A0(A4h)`/`A0(A5h)`, the five events, and the disc's directory format. `A0(96h)`
+     registers the device and is group 3's.
+
+   None of this hardware is emulated here — see `docs/emulator-harness.md` §5a before
+   deciding what a self-test step can do with it. The fake part in `tests/` is what
+   `CDI-10`'s split exists for.
 
 2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
