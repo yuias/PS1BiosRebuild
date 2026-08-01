@@ -31,6 +31,8 @@ extern FakeCardFault g_fakeCardWriteFault;
 extern int32_t g_fakeCardReads;
 extern int32_t g_fakeCardWrites;
 extern int32_t g_fakeCardInfos;
+// AOP-4a: the transport refusing the write's closing handshake.
+extern bool g_fakeCardInfoRefuse;
 // The sectors the last run touched, in order, so a test can assert DIR-8a's ordering.
 inline constexpr int32_t kMaxFakeCardTrace = 128;
 extern int32_t g_fakeCardWriteTrace[kMaxFakeCardTrace];
@@ -39,6 +41,18 @@ extern int32_t g_fakeCardWriteTraceCount;
 extern int32_t g_fakeCardDelivers;
 extern int32_t g_fakeCardUndelivers;
 extern int32_t g_fakeCardLastDeliverSpec;
+
+// AOP-1: the asynchronous API is a state machine of one step per interrupt, so a stub that
+// reports inside the request re-enters it -- a completion would run before the caller has
+// finished recording what it started. With this set, a request is accepted and its outcome
+// is held; runFakeCard() then plays the interrupt. That is the hardware's own order, and
+// the synchronous groups do not want it: their waits would never terminate.
+extern bool g_fakeCardDefer;
+
+// Delivers the held outcome, if there is one, through the slot the transport would call.
+// Returns 1 when it delivered, so a test can drive a whole transfer with `while
+// (runFakeCard()) {}` and count the steps.
+int32_t runFakeCard();
 
 void resetFakeCard();
 // Writes 'M','C' into a channel's header frame and a valid checksum into every frame,

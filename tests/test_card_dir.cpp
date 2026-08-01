@@ -494,6 +494,241 @@ void testAZeroFrameAsyncRequestCompletesItself() {
   expectEq(psxCardOperation(0), 0, "FIO-7c released the channel");
 }
 
+// -- AOP-1 .. AOP-7: the asynchronous API ------------------------------------------------
+
+// A one-block file at entry 0, opened for an asynchronous transfer. Every test below
+// drives the interrupts by hand (AOP-1), so the fake holds its outcomes from here.
+void openAsyncFile(PsxFileControlBlock* file) {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 0, kPsxCardEntryFirst, kPsxCardBlockBytes, kPsxCardChainEnd, "DATA");
+  psxCardLoadDirectory(0);
+  *file = makeFile(0);
+  psxCardDeviceOpen(file, "DATA", 0x8000);
+  file->flags = kPsxCardTransferAsync;
+  g_fakeCardWrites = 0;
+  g_fakeCardReads = 0;
+  g_fakeCardInfos = 0;
+  g_fakeCardWriteTraceCount = 0;
+  g_fakeCardDefer = true;
+}
+
+void testTheAsyncWriteEndsWithAnInfoHandshake() {
+  PsxFileControlBlock file{};
+  openAsyncFile(&file);
+
+  uint8_t buffer[0x100] = {};
+  expectEq(psxCardDeviceWrite(&file, buffer, 0x100), 0, "FIO-7 returns 0 immediately");
+  expectEq(psxCardOperation(0), 3, "AOP-1: code 3 is a write");
+  expectEq(g_fakeCardWrites, 1, "FIO-7 starts one frame");
+
+  expectEq(runFakeCard(), 1, "the first frame's interrupt");
+  expectEq(g_fakeCardWrites, 2, "AOP-4: and the second frame follows");
+  expectEq(file.position, 0x80, "FIO-7a: a frame at a time");
+
+  expectEq(runFakeCard(), 1, "the second frame's interrupt");
+  // AOP-4: not the read's completion. FIO-7d guessed symmetry and this is the handshake.
+  expectEq(g_fakeCardInfos, 1, "AOP-4: the last frame is followed by an info handshake");
+  expectEq(psxCardOperation(0), 7, "AOP-4: and the operation waits for it under code 7");
+  expectEq(file.position, 0x80, "AOP-4b: the last frame's position has not landed yet");
+
+  expectEq(runFakeCard(), 1, "the handshake's interrupt");
+  expectEq(file.position, 0x100, "AOP-4b: it lands in code 7");
+  expectEq(psxCardOperation(0), 0, "AOP-1a: and the operation is finished");
+  expectEq(g_fakeCardLastDeliverSpec, 0x0004, "AOP-1a: reported as done");
+}
+
+void testTheAsyncReadLeavesItsLastFrameUncounted() {
+  PsxFileControlBlock file{};
+  openAsyncFile(&file);
+
+  uint8_t buffer[0x100] = {};
+  expectEq(psxCardDeviceRead(&file, buffer, 0x100), 0, "FIO-7 returns 0 immediately");
+  expectEq(psxCardOperation(0), 2, "AOP-1: code 2 is a read");
+  while (runFakeCard() != 0) {
+  }
+  expectEq(g_fakeCardReads, 2, "AOP-1: two frames, two interrupts");
+  expectEq(psxCardOperation(0), 0, "AOP-1a: finished");
+  expectEq(g_fakeCardInfos, 0, "AOP-4: a read has no closing handshake");
+  // AOP-4b: one frame short of what the same synchronous transfer would leave, and of
+  // what the asynchronous WRITE above leaves.
+  expectEq(file.position, 0x80, "AOP-4b: the read's last frame does not advance it");
+}
+
+void testARefusedHandshakeLeavesTheChannelBusy() {
+  PsxFileControlBlock file{};
+  openAsyncFile(&file);
+  g_fakeCardInfoRefuse = true;
+
+  uint8_t buffer[0x80] = {};
+  psxCardDeviceWrite(&file, buffer, 0x80);
+  expectEq(runFakeCard(), 1, "the only frame's interrupt");
+  expectEq(g_fakeCardLastDeliverSpec, 0x8000, "AOP-4a: the caller is told it failed");
+  // AOP-4a: the store is past the branch, so it runs after finishOperation cleared it.
+  expectEq(psxCardOperation(0), 7, "AOP-4a: and the channel is left busy for good");
+
+  PsxFileControlBlock other = makeFile(0);
+  expectEq(psxCardDeviceDelete(&other, "DATA"), 1, "AOP-4a: everything else is refused");
+}
+
+void testTheFifthOutcomeReallocatesAcrossThreeInterrupts() {
+  PsxFileControlBlock file{};
+  openAsyncFile(&file);
+  // Frame 1 of the file is sector 0x41; refuse it, which is what the fifth outcome is.
+  g_fakeCardWriteFault = kFakeCardBadFrame;
+  g_fakeCardBadSector = 0x41;
+
+  uint8_t buffer[0x100] = {};
+  psxCardDeviceWrite(&file, buffer, 0x100);
+  expectEq(runFakeCard(), 1, "frame 0 is fine");
+  expectEq(runFakeCard(), 1, "frame 1 is refused");
+  expectEq(psxCardOperation(0), 5, "AOP-3: which starts a reallocation, not a report");
+  expectEq(g_fakeCardWriteTrace[2], kPsxCardFrameSpareBase, "AOP-3: the data goes to a spare");
+  expectEq(static_cast<long>(psxCardBrokenList(0)[0]),
+           static_cast<long>(kPsxCardSpareDead), "FIO-3a: claimed before it is named");
+
+  expectEq(runFakeCard(), 1, "the spare took it");
+  expectEq(psxCardOperation(0), 6, "AOP-3a: code 6 writes the list back");
+  expectEq(g_fakeCardWriteTrace[3], kPsxCardFrameBrokenBase, "AOP-3a: to frame 0x10");
+  // AOP-3: one frame behind the frame that failed. Frame 1 was refused and frame 0's
+  // sector is what gets retired.
+  expectEq(static_cast<long>(psxCardBrokenList(0)[0]), 0x40,
+           "AOP-3: the wrong sector, faithfully");
+
+  expectEq(runFakeCard(), 1, "the list is on the card");
+  expectEq(psxCardOperation(0), 7, "AOP-3a: back to a write, whose last frame is done");
+  expectEq(g_fakeCardInfos, 1, "AOP-4: so the handshake follows");
+}
+
+void testAFifthOutcomeOnTheFirstFrame() {
+  PsxFileControlBlock file{};
+  openAsyncFile(&file);
+  g_fakeCardWriteFault = kFakeCardBadFrame;
+  g_fakeCardBadSector = 0x40;
+
+  uint8_t buffer[0x80] = {};
+  psxCardDeviceWrite(&file, buffer, 0x80);
+  expectEq(runFakeCard(), 1, "the first frame is refused");
+  // AOP-3b: there is no previous frame to name, and the reference reads in front of the
+  // caller's buffer to find one. HEAP-0 stops there.
+  expectEq(psxCardOperation(0), 0, "AOP-3b: refused rather than reproduced");
+  expectEq(g_fakeCardLastDeliverSpec, 0x8000, "AOP-1b: through the failure path");
+}
+
+void testTheAsyncLoadWalksThirtySixFrames() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 2, kPsxCardEntryFirst, kPsxCardBlockBytes, kPsxCardChainEnd, "AAA");
+  g_fakeCardDefer = true;
+  g_fakeCardReads = 0;
+
+  expectEq(psxCardStartLoad(0), 1, "AOP-5 accepts the first request");
+  expectEq(psxCardOperation(0), 4, "AOP-5: code 4");
+  int32_t steps = 0;
+  while (runFakeCard() != 0) {
+    ++steps;
+  }
+  expectEq(steps, 36, "AOP-5: one interrupt per frame, and DIR-6's thirty-six of them");
+  expectEq(g_fakeCardReads, 36, "AOP-5: all of them reads");
+  expectEq(psxCardOperation(0), 0, "AOP-1a: finished");
+  expectEq(g_fakeCardLastDeliverSpec, 0x0004, "AOP-5: reported as done");
+  expectEq(static_cast<long>(psxCardDirectory(0)[2].state), kPsxCardEntryFirst,
+           "AOP-5: and the cache is filled");
+  expectEq(static_cast<long>(psxCardBrokenList(0)[0]),
+           static_cast<long>(kPsxCardSpareUnused), "AOP-5: including the broken list");
+}
+
+void testTheAsyncLoadCollectsDeletedFiles() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 0, kPsxCardEntryDeleted, kPsxCardBlockBytes, kPsxCardChainEnd, "GONE");
+
+  // DIR-6 keeps it -- its reachability pass seeds on deleted heads as well as live ones.
+  psxCardLoadDirectory(0);
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryDeleted,
+           "DIR-6b: the synchronous load keeps a deleted file");
+
+  g_fakeCardDefer = true;
+  psxCardStartLoad(0);
+  while (runFakeCard() != 0) {
+  }
+  // AOP-5a: and the asynchronous one does not. One A0(ACh) and DAPI-8 has nothing left.
+  expectEq(static_cast<long>(psxCardDirectory(0)[0].state), kPsxCardEntryFree,
+           "AOP-5a: the asynchronous load frees it");
+}
+
+void testTheAsyncLoadSkipsABadChecksum() {
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 2, kPsxCardEntryFirst, kPsxCardBlockBytes, kPsxCardChainEnd, "AAA");
+  g_fakeCard[0][3][kFakeCardFrameBytes - 1] ^= 0xFF;  // entry 2's frame
+
+  // DIR-6 fails the whole load over it.
+  expectEq(psxCardLoadDirectory(0), 0, "DIR-6: a bad checksum invalidates");
+
+  reset();
+  formatFakeCard(0);
+  putEntry(0, 2, kPsxCardEntryFirst, kPsxCardBlockBytes, kPsxCardChainEnd, "AAA");
+  g_fakeCard[0][3][kFakeCardFrameBytes - 1] ^= 0xFF;
+  g_fakeCardDefer = true;
+  psxCardStartLoad(0);
+  while (runFakeCard() != 0) {
+  }
+  // AOP-5a: it skips the copy and carries on to the end.
+  expectEq(g_fakeCardLastDeliverSpec, 0x0004, "AOP-5a: the load still succeeds");
+  expectEq(static_cast<long>(psxCardDirectory(0)[2].state), kPsxCardEntryFree,
+           "AOP-5a: the entry keeps whatever was in the cache");
+}
+
+void testAnAsyncLoadOfAnUnformattedCard() {
+  reset();
+  g_fakeCardDefer = true;
+  expectEq(psxCardStartLoad(0), 1, "AOP-5b accepts");
+  expectEq(runFakeCard(), 1, "the header arrives");
+  // AOP-5b: not a failure -- the same outcome the transport uses for a card it has not
+  // seen, and there is no auto-format hook here.
+  expectEq(g_fakeCardLastDeliverSpec, 0x2000, "AOP-5b: reported as a new card");
+  expectEq(psxCardOperation(0), 0, "AOP-1a: and finished");
+}
+
+void testTheWriteTestIsAnOperation() {
+  reset();
+  formatFakeCard(0);
+  g_fakeCardDefer = true;
+  g_fakeCardWrites = 0;
+
+  expectEq(psxCardStartWriteTest(0), 1, "AOP-6 accepts");
+  expectEq(psxCardOperation(0), 8, "AOP-6: code 8");
+  expectEq(g_fakeCardWriteTrace[0], kPsxCardFrameWriteTest, "AOP-6: frame 0x3F");
+  expectEq(runFakeCard(), 1, "its interrupt");
+  expectEq(psxCardOperation(0), 0, "AOP-1: code 8 has nothing to follow it");
+  expectEq(g_fakeCardLastDeliverSpec, 0x0004, "AOP-1: reported as done");
+}
+
+void testLoadingBothChannels() {
+  reset();
+  formatFakeCard(0);
+  formatFakeCard(1);
+  putEntry(0, 0, kPsxCardEntryFirst, kPsxCardBlockBytes, kPsxCardChainEnd, "ONE");
+  // Channel 1's entries live in its own frames.
+  {
+    uint8_t* frame = g_fakeCard[1][1];
+    std::memset(frame, 0, kFakeCardFrameBytes);
+    frame[0] = static_cast<uint8_t>(kPsxCardEntryFirst);
+    const uint32_t size = kPsxCardBlockBytes;
+    std::memcpy(frame + 4, &size, 4);
+    const uint16_t next = kPsxCardChainEnd;
+    std::memcpy(frame + 8, &next, 2);
+    std::strncpy(reinterpret_cast<char*>(frame + 10), "TWO", kPsxCardNameBytes);
+    stampFakeFrame(1, 1);
+  }
+
+  expectEq(psxCardLoadBothChannels(), 0, "AOP-7 always answers 0");
+  expectEq(g_fakeCardReads, 72, "AOP-7: two synchronous loads, thirty-six frames each");
+  expect(std::strncmp(psxCardDirectory(0)[0].name, "ONE", 3) == 0, "AOP-7: channel 0");
+  expect(std::strncmp(psxCardDirectory(1)[0].name, "TWO", 3) == 0, "AOP-7: channel 1");
+}
+
 // -- DAPI-6, DAPI-7: delete ------------------------------------------------------------
 
 // A two-block file at entries 0 and 1, loaded into the cache.
@@ -848,6 +1083,17 @@ int main() {
   testFormatIgnoresEveryOutcome();
   testTheFormatEntryPointRefusesABusyChannel();
   testTheDeclinedSlots();
+  testTheAsyncWriteEndsWithAnInfoHandshake();
+  testTheAsyncReadLeavesItsLastFrameUncounted();
+  testARefusedHandshakeLeavesTheChannelBusy();
+  testTheFifthOutcomeReallocatesAcrossThreeInterrupts();
+  testAFifthOutcomeOnTheFirstFrame();
+  testTheAsyncLoadWalksThirtySixFrames();
+  testTheAsyncLoadCollectsDeletedFiles();
+  testTheAsyncLoadSkipsABadChecksum();
+  testAnAsyncLoadOfAnUnformattedCard();
+  testTheWriteTestIsAnOperation();
+  testLoadingBothChannels();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

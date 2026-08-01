@@ -123,6 +123,11 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0xAA: ("psxCardCallbackNewCard", "DIR-4"),
     0xAB: ("psxCardInfoOperation", "DIR-8c"),
     0xAD: ("psxCardAuto", "DIR-5c"),
+    # docs/spec/36-card-async-api.md, AOP-5 .. AOP-7. 0x55 and 0x70 are one function.
+    0x55: ("psxCardLoadBothChannels", "AOP-7"),
+    0x70: ("psxCardLoadBothChannels", "AOP-7"),
+    0xAC: ("psxCardStartLoad", "AOP-5"),
+    0xAF: ("psxCardStartWriteTest", "AOP-6"),
     0xAE: ("psxCardCallbackFifth", "DIR-4"),
     # docs/spec/28-io-abort.md, ABORT-1.
     0xB2: ("psxIoAbortExit", "ABORT-1"),

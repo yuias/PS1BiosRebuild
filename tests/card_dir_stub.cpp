@@ -11,6 +11,7 @@ FakeCardFault g_fakeCardWriteFault = kFakeCardOk;
 int32_t g_fakeCardReads = 0;
 int32_t g_fakeCardWrites = 0;
 int32_t g_fakeCardInfos = 0;
+bool g_fakeCardInfoRefuse = false;
 int32_t g_fakeCardWriteTrace[kMaxFakeCardTrace];
 int32_t g_fakeCardWriteTraceCount = 0;
 int32_t g_fakeCardDelivers = 0;
@@ -18,32 +19,55 @@ int32_t g_fakeCardUndelivers = 0;
 int32_t g_fakeCardLastDeliverSpec = 0;
 int32_t g_fakeCardBadSector = -1;
 
+bool g_fakeCardDefer = false;
+
 namespace {
 
 int32_t g_lastPort = 0;
+// -1 when no interrupt is outstanding.
+int32_t g_pendingOutcome = -1;
 
-void report(FakeCardFault fault, int32_t sector) {
+int32_t outcomeOf(FakeCardFault fault, int32_t sector) {
   if (fault == kFakeCardBadFrame && sector != g_fakeCardBadSector) {
-    psxCardCallbackDone();
-    return;
+    return kPsxCardOutcomeDone;
   }
   switch (fault) {
-    case kFakeCardFail:
-      psxCardCallbackFailed();
-      return;
-    case kFakeCardNewCard:
-      psxCardCallbackNewCard();
-      return;
-    case kFakeCardBadFrame:
-      psxCardCallbackFifth();
-      return;
-    default:
-      psxCardCallbackDone();
-      return;
+    case kFakeCardFail: return kPsxCardOutcomeFailed;
+    case kFakeCardNewCard: return kPsxCardOutcomeNewCard;
+    case kFakeCardBadFrame: return kPsxCardOutcomeFifth;
+    default: return kPsxCardOutcomeDone;
   }
 }
 
+void deliver(int32_t outcome) {
+  switch (outcome) {
+    case kPsxCardOutcomeFailed: psxCardCallbackFailed(); return;
+    case kPsxCardOutcomeNewCard: psxCardCallbackNewCard(); return;
+    case kPsxCardOutcomeFifth: psxCardCallbackFifth(); return;
+    default: psxCardCallbackDone(); return;
+  }
+}
+
+void report(FakeCardFault fault, int32_t sector) {
+  const int32_t outcome = outcomeOf(fault, sector);
+  if (g_fakeCardDefer) {
+    g_pendingOutcome = outcome;
+    return;
+  }
+  deliver(outcome);
+}
+
 }  // namespace
+
+int32_t runFakeCard() {
+  if (g_pendingOutcome < 0) {
+    return 0;
+  }
+  const int32_t outcome = g_pendingOutcome;
+  g_pendingOutcome = -1;
+  deliver(outcome);
+  return 1;
+}
 
 void resetFakeCard() {
   for (int32_t chan = 0; chan < 2; ++chan) {
@@ -58,12 +82,15 @@ void resetFakeCard() {
   g_fakeCardReads = 0;
   g_fakeCardWrites = 0;
   g_fakeCardInfos = 0;
+  g_fakeCardInfoRefuse = false;
   g_fakeCardWriteTraceCount = 0;
   g_fakeCardDelivers = 0;
   g_fakeCardUndelivers = 0;
   g_fakeCardLastDeliverSpec = 0;
   g_fakeCardBadSector = -1;
   g_lastPort = 0;
+  g_fakeCardDefer = false;
+  g_pendingOutcome = -1;
 }
 
 void stampFakeFrame(int32_t chan, int32_t frame) {
@@ -132,7 +159,12 @@ int32_t psxRomCardWrite(int32_t port, int32_t sector, void* buffer) {
 int32_t psxRomCardInfo(int32_t port) {
   g_lastPort = port;
   ++g_fakeCardInfos;
-  psxCardCallbackDone();
+  if (g_fakeCardInfoRefuse) {
+    return 0;
+  }
+  // An info request has no fault of its own: the card is either there or the transport
+  // refuses. AOP-4's handshake is the one caller that needs it deferred.
+  report(kFakeCardOk, -1);
   return 1;
 }
 

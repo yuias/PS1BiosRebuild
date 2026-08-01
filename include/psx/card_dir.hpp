@@ -135,6 +135,29 @@ int32_t psxCardAuto(int32_t flag);
 // A0(ABh). Marks the channel busy and queues an info request; 1 when it was accepted.
 int32_t psxCardInfoOperation(int32_t unit);
 
+// -- AOP-5, AOP-6, AOP-7: the asynchronous A0-level API ---------------------------------
+//
+// Implements docs/spec/36-card-async-api.md. Each of these queues one request and returns;
+// what happens next runs from the five outcome slots, which dispatch on the operation code
+// the channel is left holding (AOP-1).
+
+// A0(ACh). An asynchronous directory load -- DIR-6's thirty-six frames without a single
+// blocking wait. 1 when the first request was accepted.
+//
+// AOP-5a: it is NOT DIR-6. A bad checksum is skipped rather than fatal, a collected entry
+// keeps its chain, and the reachability pass frees every DELETED file -- so one of these
+// leaves DAPI-8 nothing to recover.
+int32_t psxCardStartLoad(int32_t unit);
+
+// A0(AFh). Writes frame 0x3F from the channel's frame buffer, unstamped and with whatever
+// the last transfer left in it (AOP-6). 1 when the request was accepted.
+int32_t psxCardStartWriteTest(int32_t unit);
+
+// A0(55h) and A0(70h), which are the same function. Resets the driver and loads both
+// channels' directories SYNCHRONOUSLY: with no card in either port it does not return
+// (AOP-7). Always 0.
+int32_t psxCardLoadBothChannels();
+
 // -- FIO-1, FIO-2, FIO-3: the data blocks ----------------------------------------------
 
 inline constexpr int32_t kPsxCardFramesPerBlock = 0x40;

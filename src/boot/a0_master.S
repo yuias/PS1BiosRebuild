@@ -115,7 +115,12 @@ kA0Master:
     Unimplemented 0x04                  /* A0(40h)-A0(43h) */
     .word flushCache                    /* A0(44h) */
     .word installSyscallVectors         /* A0(45h) */
-    Unimplemented 0x51                  /* A0(46h)-A0(96h) */
+    Unimplemented 0x0F                  /* A0(46h)-A0(54h) */
+    /* AOP-7: A0(55h) and A0(70h) are the same function. */
+    .word psxCardLoadBothChannels       /* A0(55h) */
+    Unimplemented 0x1A                  /* A0(56h)-A0(6Fh) */
+    .word psxCardLoadBothChannels       /* A0(70h) */
+    Unimplemented 0x26                  /* A0(71h)-A0(96h) */
     .word psxAddMemCardDevice           /* A0(97h) */
     .word psxAddConsoleDevice           /* A0(98h) */
     .word psxAddDummyTtyDevice          /* A0(99h) */
@@ -126,10 +131,11 @@ kA0Master:
     .word psxCardCallbackTimeout        /* A0(A9h) */
     .word psxCardCallbackNewCard        /* A0(AAh) */
     .word psxCardInfoOperation          /* A0(ABh) */
-    Unimplemented 0x01                  /* A0(ACh) */
+    .word psxCardStartLoad              /* A0(ACh) */
     .word psxCardAuto                   /* A0(ADh) */
     .word psxCardCallbackFifth          /* A0(AEh) */
-    Unimplemented 0x03                  /* A0(AFh)-A0(B1h) */
+    .word psxCardStartWriteTest         /* A0(AFh) */
+    Unimplemented 0x02                  /* A0(B0h)-A0(B1h) */
     .word psxIoAbortExit                /* A0(B2h) */
     Unimplemented 0x0D                  /* A0(B3h)-A0(BFh) */
 

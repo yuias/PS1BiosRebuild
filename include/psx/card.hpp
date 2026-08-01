@@ -25,6 +25,9 @@ extern "C" {
 
 // CARD-2: both are marked usable by InitCard, without asking the hardware.
 inline constexpr int32_t kPsxCardChannels = 2;
+// CARD-3: `port >> 4` is the channel and `port & 0xF` the card within it, so this is the
+// unit number of channel 1's first card.
+inline constexpr int32_t kPsxCardChannelStride = 16;
 
 // CARD-4b: inclusive, so sector 0x400 is accepted -- one past the last sector of a card
 // of kPsxCardSectors. Reproduced.
