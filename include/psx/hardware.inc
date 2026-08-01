@@ -313,6 +313,30 @@
 #define PSX_DUART_BASE 0x1F802020
 #define PSX_DUART_CHANNEL_STRIDE 0x08
 
+/* ---- CD-ROM (0x1F801800) -------------------------------------------------- */
+
+/*
+ * Four byte-wide registers whose meaning depends on the index written to the first --
+ * docs/spec/37-cdrom-interrupts.md, CDI-2. The reference keeps these four addresses,
+ * DICR and I_STAT in a table of pointers in ROM data at 0xBFC0DF50 and loads one before
+ * every access; ours are constants behind an accessor, which is the same single point of
+ * substitution.
+ *
+ * Its interrupt is I_STAT bit 2, and the DMA channel that carries its data is bit 3.
+ */
+#define PSX_CD_BASE 0x1F801800
+#define PSX_CD_INDEX_OFF 0x00
+#define PSX_CD_REG1_OFF 0x01
+#define PSX_CD_REG2_OFF 0x02
+#define PSX_CD_REG3_OFF 0x03
+
+#define PSX_IRQ_CD 0x04
+#define PSX_IRQ_CD_DMA 0x08
+
+/* DMA. DICR's high byte holds the per-channel flags and bit 31 the master flag. */
+#define PSX_DICR 0x1F8010F4
+#define PSX_DICR_ACK_CD 0x88000000
+
 /* ---- SPU ----------------------------------------------------------------- */
 
 #define PSX_SPU_BASE 0x1F801C00

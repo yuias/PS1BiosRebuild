@@ -120,11 +120,23 @@ kA0Master:
     .word psxCardLoadBothChannels       /* A0(55h) */
     Unimplemented 0x1A                  /* A0(56h)-A0(6Fh) */
     .word psxCardLoadBothChannels       /* A0(70h) */
-    Unimplemented 0x26                  /* A0(71h)-A0(96h) */
+    Unimplemented 0x1F                  /* A0(71h)-A0(8Fh) */
+    /* CDI-1: the CD-ROM's two chain pairs -- verifier, verifier, handler, handler. */
+    .word psxCdIrqVerifier              /* A0(90h) */
+    .word psxCdDmaIrqVerifier           /* A0(91h) */
+    .word psxCdIrqHandler               /* A0(92h) */
+    .word psxCdDmaIrqHandler            /* A0(93h) */
+    Unimplemented 0x03                  /* A0(94h)-A0(96h) */
     .word psxAddMemCardDevice           /* A0(97h) */
     .word psxAddConsoleDevice           /* A0(98h) */
     .word psxAddDummyTtyDevice          /* A0(99h) */
-    Unimplemented 0x0D                  /* A0(9Ah)-A0(A6h) */
+    Unimplemented 0x04                  /* A0(9Ah)-A0(9Dh) */
+    .word psxSetCdIrqAutoAck            /* A0(9Eh) */
+    Unimplemented 0x03                  /* A0(9Fh)-A0(A1h) */
+    /* CDI-3: both nodes at once, and neither call deregisters first. */
+    .word psxEnqueueCdIntr              /* A0(A2h) */
+    .word psxDequeueCdIntr              /* A0(A3h) */
+    Unimplemented 0x03                  /* A0(A4h)-A0(A6h) */
     /* DIR-4: the five outcome slots the transport calls and the waits read. */
     .word psxCardCallbackDone           /* A0(A7h) */
     .word psxCardCallbackFailed         /* A0(A8h) */
