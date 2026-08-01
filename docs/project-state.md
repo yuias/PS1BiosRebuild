@@ -144,7 +144,8 @@ is the front door for running. This is the working document.
   (`I_STAT` bit 7) is the exception: the memory card transport claims it and drives it.
 - **The rest of the CD-ROM.** Group 1 of three is in; the command interface (group 2) and
   the `"cdrom"` file system (group 3) are not, so `A0(96h)` does not register a device yet
-  and nothing can read a disc.
+  and nothing can read a disc. Group 2 is **analysed but not built** — `docs/analysis/45`
+  and `46` are complete and §5 says what is left to read before it can be specified.
 - **Any of it against real hardware.** The DUART is not emulated here, so the serial
   console's register sequence is verified against a fake in `tests/` and by nothing else.
   The CD-ROM and the controller port **are** emulated, which this project assumed
@@ -470,6 +471,9 @@ Four layers, none of which is complete:
   Verified twice, by inverting `psxStartRCnt`'s I_MASK store and by registering the
   default interrupt node before the timer nodes instead of after: both leave `checkimage`
   and every host test passing, and both fail only in `runimage.py`, at `0xE4` and `0xE5`.
+- **`DIR-14`'s timeout has no explanation.** The step passes because the watchdog ends the
+  wait, and "the emulator has no controller port" was why. It has one (§5b), so the pass
+  is currently evidence that the driver gives up, not that it is right. §5 item 2.
 - **`src/kernel/rcnt_shim.cpp`** (`RCNT-10`). Every decision the five `B0` entry points
   make is host-tested, but the counter and I_MASK accesses are not — including the field
   offsets and the three-write order `SetRCnt` depends on.
@@ -506,28 +510,60 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The CD-ROM, groups 2 and 3.** `docs/analysis/43-cdrom-survey.md` maps the subsystem
-   and splits it; the interrupt plumbing (group 1) is done. What is left:
+1. **The CD-ROM, group 2 — and it is half read already.**
+   `docs/analysis/43-cdrom-survey.md` maps the subsystem and splits it into three;
+   group 1, the interrupt plumbing, is implemented (`docs/spec/37-cdrom-interrupts.md`).
+   Group 2 is the command interface, and two of its three parts are **analysed but not
+   specified or implemented**:
 
-   - **Group 2, the command interface.** `A0(78h)`, `A0(7Ch)`, `A0(7Eh)`, `A0(81h)`,
-     `A0(95h)`, the shared entry at `0xBFC06548`, and the five state functions `CDI-9`
-     leaves stubbed. The busy word and its `0xFFFF` idle value belong here.
-   - **Group 3, the file system.** The `"cdrom"` device's seven entry points,
-     `A0(A4h)`/`A0(A5h)`, the five events, and the disc's directory format. `A0(96h)`
-     registers the device and is group 3's.
+   - [`docs/analysis/45-cdrom-commands.md`](analysis/45-cdrom-commands.md) — the issue
+     half: `A0(95h)`'s init, `A0(78h)`/`A0(7Ch)`/`A0(7Eh)`/`A0(81h)`, `A0(94h)`, the two
+     undeliver sets and the DMA start. Complete.
+   - [`docs/analysis/46-cdrom-int3-and-tokens.md`](analysis/46-cdrom-int3-and-tokens.md) —
+     `INT3`, the twenty-three-value token map, and `INT1`. Complete.
 
-   None of this hardware is emulated here — see `docs/emulator-harness.md` §5a before
-   deciding what a self-test step can do with it. The fake part in `tests/` is what
-   `CDI-10`'s split exists for.
+   **What to read next**, and the group is not specifiable until it is read:
 
-2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
+   ```sh
+   tools/romdis.py assets/SCPH-7000.bin --range 0xbfc05558 0xbfc057b0   # INT2
+   tools/romdis.py assets/SCPH-7000.bin --range 0xbfc057b0 0xbfc0593c   # INT5
+   tools/romdis.py assets/SCPH-7000.bin --range 0xbfc05a44 0xbfc05c18   # INT4
+   tools/romdis.py assets/SCPH-7000.bin --range 0xbfc05c18 0xbfc063cc   # the sequence helpers
+   ```
+
+   One of `INT2`/`INT5` writes `0xA00091C4`, which is the completion state `A0(95h)`'s
+   30000-iteration poll waits on — so the init cannot be specified without them.
+   `46` §4 lists the rest of what is open. **Specify 2a and 2b together**: the tokens are
+   written by one half and consumed by the other, and a spec for either alone would have
+   to invent the other's meanings, which is exactly what `FIO-7d` did.
+
+   Then **group 3, the file system**: the `"cdrom"` device's seven entry points,
+   `A0(A4h)`/`A0(A5h)`, the five events, and the disc's directory format. `A0(96h)`
+   registers the device and is group 3's, so nothing can read a disc until it lands.
+
+   The hardware **is** emulated here, contrary to what this project assumed until it
+   measured (`docs/emulator-harness.md` §5b). So group 2 is the first place a self-test
+   step can check a register sequence against something other than `tests/`' own fake:
+   `GetStat` answers with an empty tray, so no disc is needed until group 3, and `-iso`
+   attaches a CUE+BIN when one is.
+
+2. **Find out why `DIR-14`'s card request times out.** The self-test queues a memory-card
+   read and the watchdog ends the wait, and the explanation on record was "the emulator
+   has no controller port". It has one (`docs/emulator-harness.md` §5b): `SIO0_STAT`
+   reads `0x05` idle and `0x07` with a byte in the receive FIFO after a select. So
+   something in `PROTO`'s register sequence, its timing, or the `I_STAT` bit 7 wiring is
+   wrong, and this is the first chance the project has had to find a driver bug against
+   something other than its own fake. Cheap to start: a throwaway self-test step that
+   posts `SIO0_STAT` and `I_STAT` around one `_card_read`.
+
+3. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
    are unread. Smaller than anything above it.
 
-3. **Drivers for the sources `C0(0Ch)` still only reports** — CD-ROM, DMA, GPU, SPU.
+4. **Drivers for the sources `C0(0Ch)` still only reports** — CD-ROM, DMA, GPU, SPU.
    The interrupt plumbing is done; what is missing is the hardware setup that makes an
    event arrive at all. The controller port is no longer on this list.
-4. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
+5. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
    calls `printf` through the A0 vector, so the shape exists and the first A-function has
    run on a CPU. Every other one — the string, memory and conversion library, the heap,
    sorting — still has not: the host tests cover their logic but not their ROM residency,
