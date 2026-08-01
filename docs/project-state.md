@@ -335,6 +335,16 @@ Do not "fix" these; the tests assert them.
 - `WaitEvent` on an enabled callback-mode event spins forever — `DeliverEvent` never marks
   a callback descriptor delivered, and `WaitEvent` does not check `mode`.
 - `longjmp(buf, 0)` returns 0, not 1.
+- **Four A0 slots are implemented by the thunk that calls them**, so calling any of them
+  loops forever: `A0(3Ah)`, `A0(9Ah)`, `A0(9Bh)` and `A0(A1h)` `SystemError`. The
+  CD-ROM's file system reports every one of its failures through the last of them.
+- A `"cdrom"` file's `read` measures **everything** against `0x800` — the length, the
+  position and the file's own size — so a one-byte read is an error, and reading past the
+  end is `-1` rather than `0`.
+- A `"cdrom"` `close` is three instructions and returns `0` without looking at anything.
+- The CD's `open` writes the loaded volume's checksum over the file control block's `+0x04`
+  — the word `FILE-2a` established as the unit number — and its `read` compares the two, so
+  changing the disc between them is caught.
 - `printf`'s precision counts the **sign**: `%.5d` of `-42` is `-0042`, five characters,
   where C gives `-00042`.
 - `%hx` of `(short)-1` is `ffffffff` — the `h` modifier sign-extends before the
@@ -521,14 +531,17 @@ Four layers, none of which is complete:
 ## 5. Next steps, in order
 
 1. **The CD-ROM, group 3 — the `"cdrom"` file system.** The driver underneath it is
-   complete (`docs/spec/38-cdrom-commands.md`). What is left is the device's seven entry
-   points, `A0(A4h)`/`A0(A5h)`, the five events `43` found it opening, and the disc's
-   directory format. `A0(96h)` registers the device and is group 3's, so nothing can read
-   a disc until it lands. `-iso` attaches a CUE+BIN when one is needed.
+   complete (`docs/spec/38-cdrom-commands.md`), and **group 3a is analysed**
+   (`docs/analysis/48-cdrom-file-system.md`): the device's `open`, `close` and `read`,
+   `A0(A6h)`, the init's five events, and the fact that the disc is ordinary ISO 9660 —
+   LBA `0x10`, `"CD001"`.
 
-   Two things group 2 leaves for it: **spec `0x100`**, which the driver undelivers before
-   every command and produces nowhere, and **`A0(A1h)` `SystemError`**, which group 3 calls
-   eight times and which is still named by convention rather than read.
+   What is left to read is **group 3b**, and `48` §8 lists it: `A0(A4h)`/`A0(A5h)`, the
+   `0x18`-byte directory cache at `0xA00091F0`, the lookup, `firstfile`/`nextfile`, the
+   `+0x40` path parser, and `A0(96h)` itself. Then specify and implement both halves.
+
+   One thing group 2 leaves for it: **spec `0x100`**, which the driver undelivers before
+   every command and produces nowhere.
 
 2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
@@ -589,8 +602,11 @@ Each is recorded at its site too.
   block `firstfile` allocates once and never releases (`DAPI-3`).
 - Device flag bit `0x01` — set on both tty descriptors, clear on `cdrom` and `bu`.
   "Character device" is the obvious guess and stays one; nothing reads it.
-- `A0(A1h)`, the system error the reference's boot ends in after an `ioabort` unwinds to
-  it. Named by convention, not read. (`A0(B2h)` itself is closed: it is a `longjmp`.)
+- ~~`A0(A1h)`, the system error the reference's boot ends in.~~ Closed
+  (`docs/analysis/48` §1): its A0 table entry is the four-instruction thunk that calls
+  `A0(A1h)`, so calling it loops forever. `A0(3Ah)` (`HEAP-9`), `A0(9Ah)` and `A0(9Bh)`
+  are the same shape, which makes it a family rather than a one-off. Every diagnostic in
+  the CD-ROM's file system therefore hangs the machine.
 - What `open`'s `mode` bit `0x01` means. Bit `0x02` is closed — the serial console's
   `write` requires it (`SIO-7c`) — and bit `0x04` is its non-blocking flag (`SIO-7b`).
   Nothing anywhere tests `0x01`, which is what `stdin` is opened with. The **high sixteen

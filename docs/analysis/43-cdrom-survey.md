@@ -238,8 +238,8 @@ Not settled — deliberately, and each is a named group above:
 - Every command the driver can issue, and what the twenty-nine deliveries report.
 - Which of the two chain nodes is the drive's interrupt and which the DMA's.
 - What `+0x40` is, beyond that it parses a path into a static.
-- `A0(A1h)` `SystemError`, which this subsystem calls eight times and which is still named
-  by convention rather than read.
+- ~~`A0(A1h)` `SystemError`~~. Closed by `48` §1: its table entry is the thunk that calls
+  `A0(A1h)`, so it loops. Three other slots do the same.
 - The two register tables, and which code the machine depends on.
 - The disc's directory format, and whether the reference reads ISO 9660 or something of its
   own.
