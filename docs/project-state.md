@@ -144,8 +144,9 @@ is the front door for running. This is the working document.
   (`I_STAT` bit 7) is the exception: the memory card transport claims it and drives it.
 - **The rest of the CD-ROM.** Group 1 of three is in; the command interface (group 2) and
   the `"cdrom"` file system (group 3) are not, so `A0(96h)` does not register a device yet
-  and nothing can read a disc. Group 2 is **analysed but not built** — `docs/analysis/45`
-  and `46` are complete and §5 says what is left to read before it can be specified.
+  and nothing can read a disc. Group 2 is **fully analysed and not built** —
+  `docs/analysis/45`, `46` and `47` between them read every instruction of the driver, and
+  §5 is now a specification task rather than a reading one.
 - **Any of it against real hardware.** The DUART is not emulated here, so the serial
   console's register sequence is verified against a fake in `tests/` and by nothing else.
   The CD-ROM and the controller port **are** emulated, which this project assumed
@@ -510,32 +511,34 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The CD-ROM, group 2 — and it is half read already.**
+1. **The CD-ROM, group 2 — read in full, and now a specification.**
    `docs/analysis/43-cdrom-survey.md` maps the subsystem and splits it into three;
    group 1, the interrupt plumbing, is implemented (`docs/spec/37-cdrom-interrupts.md`).
-   Group 2 is the command interface, and two of its three parts are **analysed but not
-   specified or implemented**:
+   Group 2 is the command interface, and all three of its analyses are complete:
 
    - [`docs/analysis/45-cdrom-commands.md`](analysis/45-cdrom-commands.md) — the issue
      half: `A0(95h)`'s init, `A0(78h)`/`A0(7Ch)`/`A0(7Eh)`/`A0(81h)`, `A0(94h)`, the two
-     undeliver sets and the DMA start. Complete.
+     undeliver sets and the DMA start.
    - [`docs/analysis/46-cdrom-int3-and-tokens.md`](analysis/46-cdrom-int3-and-tokens.md) —
-     `INT3`, the twenty-three-value token map, and `INT1`. Complete.
+     `INT3`, the token map, and `INT1`.
+   - [`docs/analysis/47-cdrom-state-functions.md`](analysis/47-cdrom-state-functions.md) —
+     `INT2`, `INT5`, `INT4` and every sequence helper. With it the driver is completely
+     read.
 
-   **What to read next**, and the group is not specifiable until it is read:
+   **Specify 2a and 2b together**: the tokens are written by one half and consumed by the
+   other, and a spec for either alone would have to invent the other's meanings, which is
+   exactly what `FIO-7d` did.
 
-   ```sh
-   tools/romdis.py assets/SCPH-7000.bin --range 0xbfc05558 0xbfc057b0   # INT2
-   tools/romdis.py assets/SCPH-7000.bin --range 0xbfc057b0 0xbfc0593c   # INT5
-   tools/romdis.py assets/SCPH-7000.bin --range 0xbfc05a44 0xbfc05c18   # INT4
-   tools/romdis.py assets/SCPH-7000.bin --range 0xbfc05c18 0xbfc063cc   # the sequence helpers
-   ```
+   Two decisions the spec has to make and record, both from `47`:
 
-   One of `INT2`/`INT5` writes `0xA00091C4`, which is the completion state `A0(95h)`'s
-   30000-iteration poll waits on — so the init cannot be specified without them.
-   `46` §4 lists the rest of what is open. **Specify 2a and 2b together**: the tokens are
-   written by one half and consumed by the other, and a spec for either alone would have
-   to invent the other's meanings, which is exactly what `FIO-7d` did.
+   - **Which arms to implement at all.** `47` §6 shows that eighteen token values are
+     written by nothing in the image, and that six destination pointers the unreachable
+     handlers dereference are stored to by nothing either. Implementing those arms
+     faithfully means implementing a store through a null pointer, which is what `HEAP-0`
+     exists to decide.
+   - **The init cannot fail and be retried.** `INT5`'s `0xCCC` arm leaves the busy token
+     set, so every entry point refuses forever afterwards (`47` §3). Reproduce it, and say
+     so, rather than quietly repairing it.
 
    Then **group 3, the file system**: the `"cdrom"` device's seven entry points,
    `A0(A4h)`/`A0(A5h)`, the five events, and the disc's directory format. `A0(96h)`
