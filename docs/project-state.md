@@ -130,7 +130,12 @@ is the front door for running. This is the working document.
 - **The CD-ROM's interrupt plumbing** (`docs/spec/37-cdrom-interrupts.md`): the first
   group of `docs/analysis/43-cdrom-survey.md`'s three. Two chain nodes on **chain `0`**,
   the drive's five-way interrupt dispatch, the DMA's sector countdown, and the
-  per-node acknowledge switch. The five causes are a stub until group 2.
+  per-node acknowledge switch.
+- **The CD-ROM's command interface** (`docs/spec/38-cdrom-commands.md`): group 2, both
+  halves at once. The six A0 slots, the busy token and its sequences, and all five
+  interrupt causes -- which fills `CDI-9`'s stub. **The self-test drives a real drive
+  through an `Init` and a `GetStat` on a CPU** (`CDC-17`): the project's first device
+  transaction with nothing of ours standing in for the part.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -139,19 +144,19 @@ is the front door for running. This is the working document.
 
 ### Not working
 
-- **Drivers for most of the non-timer sources.** `C0(0Ch)` reports CD-ROM, DMA, GPU, SPU
-  and the rest as events, and nothing configures that hardware. The controller port
-  (`I_STAT` bit 7) is the exception: the memory card transport claims it and drives it.
-- **The rest of the CD-ROM.** Group 1 of three is in; the command interface (group 2) and
-  the `"cdrom"` file system (group 3) are not, so `A0(96h)` does not register a device yet
-  and nothing can read a disc. Group 2 is **fully analysed and not built** —
-  `docs/analysis/45`, `46` and `47` between them read every instruction of the driver, and
-  §5 is now a specification task rather than a reading one.
+- **Drivers for most of the non-timer sources.** `C0(0Ch)` reports DMA, GPU, SPU and the
+  rest as events, and nothing configures that hardware. Two are no longer on this list:
+  the controller port (`I_STAT` bit 7), which the memory card transport claims and drives,
+  and the CD-ROM (bit 2), which its own driver claims for itself.
+- **The `"cdrom"` file system.** Groups 1 and 2 are in; group 3 is not, so `A0(96h)` does
+  not register a device yet and nothing can read a disc. The driver underneath it is
+  complete: a command can be issued, the drive answers, and every one of the five causes
+  does what `docs/analysis/47` found.
 - **Any of it against real hardware.** The DUART is not emulated here, so the serial
   console's register sequence is verified against a fake in `tests/` and by nothing else.
-  The CD-ROM and the controller port **are** emulated, which this project assumed
-  otherwise until it measured them (`docs/emulator-harness.md` §5b) — neither is yet
-  driven from a self-test step, and that is now a gap rather than an impossibility.
+  The CD-ROM is no longer on this list — `CDC-17`'s step runs a whole command against the
+  emulator's drive. The controller port is emulated too and is still not driven from a
+  step, which is §5 item 1.
 - **Most A-functions are still unexecuted.** `printf` now runs on a CPU (`SELF-8`), but
   the string, memory and conversion library, the heap and sorting have never been called
   there — only host-tested.
@@ -459,7 +464,7 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, and a file opened, written and closed through a device on both dispatch paths, and the serial console installed and opened on both standard descriptors | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
+| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, and a whole CD-ROM command against a real drive | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
 
 ### Known gaps
 
@@ -474,7 +479,7 @@ Four layers, none of which is complete:
   and every host test passing, and both fail only in `runimage.py`, at `0xE4` and `0xE5`.
 - **`DIR-14`'s timeout has no explanation.** The step passes because the watchdog ends the
   wait, and "the emulator has no controller port" was why. It has one (§5b), so the pass
-  is currently evidence that the driver gives up, not that it is right. §5 item 2.
+  is currently evidence that the driver gives up, not that it is right. §5 item 1.
 - **`src/kernel/rcnt_shim.cpp`** (`RCNT-10`). Every decision the five `B0` entry points
   make is host-tested, but the counter and I_MASK accesses are not — including the field
   offsets and the three-write order `SetRCnt` depends on.
@@ -483,9 +488,9 @@ Four layers, none of which is complete:
   cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
   verifier delivers before it acknowledges" and "a callback is actually reachable" are
   both unverified until something runs the image.
-- **Every device's register sequence.** The DUART (`SIO-13a`), the controller port
-  (`PROTO-10`) and the CD-ROM (`CDI-11`) are all driven against a fake part in
-  `tests/` and against nothing else —
+- **Every device's register sequence except the CD-ROM's.** The DUART (`SIO-13a`) and the
+  controller port (`PROTO-10`) are driven against a fake part in `tests/` and against
+  nothing else — `CDC-17` closed the CD's half of this —
   see `docs/emulator-harness.md` §5a for why, and read it before writing a self-test step
   that touches hardware. What the self-test *does* prove for the card (`PROTO-11`) is the
   chain around the protocol: queue, schedule, register, step, time out, report.
@@ -511,61 +516,34 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The CD-ROM, group 2 — read in full, and now a specification.**
-   `docs/analysis/43-cdrom-survey.md` maps the subsystem and splits it into three;
-   group 1, the interrupt plumbing, is implemented (`docs/spec/37-cdrom-interrupts.md`).
-   Group 2 is the command interface, and all three of its analyses are complete:
-
-   - [`docs/analysis/45-cdrom-commands.md`](analysis/45-cdrom-commands.md) — the issue
-     half: `A0(95h)`'s init, `A0(78h)`/`A0(7Ch)`/`A0(7Eh)`/`A0(81h)`, `A0(94h)`, the two
-     undeliver sets and the DMA start.
-   - [`docs/analysis/46-cdrom-int3-and-tokens.md`](analysis/46-cdrom-int3-and-tokens.md) —
-     `INT3`, the token map, and `INT1`.
-   - [`docs/analysis/47-cdrom-state-functions.md`](analysis/47-cdrom-state-functions.md) —
-     `INT2`, `INT5`, `INT4` and every sequence helper. With it the driver is completely
-     read.
-
-   **Specify 2a and 2b together**: the tokens are written by one half and consumed by the
-   other, and a spec for either alone would have to invent the other's meanings, which is
-   exactly what `FIO-7d` did.
-
-   Two decisions the spec has to make and record, both from `47`:
-
-   - **Which arms to implement at all.** `47` §6 shows that eighteen token values are
-     written by nothing in the image, and that six destination pointers the unreachable
-     handlers dereference are stored to by nothing either. Implementing those arms
-     faithfully means implementing a store through a null pointer, which is what `HEAP-0`
-     exists to decide.
-   - **The init cannot fail and be retried.** `INT5`'s `0xCCC` arm leaves the busy token
-     set, so every entry point refuses forever afterwards (`47` §3). Reproduce it, and say
-     so, rather than quietly repairing it.
-
-   Then **group 3, the file system**: the `"cdrom"` device's seven entry points,
-   `A0(A4h)`/`A0(A5h)`, the five events, and the disc's directory format. `A0(96h)`
-   registers the device and is group 3's, so nothing can read a disc until it lands.
-
-   The hardware **is** emulated here, contrary to what this project assumed until it
-   measured (`docs/emulator-harness.md` §5b). So group 2 is the first place a self-test
-   step can check a register sequence against something other than `tests/`' own fake:
-   `GetStat` answers with an empty tray, so no disc is needed until group 3, and `-iso`
-   attaches a CUE+BIN when one is.
-
-2. **Find out why `DIR-14`'s card request times out.** The self-test queues a memory-card
+1. **Find out why `DIR-14`'s card request times out.** The self-test queues a memory-card
    read and the watchdog ends the wait, and the explanation on record was "the emulator
    has no controller port". It has one (`docs/emulator-harness.md` §5b): `SIO0_STAT`
    reads `0x05` idle and `0x07` with a byte in the receive FIFO after a select. So
    something in `PROTO`'s register sequence, its timing, or the `I_STAT` bit 7 wiring is
-   wrong, and this is the first chance the project has had to find a driver bug against
-   something other than its own fake. Cheap to start: a throwaway self-test step that
-   posts `SIO0_STAT` and `I_STAT` around one `_card_read`.
+   wrong, and this is the last device the project drives against its own fake alone.
+
+   `CDC-17` is the worked example to copy: the CD's step failed on its first run, a
+   throwaway step that posted registers and counted iterations said exactly why within two
+   attempts, and the answer corrected a claim in `docs/analysis/45` as well.
+
+2. **The CD-ROM, group 3 — the `"cdrom"` file system.** The driver underneath it is
+   complete (`docs/spec/38-cdrom-commands.md`). What is left is the device's seven entry
+   points, `A0(A4h)`/`A0(A5h)`, the five events `43` found it opening, and the disc's
+   directory format. `A0(96h)` registers the device and is group 3's, so nothing can read
+   a disc until it lands. `-iso` attaches a CUE+BIN when one is needed.
+
+   Two things group 2 leaves for it: **spec `0x100`**, which the driver undelivers before
+   every command and produces nowhere, and **`A0(A1h)` `SystemError`**, which group 3 calls
+   eight times and which is still named by convention rather than read.
 
 3. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
    are unread. Smaller than anything above it.
 
-4. **Drivers for the sources `C0(0Ch)` still only reports** — CD-ROM, DMA, GPU, SPU.
-   The interrupt plumbing is done; what is missing is the hardware setup that makes an
-   event arrive at all. The controller port is no longer on this list.
+4. **Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU. What is
+   missing is the hardware setup that makes an event arrive at all. Neither the controller
+   port nor the CD-ROM is on this list any more.
 5. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
    calls `printf` through the A0 vector, so the shape exists and the first A-function has
    run on a CPU. Every other one — the string, memory and conversion library, the heap,
