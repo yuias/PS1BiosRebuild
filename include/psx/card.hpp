@@ -52,6 +52,8 @@ enum PsxCardStateBit : uint8_t {
 inline constexpr uint32_t kPsxCardEventClass = 0xF0000011;
 inline constexpr int32_t kPsxCardEventSpecs[] = {0x0004, 0x0100, 0x0200, 0x2000, 0x8000};
 inline constexpr int32_t kPsxCardEventTimeout = 0x0100;
+// XFER-4: the transfer finished and the data is in the caller's buffer.
+inline constexpr int32_t kPsxCardEventDone = 0x0004;
 
 // CARD-3c: the reference stores the state machine's address. Ours stores which one,
 // because the three machines are group 2. Driver-private either way.

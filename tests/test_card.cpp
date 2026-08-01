@@ -186,9 +186,29 @@ void testStartCard() {
            "CARD-7a: the timer node must not acknowledge VBLANK");
   expectEq(psxCardRunning(), 1, "CARD-7: running");
   // The node is registered on chain 2.
-  expect(g_testChains[2] == psxCardNode(), "CARD-7: the node is on chain 2");
+  expect(g_testChains[2].first == psxCardNode(), "CARD-7: the node is on chain 2");
   expectEq(g_cardCriticalDepth, 0, "CARD-7: the critical section is balanced");
   expectEq(g_cardCriticalEnters, 1, "CARD-7: and was entered once");
+}
+
+// CARD-7d: the port's own start. Its absence is what DIR-14 was -- nothing else writes
+// SIO_BAUD or SIO_MODE before the first transfer, so no byte was ever clocked out.
+void testStartCardStartsThePort() {
+  reset();
+  psxStartCard();
+
+  const CardPortWrite expected[] = {
+      {0x0A, 0x0040}, {0x0E, 0x0088}, {0x08, 0x000D}, {0x0A, 0x0000},
+      {0x0A, 0x0002}, {0x0A, 0x2002}, {0x0A, 0x0000},
+  };
+  expectEq(static_cast<long>(g_cardPortWriteCount), 7,
+           "CARD-7d: seven writes and no more");
+  for (uint32_t i = 0; i < 7 && i < g_cardPortWriteCount; ++i) {
+    expectEq(static_cast<long>(g_cardPortWrites[i].reg), static_cast<long>(expected[i].reg),
+             "CARD-7d: the register");
+    expectEq(static_cast<long>(g_cardPortWrites[i].value),
+             static_cast<long>(expected[i].value), "CARD-7d: and the value");
+  }
 }
 
 void testStartCardIsIdempotent() {
@@ -196,7 +216,7 @@ void testStartCardIsIdempotent() {
   psxStartCard();
   psxStartCard();
   // CARD-7: the dequeue comes first, so the node appears once rather than looping.
-  expect(g_testChains[2] == psxCardNode(), "CARD-7: still the head");
+  expect(g_testChains[2].first == psxCardNode(), "CARD-7: still the head");
   expect(psxCardNode()->next == nullptr, "CARD-7: and not linked to itself");
 }
 
@@ -206,7 +226,7 @@ void testStopCardIsNotTheMirror() {
   expectEq(psxStopCard(), 1, "CARD-7: returns 1");
 
   expectEq(psxCardRunning(), 0, "CARD-7: no longer running");
-  expect(g_testChains[2] == nullptr, "CARD-7: the node is gone");
+  expect(g_testChains[2].first == nullptr, "CARD-7: the node is gone");
   expectEq(psxRcntClearEnabled(kPsxIrqVblank) ? 1 : 0, 1,
            "CARD-7: the acknowledge is given back");
   // CARD-7b: and these are NOT undone.
@@ -429,7 +449,7 @@ void testARequestRunsEndToEnd() {
   expectEq(psxCardStep(), 0, "XFER-5: the step is reset");
   expectEq(psxCardInFlight(), 0, "XFER-5: nothing in flight");
   // XFER-5: the node is unregistered and the interrupt masked again.
-  expect(g_testChains[1] == nullptr, "XFER-5: the transfer node is gone");
+  expect(g_testChains[1].first == nullptr, "XFER-5: the transfer node is gone");
   expectEq(g_cardIrqMask & kPsxCardIrqPort, 0, "XFER-5: IRQ 7 masked");
   psxCloseEvent(handle);
 
@@ -711,6 +731,7 @@ int main() {
   testStateReaders();
   testCardPortReportsChannelZero();
   testStartCard();
+  testStartCardStartsThePort();
   testStartCardIsIdempotent();
   testStopCardIsNotTheMirror();
   testNewCardAndChangeClearPad();

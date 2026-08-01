@@ -152,6 +152,19 @@ uint8_t g_cardSector[kPsxCardSectorBytes];
 // reasoning, one interrupt source further out.
 constexpr uint32_t kCardPollLimit = 1u << 24;
 
+// PROTO-11: which of the five outcomes arrived, or -1. Bounded for the same reason every
+// other wait here is: a driver that says nothing has to fail rather than hang.
+int32_t waitForCardEvent(const int32_t* ev) {
+  for (uint32_t polls = 0; polls < kCardPollLimit; ++polls) {
+    for (int32_t i = 0; i < 5; ++i) {
+      if (psxTestEvent(ev[i]) == 1) {
+        return kPsxCardEventSpecs[i];
+      }
+    }
+  }
+  return -1;
+}
+
 // FILE-13's other half: a device whose entry points actually run on a CPU. Each records
 // what it was handed, so step 10 can prove the dispatch reached the right one with the
 // right arguments rather than merely that something was called.
@@ -602,47 +615,69 @@ void runSelfTest() {
 
       psxInitCard(0);
       {
-        const int32_t card =
-            psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass), kPsxCardEventTimeout,
-                         kPsxEventModeNoCallback, 0);
-        if (card == -1) {
-          fail();
+        // CARD-7d: five events, because a read against a card that is really there
+        // reports twice -- once to say the card is new and once to say the transfer
+        // finished -- and the two are different specs.
+        int32_t ev[5];
+        for (int32_t i = 0; i < 5; ++i) {
+          ev[i] = psxOpenEvent(static_cast<int32_t>(kPsxCardEventClass),
+                               kPsxCardEventSpecs[i], kPsxEventModeNoCallback, 0);
+          if (ev[i] == -1) {
+            fail();
+          }
+          psxEnableEvent(ev[i]);
         }
-        psxEnableEvent(card);
         psxStartCard();
+
         if (psxCardRead(0x00, 0, g_cardSector) != 1) {
           fail();
         }
+        // PROTO-6: a fresh card answers step 3 with the "new card" bit and the transfer
+        // stops there. Not a failure -- the channel stays usable.
+        if (waitForCardEvent(ev) != kPsxCardEventNewCard) {
+          fail();
+        }
+        if (psxCardState(0) != kPsxCardPresent) {
+          fail();
+        }
 
-        uint32_t polls = 0;
-        while (psxTestEvent(card) != 1) {
-          if (++polls > kCardPollLimit) {
-            fail();
-          }
+        // CARD-8: acknowledge it, and the same read runs to the end.
+        psxNewCard();
+        for (const int32_t spec : kPsxCardEventSpecs) {
+          psxUnDeliverEvent(static_cast<int32_t>(kPsxCardEventClass), spec);
+        }
+        if (psxCardRead(0x00, 0, g_cardSector) != 1) {
+          fail();
+        }
+        if (waitForCardEvent(ev) != kPsxCardEventDone) {
+          fail();
+        }
+        if (psxCardState(0) != kPsxCardPresent) {
+          fail();
         }
 
         // PROTO-11a: and it has to be stopped again. StartCard left VBLANK unmasked and
         // took its acknowledge from the timer node; StopCard gives the acknowledge back,
         // which is what keeps the frames after this one survivable (CARD-7b).
         psxStopCard();
-        psxCloseEvent(card);
-        // SCHED-4b: the channel is usable again, and flagged.
-        if (psxCardState(0) != (kPsxCardPresent | kPsxCardError)) {
-          fail();
+        for (int32_t i = 0; i < 5; ++i) {
+          psxCloseEvent(ev[i]);
         }
       }
       postCode(PSX_POST_SELFTEST_CARD);
 
-      // Step 15, DIR-14. The emulator has no controller port, so every path past the
-      // first request ends in a failure flag -- which is the point. What this proves is
-      // that A0(97h)'s device resolves a filename, that FILE-8's dispatch reaches
-      // psxCardDeviceOpen through the descriptor, and that DIR-4c's untimed wait is
-      // ended by SCHED-4b's watchdog rather than hanging the machine.
+      // Step 15's second half, DIR-14. This used to prove only that the wait ended:
+      // the request timed out and the watchdog reported it. With CARD-7d's port start in
+      // place the directory load actually runs, so what it proves now is the whole path
+      // -- A0(97h)'s device resolves the filename, FILE-8's dispatch reaches
+      // psxCardDeviceOpen through the descriptor, DIR-6 reads the card's header and
+      // directory over the transport, and the name is not found.
       {
         psxVectorAddMemCardDevice();
         psxStartCard();
         const int32_t fd = psxOpen("bu00:SELFTEST", 0x0001);
-        // DIR-9d: no card, so the header read times out and open fails.
+        // Mode 0x0001 has no create bit (DIR-9), so a name that is not on the card is a
+        // failure rather than an allocation. Nothing is written to the card by this.
         if (fd != -1) {
           fail();
         }

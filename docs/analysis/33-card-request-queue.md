@@ -157,7 +157,7 @@ walk, presumably to service the controller port with minimum latency — is an *
 
 ```
 StartCard():
-    0x43E8()                      # the controller port's own start, group 2
+    0x43E8()                      # the controller port's own start -- read below
     EnterCriticalSection()
     SysDeqIntRP(2, node)          # first, so calling it twice is idempotent
     SysEnqIntRP(2, node)
@@ -198,6 +198,39 @@ ChangeClearPad(value): old = 0x8914; 0x8914 = value; return old
 Two and three instructions. `0x74C0` is read by nothing in this group; `0x8914` is the
 pad driver's, which is out of scope entirely — `ChangeClearPad` is here only because
 `StartCard` calls it.
+
+## `0x43E8` — the controller port's own start
+
+```sh
+tools/romdis.py assets/SCPH-7000.bin --slice 0x10000 0x8BF0 --vma 0x500 --range 0x43e8 0x4490
+```
+
+```
+port = [0x7258]                  # 0x1F801040
+SIO_CTRL = 0x40                  # reset
+SIO_BAUD = 0x88
+SIO_MODE = 0x0D
+SIO_CTRL = 0
+delay(10)
+SIO_CTRL = 0x0002                # select pulse, connector 0
+delay(10)
+SIO_CTRL = 0x2002                # and connector 1
+delay(10)
+SIO_CTRL = 0
+[0x74C0] = 0
+```
+
+- **This is the only place the port's baud rate and mode are set before a transfer.** The
+  watchdog at `SCHED-4d` writes the same first four registers, but it only runs after a
+  transfer has already failed. So a driver that skips this one clocks nothing out on its
+  first request and can never get past step 1 of any machine.
+- `delay(10)` is the countdown at `0x445C`, a stack-resident loop of ten. Tens of cycles,
+  not microseconds.
+- `[0x74C0]` is written by a dozen functions in the pad driver's range and is not this
+  group's. Recorded, not read.
+
+`32`'s open question -- "what `0x43E8` and `0x74BC` are, both touched by `StartCard`" --
+is half closed by this. `0x74BC` is still open.
 
 ## What this leaves
 

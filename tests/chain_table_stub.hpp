@@ -5,6 +5,6 @@
 // Four chains, as on the console.
 inline constexpr int kTestChainCount = 4;
 
-extern PsxExcNode* g_testChains[kTestChainCount];
+extern PsxExcChain g_testChains[kTestChainCount];
 
 void resetTestChains();

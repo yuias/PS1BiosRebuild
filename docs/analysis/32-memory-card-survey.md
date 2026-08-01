@@ -201,5 +201,7 @@ Not settled — deliberately, and each is a named group above:
 - Whether assigning the request bit over `0x01` is meaningful or incidental.
 - The `0x400` bound.
 - `B0(50h)` `_new_card` and `B0(5Dh)`, both unread.
-- What `0x43E8` and `0x74BC` are, both touched by `StartCard`.
+- ~~What `0x43E8` is.~~ Closed by `33`: the controller port's start -- reset, baud,
+  mode and a select pulse per connector, and the only thing that configures the port at
+  all. What `0x74BC` is, also touched by `StartCard`, is still open.
 - The card's on-disk format, and every ROM-side entry point.

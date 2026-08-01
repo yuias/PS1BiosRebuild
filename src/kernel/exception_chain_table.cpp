@@ -9,10 +9,10 @@
 
 #include <psx/hardware.inc>
 
-extern "C" PsxExcNode** psxExcChainTable() {
+extern "C" PsxExcChain* psxExcChainTable() {
   // Through the uncached alias, as the reference's registration functions do. Immaterial
   // on this machine -- the R3000A caches no RAM data -- but it costs nothing to match.
-  auto* slot = reinterpret_cast<PsxExcNode** volatile*>(
+  auto* slot = reinterpret_cast<PsxExcChain* volatile*>(
       PSX_KSEG1_BASE + PSX_EXC_CHAIN_TABLE_PTR);
-  return const_cast<PsxExcNode**>(*slot);
+  return const_cast<PsxExcChain*>(*slot);
 }

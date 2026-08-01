@@ -100,9 +100,21 @@ it does check is that `A0(98h)` was reached through the vector, that the descrip
 installed is the serial one and not `CON-2`'s, that `isatty` now answers yes, and that
 the open bit on `stdout` came from the device (`SIO-5b`) rather than from `psxOpen`.
 
-Step 15 needs no card. Starting the driver arms its VBLANK node, the next frame schedules
-the queued request and runs a protocol step against the controller port, and the frame
-after that abandons it (`SCHED-4`). What it proves is the whole chain on a CPU.
+Step 15 drives a real memory card. Starting the driver starts the port (`CARD-7d`) and
+arms its VBLANK node; the next frame schedules the queued request, and from there the card
+answers every step's byte with an interrupt of its own. The first read stops at step 3 with
+the "new card" bit, which `PROTO-6` says is a report and not a failure; `psxNewCard`
+acknowledges it and the same read then runs all 140 steps to the checksum.
+
+So what this proves is the entire transport on a CPU against a part nothing of ours
+supplies: the queue, the scheduler, both chain nodes, one protocol step per interrupt, the
+payload, `PROTO-3a`'s checksum and `XFER-4`'s report. It replaces what the step used to
+prove, which was that the watchdog ended the wait -- `DIR-14`, and the reason it timed out
+was `CARD-7d`.
+
+It does not assert what came back, only that the transfer completed: the card's contents
+are the emulator's, not ours. Observed, for the record, is `4D 43` in the first two bytes,
+which is a formatted card's `"MC"`.
 
 **It has to stop the timer first, and that is `SELF-6` being load-bearing.** Step 4 leaves
 timer 0 running with a target of `0x100`, so an interrupt is pending almost all the time.

@@ -25,6 +25,23 @@ the registration.
 `SysEnqIntRP` writes only `next`. `handler` and `verifier` are the caller's to fill in
 before registering, and neither function ever reads them.
 
+### CHAIN-2a: A chain table entry is eight bytes, not four
+
+Four chains of `{first, reserved}`, and `src/kernel/exception_entry.S` has always walked
+them with `PSX_EXC_CHAIN_STRIDE`. The registration functions have to agree, and the C++
+type is what makes them: a table indexed as an array of `PsxExcNode*` strides four bytes,
+so `SysEnqIntRP(1, n)` writes chain `0`'s reserved word and `SysEnqIntRP(2, n)` writes
+chain `1`'s head.
+
+That is not hypothetical -- it is what the implementation did until `DIR-14` was chased
+down. Nothing noticed for eleven groups because **every caller but one used priority `0`**,
+where the two strides agree. The memory card is the exception: its scheduler node asks for
+chain `2` and its transfer node for chain `1`, so the transfer node was never in a chain
+the walk visits and no transfer could ever advance past its first step.
+
+The reserved word is never read or written by either function. `PsxExcChain` and a
+`static_assert` against the assembly's stride are how this is kept true.
+
 ## CHAIN-3: `SysEnqIntRP` pushes onto the front
 
 ```
@@ -100,6 +117,7 @@ accessor is small enough to verify by reading.
 | --- | --- |
 | CHAIN-1 | Two functions at the listed slots. |
 | CHAIN-2 | Node is `{next, handler, verifier}`; caller-owned; only `next` is written. |
+| CHAIN-2a | A table entry is eight bytes; the registration functions and the assembly walk share the stride. |
 | CHAIN-3 | `SysEnqIntRP` pushes front and returns 0; newest node runs first. |
 | CHAIN-4 | `SysDeqIntRP` unlinks and returns the node, or null if absent. |
 | CHAIN-4a | Implement the algorithm, not the reference's unreachable spill-reloads. |

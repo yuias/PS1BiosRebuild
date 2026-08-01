@@ -246,6 +246,36 @@ transport, so it would alternate channels every frame and do nothing (`SCHED-3b`
 self-test step to write is the one that watches a request complete, and that belongs to
 the group that can make it complete (`SCHED-5a`).
 
+### CARD-7d: Starting the controller port
+
+The first line of `StartCard`'s pseudocode above, and the one this project left as
+"group 2" and then never came back to. It is `0xBFC13F00` in the reference, called before
+the critical section:
+
+```
+SIO_CTRL = 0x40                 # reset
+SIO_BAUD = 0x88
+SIO_MODE = 0x0D
+SIO_CTRL = 0
+settle()
+SIO_CTRL = 0x0002               # a select pulse on connector 0
+settle()
+SIO_CTRL = 0x2002               # and on connector 1
+settle()
+SIO_CTRL = 0
+```
+
+**Nothing else configures the port.** `SCHED-4d`'s watchdog writes the same first four
+registers, but only after a transfer has already failed, so without this the very first
+transfer runs with a baud rate of zero and never clocks a byte out. That was `DIR-14`: the
+step passed because the watchdog ended the wait, and the driver was doing exactly nothing.
+
+`settle()` is the reference's countdown of ten -- a few dozen cycles -- between control
+writes. Portable here, unlike `CDI-4a`'s, because it is a loop and not a store.
+
+The reference also clears a word at kernel `0x74C0` on the way out. It belongs to the pad
+driver, which this project does not have, so it is recorded and not reproduced.
+
 ## CARD-8: `_new_card` and `ChangeClearPad`
 
 ```
@@ -296,5 +326,6 @@ it. Two things are not:
 | CARD-7a | The card driver takes over the VBLANK acknowledge. |
 | CARD-7b | `StopCard` is not the mirror. |
 | CARD-7c | Nothing calls `StartCard` until group 2 acknowledges VBLANK. |
+| CARD-7d | `StartCard` starts the controller port first: reset, baud, mode and a select pulse per connector. Nothing else configures it. |
 | CARD-8 | `_new_card` and `ChangeClearPad` set variables with no reader here. |
 | CARD-9 | `I_MASK` and the chain registration are the only target-only parts. |

@@ -32,7 +32,7 @@ PsxExcNode makeNode() {
 // Walk a chain into a caller-supplied array, so tests can assert visit order.
 int collect(int priority, PsxExcNode** out, int max) {
   int n = 0;
-  for (PsxExcNode* cur = g_testChains[priority]; cur != nullptr && n < max;
+  for (PsxExcNode* cur = g_testChains[priority].first; cur != nullptr && n < max;
        cur = cur->next) {
     out[n++] = cur;
   }
@@ -82,10 +82,31 @@ void testChainsAreIndependent() {
   psxSysEnqIntRP(0, &a);
   psxSysEnqIntRP(3, &b);
 
-  expect(g_testChains[0] == &a, "chain 0 holds its own node");
-  expect(g_testChains[1] == nullptr, "chain 1 stays empty");
-  expect(g_testChains[2] == nullptr, "chain 2 stays empty");
-  expect(g_testChains[3] == &b, "chain 3 holds its own node");
+  expect(g_testChains[0].first == &a, "chain 0 holds its own node");
+  expect(g_testChains[1].first == nullptr, "chain 1 stays empty");
+  expect(g_testChains[2].first == nullptr, "chain 2 stays empty");
+  expect(g_testChains[3].first == &b, "chain 3 holds its own node");
+}
+
+// CHAIN-2a: the byte offsets, not just the array indices. This is the one the type
+// system could not be trusted for -- indexing the table as an array of PsxExcNode*
+// walked four bytes per chain where src/kernel/exception_entry.S walks eight, so a node
+// registered on chain 1 landed in chain 0's reserved word and was never consulted. Only
+// the memory card used a chain other than 0, and only on a CPU (DIR-14).
+void testChainStrideMatchesTheWalk() {
+  resetTestChains();
+
+  PsxExcNode node[kTestChainCount];
+  for (int32_t i = 0; i < kTestChainCount; ++i) {
+    node[i] = makeNode();
+    psxSysEnqIntRP(i, &node[i]);
+  }
+
+  const auto* words = reinterpret_cast<const PsxExcNode* const*>(g_testChains);
+  for (int32_t i = 0; i < kTestChainCount; ++i) {
+    expect(words[i * 2] == &node[i], "CHAIN-2a: chain i's head is at byte i * 8");
+    expect(words[i * 2 + 1] == nullptr, "CHAIN-2a: the reserved word is untouched");
+  }
 }
 
 // -- CHAIN-4: unlink ----------------------------------------------------------
@@ -108,11 +129,11 @@ void testDequeue() {
 
   // Head.
   expect(psxSysDeqIntRP(0, &c) == &c, "CHAIN-4: removing the head returns it");
-  expect(g_testChains[0] == &a, "CHAIN-4: the head advances");
+  expect(g_testChains[0].first == &a, "CHAIN-4: the head advances");
 
   // Tail, leaving the chain empty.
   expect(psxSysDeqIntRP(0, &a) == &a, "CHAIN-4: removing the last returns it");
-  expect(g_testChains[0] == nullptr, "CHAIN-4: the chain is empty again");
+  expect(g_testChains[0].first == nullptr, "CHAIN-4: the chain is empty again");
 }
 
 void testDequeueAbsent() {
@@ -124,7 +145,7 @@ void testDequeueAbsent() {
 
   expect(psxSysDeqIntRP(2, &absent) == nullptr,
          "CHAIN-4: an absent node returns null");
-  expect(g_testChains[2] == &present, "CHAIN-4: the chain is unchanged");
+  expect(g_testChains[2].first == &present, "CHAIN-4: the chain is unchanged");
 
   // Empty chain.
   expect(psxSysDeqIntRP(0, &absent) == nullptr,
@@ -133,7 +154,7 @@ void testDequeueAbsent() {
   // Present in a different chain than the one asked about.
   expect(psxSysDeqIntRP(1, &present) == nullptr,
          "CHAIN-4: the priority argument selects the chain searched");
-  expect(g_testChains[2] == &present, "CHAIN-4: ...and the node stays put");
+  expect(g_testChains[2].first == &present, "CHAIN-4: ...and the node stays put");
 }
 
 void testDequeueLeavesNextAlone() {
@@ -151,7 +172,7 @@ void testDequeueLeavesNextAlone() {
 
   // Re-registering fixes it up.
   psxSysEnqIntRP(0, &b);
-  expect(b.next == &a && g_testChains[0] == &b,
+  expect(b.next == &a && g_testChains[0].first == &b,
          "re-registering a removed node works");
 }
 
@@ -162,7 +183,7 @@ void testReRegisterAcrossChains() {
   psxSysEnqIntRP(0, &node);
   expect(psxSysDeqIntRP(0, &node) == &node, "removed from chain 0");
   psxSysEnqIntRP(3, &node);
-  expect(g_testChains[0] == nullptr && g_testChains[3] == &node,
+  expect(g_testChains[0].first == nullptr && g_testChains[3].first == &node,
          "a node can move between chains");
 }
 
@@ -172,6 +193,7 @@ int main() {
   testEnqueueOrder();
   testEnqueueLeavesPayloadAlone();
   testChainsAreIndependent();
+  testChainStrideMatchesTheWalk();
   testDequeue();
   testDequeueAbsent();
   testDequeueLeavesNextAlone();

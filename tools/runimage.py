@@ -63,8 +63,8 @@ EXPECTED = [
     (0x0A, ""),
     (0x0B, ""),
     (0xEF, "the serial console installed and opened on both descriptors"),
-    (0xF0, "a card request was scheduled, started and timed out on a CPU"),
-    (0xF1, "open(\"bu00:\") reached the card and failed for want of one"),
+    (0xF0, "a memory card answered a whole 140-step read on a CPU"),
+    (0xF1, "open(\"bu00:\") read the card's directory and did not find the name"),
     (0xF2, "the CD-ROM answered an Init on a CPU -- the project's first real device"),
     (0xF3, "self-test passed"),
     (0xFF, "deliberate halt"),
@@ -111,7 +111,12 @@ def run(emulator: str, image: pathlib.Path, timeout: int) -> tuple[list[int], st
     # -interpreter traces more usefully than the recompiler when something faults.
     with tempfile.TemporaryDirectory() as scratch:
         log = pathlib.Path(scratch) / "pcsx-redux.log"
+        # A scratch memory card, because the self-test really does write to one now:
+        # DIR-9's directory load sends the header back to frame 0x3F, so a run pointed at
+        # the user's own card would edit it. One per run also makes the card's state
+        # reproducible, which is what step 15 depends on.
         argv = [emulator, "-cli", "-logfile", str(log), "-interpreter",
+                "-memcard1", str(pathlib.Path(scratch) / "card1.mcd"),
                 "-bios", str(image.resolve()), "-run"]
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL,

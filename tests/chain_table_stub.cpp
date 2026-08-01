@@ -7,12 +7,13 @@
 
 #include "chain_table_stub.hpp"
 
-PsxExcNode* g_testChains[kTestChainCount] = {};
+PsxExcChain g_testChains[kTestChainCount] = {};
 
-extern "C" PsxExcNode** psxExcChainTable() { return g_testChains; }
+extern "C" PsxExcChain* psxExcChainTable() { return g_testChains; }
 
 void resetTestChains() {
   for (auto& chain : g_testChains) {
-    chain = nullptr;
+    chain.first = nullptr;
+    chain.reserved = nullptr;
   }
 }

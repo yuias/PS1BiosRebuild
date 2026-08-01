@@ -353,13 +353,21 @@ point: **`A0(95h)`'s own poll gives up after 30000 iterations**, which is an ord
 magnitude short of the second interrupt, so the reference's init reports failure on a drive
 that is working. `CDC-4c` records it and `CDC-17`'s self-test step is shaped around it.
 
+**The memory card completes a whole transaction too**, which `DIR-14` had said it could
+not. It could not because of `CARD-7d`: nothing started the port, so `SIO_BAUD` was zero
+and no byte was ever clocked out. With that fixed, a `_card_read` of frame 0 reports the
+card as new, and after `psxNewCard` acknowledges it the same read runs all 140 protocol
+steps and returns the frame -- `4D 43 ...`, a formatted card's `"MC"`.
+
+`tools/runimage.py` therefore passes **`-memcard1`** pointing into its own scratch
+directory. Two reasons: `DIR-9`'s directory load writes to the card, so a run must not
+touch the user's own, and a fresh card per run is what makes step 15 reproducible.
+
 What this does **not** establish, and what the next self-test step to touch either has to
 find out:
 
-- whether a whole memory-card transaction completes. `DIR-14`'s step still times out, and
-  now "there is no port" is not the explanation. The likely candidates are the ACK
-  interrupt on `I_STAT` bit 7 and the protocol's own timing, neither of which this
-  measured.
+- ~~whether a whole memory-card transaction completes.~~ Closed above: it does, and what
+  stopped it was ours (`CARD-7d`, and `CHAIN-2a` under it).
 - whether the CD's interrupt arrives at all, which needs a command issued — group 2 of
   `docs/analysis/43-cdrom-survey.md`.
 

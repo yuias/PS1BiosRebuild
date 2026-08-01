@@ -396,6 +396,33 @@ void schedule() {
   psxCardXferHandler(0);
 }
 
+// CARD-7d: the reference's own delay between the port's control writes -- a countdown of
+// ten, which is a few dozen cycles. Volatile so it survives being obviously pointless.
+void portSettle() {
+  volatile int32_t n = 10;
+  while (n != 0) {
+    n = n - 1;
+  }
+}
+
+// CARD-7d: the controller port's own start, which StartCard runs before anything else.
+// Nothing else configures the port, so without this SIO_BAUD and SIO_MODE are still zero
+// when the first transfer selects a card -- and no byte is ever clocked out. That was
+// DIR-14.
+void startPort() {
+  psxCardWritePortControl(0x40);
+  psxCardWritePortBaud(0x88);
+  psxCardWritePortMode(0x0D);
+  psxCardWritePortControl(0);
+  portSettle();
+  // A select pulse on each connector in turn, with the same gap between them.
+  psxCardWritePortControl(0x0002);
+  portSettle();
+  psxCardWritePortControl(0x2002);
+  portSettle();
+  psxCardWritePortControl(0);
+}
+
 // SCHED-4: the previous frame's transfer did not finish.
 void watchdog() {
   g_inFlight = 0;
@@ -625,6 +652,8 @@ void psxInitCard(int32_t pad) {
 }
 
 int32_t psxStartCard() {
+  // CARD-7d: first, and outside the critical section, as the reference has it.
+  startPort();
   psxCardEnterCriticalSection();
   // CARD-7: dequeue first, so a second call replaces rather than doubles.
   psxSysDeqIntRP(2, &g_node);
