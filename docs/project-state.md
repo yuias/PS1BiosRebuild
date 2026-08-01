@@ -13,7 +13,7 @@ is the front door for running. This is the working document.
 | Table | Implemented | Total |
 | --- | --- | --- |
 | A0 | 65 | 192 |
-| B0 | 49 | 94 |
+| B0 | 57 | 94 |
 | C0 | 21 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
@@ -115,6 +115,12 @@ is the front door for running. This is the working document.
   The `"bu"` device is the first to set `kPsxDeviceBlock`, so `FILE-8`'s block arithmetic
   finally runs against something. Both the synchronous and the asynchronous paths are
   implemented; only the write's completion case is taken on symmetry (`FIO-7d`).
+- **The directory API** (`docs/spec/35-directory-api.md`): the memory card is complete.
+  `FILE-14`'s seven reserved device entry points turned out to be reached by eight `B0`
+  slots — `B0(40h)`-`B0(46h)` and `B0(59h)` — so the group is both layers: the
+  dispatchers, and the card's `delete`, `undelete`, `firstfile`, `nextfile`, `rename` and
+  `format` behind them. A card can now be listed, a file deleted and brought back, and a
+  blank card formatted.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -126,11 +132,11 @@ is the front door for running. This is the working document.
 - **Drivers for most of the non-timer sources.** `C0(0Ch)` reports CD-ROM, DMA, GPU, SPU
   and the rest as events, and nothing configures that hardware. The controller port
   (`I_STAT` bit 7) is the exception: the memory card transport claims it and drives it.
-- **The card's directory API.** The seven entry points at `+0x2C` are still the shared
-  stub, and so is format -- group 4. The CD-ROM (`A0(96h)`) is untouched.
-- **The asynchronous A0-level card API.** `A0(ACh)`, `A0(AFh)` and the seven operation
-  codes their completions dispatch on (`DIR-4f`). Only the info request group 3a raises is
-  implemented.
+- **The CD-ROM** (`A0(96h)`) is untouched, and it is the only device left with the
+  directory API on the shared stub.
+- **The asynchronous A0-level card API.** `A0(ACh)`, `A0(AFh)` and the five operation
+  codes their completions dispatch on (`DIR-4f`). Codes `1`, `2` and `3` — the info
+  request and the two file transfers — are implemented.
 - **Any of it against real hardware.** Nothing this project drives — the DUART, the
   controller port — is emulated here, so every device's register sequence is verified
   against a fake in `tests/` and by nothing else.
@@ -397,6 +403,24 @@ Do not "fix" these; the tests assert them.
   zero-length write, because the decrement is in the loop test's branch delay slot.
 - A serial `transmit` gives up after 999 polls and loses the character with no report;
   an XOFF, by contrast, blocks it forever.
+- **`rename`'s two control blocks are one control block.** The allocator marks nothing
+  (`FD-5`) and nothing between the two calls writes a `flags` word, so both come back as
+  the same block — and the second name's unit therefore decides which card the rename
+  runs on.
+- A memory card **`format` never checks whether a frame was written.** Thirty-six writes,
+  thirty-six blocking waits, and every outcome discarded: only the transport refusing a
+  request fails it.
+- **A file listing shares one cursor with `open`.** `nextfile` resumes after whatever the
+  last successful lookup found, so an `open` between two `nextfile` calls moves the
+  listing.
+- **`delete` commits its continuation entries before the head**, which is create's order
+  and the wrong one for a delete: an interruption leaves a live head whose chain runs
+  through deleted blocks.
+- A failed `delete`, `undelete` or create **frees the file in the cache**, so the file is
+  gone rather than left as it was, and the obvious retry cannot work.
+- There are **two do-nothing stubs and they disagree**. The shared one returns `0`, which
+  every directory-API dispatcher reads as success; the memory card's `+0x40` and `+0x4C`
+  use a bare `jr $ra` that returns the caller's own `$v0`, which is never `0` there.
 
 ---
 
@@ -457,20 +481,18 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The memory card, group 4.** `docs/analysis/32-memory-card-survey.md` maps the whole
-   subsystem and splits it; the transport (groups 1, 2a, 2b, 2c), the directory (3a) and
-   the file transfers (3b) are done. What is left:
+1. **The memory card's last piece.** `docs/analysis/32-memory-card-survey.md` maps the
+   whole subsystem and splits it; all four groups are done. What is left is the part
+   group 3a met and deferred (`DIR-4f`): **the asynchronous A0-level API**, `A0(ACh)`,
+   `A0(AFh)`, and the five remaining operation codes the completion slots dispatch on.
+   Codes `1`, `2` and `3` are implemented. `0xBFC09914` — which resets both channels and
+   loads both directories, and which no entry point reaches — belongs with it.
 
-   - **Group 4, the directory API.** `FILE-14`'s seven reserved entry points, plus
-     `0xBFC0B170`, format, which `DIR-5c` can already reach.
-   - **The asynchronous A0-level card API**, which group 3a met at one point and deferred
-     (`DIR-4f`): `A0(ACh)`, `A0(AFh)`, and the eight operation codes the five completion
-     slots dispatch on. Only code `1` is implemented.
-
-   Then `A0(96h)`, the CD-ROM. The serial console is the template for all of them:
-   analyse the part, put every register access behind one accessor, and let `tests/`
-   substitute a fake. None of this hardware is emulated here — see
-   `docs/emulator-harness.md` §5a before deciding what a self-test step can do with it.
+   Then `A0(96h)`, the CD-ROM: the last device with the directory API on the shared stub.
+   The serial console is the template for it — analyse the part, put every register
+   access behind one accessor, and let `tests/` substitute a fake. None of this hardware
+   is emulated here — see `docs/emulator-harness.md` §5a before deciding what a self-test
+   step can do with it.
 
 2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
@@ -516,12 +538,15 @@ Each is recorded at its site too.
   unit number the filename's device prefix carried, and `SIO-5a` is the first thing to
   read it back.
 - Device flag bit `0x01`, set on both tty descriptors and on neither of `cdrom`/`bu`.
-- Device entry points `+0x2C` through `+0x44`, and `+0x4C` — the directory API.
+- ~~Device entry points `+0x2C` through `+0x44`, and `+0x4C`.~~ Closed: they are the
+  directory API, one `B0` slot each (`DAPI-1`). What `+0x40` and `+0x4C` are *for* is
+  still open — the only device that populates the rest declines both.
 - What `ioctl`'s `0x6601` control-block flag bit is for. `0x6602` is closed: it asks a
   polled driver to service its hardware (`SIO-8a`), which is what keeps one channel
   drained while a reader blocks on another.
-- The kernel variables at `0x7480` and `0x8644`. `0x8910` is `putchar`'s column
-  (`CHR-2`) and `0x890C` is the flow-control kill switch (`RING-7`).
+- The kernel variable at `0x8644`. `0x8910` is `putchar`'s column (`CHR-2`), `0x890C` is
+  the flow-control kill switch (`RING-7`), and `0x7480` is closed — it is the control
+  block `firstfile` allocates once and never releases (`DAPI-3`).
 - Device flag bit `0x01` — set on both tty descriptors, clear on `cdrom` and `bu`.
   "Character device" is the obvious guess and stays one; nothing reads it.
 - `A0(A1h)`, the system error the reference's boot ends in after an `ioabort` unwinds to
