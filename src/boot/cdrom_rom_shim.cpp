@@ -12,6 +12,7 @@
 
 #include <psx/cdrom.hpp>
 
+#include <psx/cdrom_cmd.hpp>
 #include <psx/hardware.inc>
 #include <psx/rom_section.hpp>
 
@@ -51,6 +52,30 @@ void psxDicrWrite(uint32_t value) {
   *reinterpret_cast<volatile uint32_t*>(PSX_DICR) = value;
 }
 
+void psxCdIrqMaskWrite(uint32_t value) { *irqRegister(PSX_IRQ_MASK_OFF) = value; }
+
+// CDC-16: the reference reaches these two through two more pointers in CDI-2's ROM table,
+// which is why they are here rather than open-coded where CDC-12b rewrites them.
+void psxCdDelayWrite(int32_t which, uint32_t value) {
+  const uint32_t offset =
+      which == 0 ? PSX_MEMCTL_CDROM_DELAY_OFF : PSX_MEMCTL_COM_DELAY_OFF;
+  *reinterpret_cast<volatile uint32_t*>(PSX_MEMCTL_BASE + offset) = value;
+}
+
+uint32_t psxDpcrRead() { return *reinterpret_cast<volatile uint32_t*>(PSX_DPCR); }
+
+void psxDpcrWrite(uint32_t value) {
+  *reinterpret_cast<volatile uint32_t*>(PSX_DPCR) = value;
+}
+
+void psxDma3Write(void* madr, uint32_t bcr, uint32_t chcr) {
+  *reinterpret_cast<volatile uint32_t*>(PSX_DMA3_MADR) =
+      static_cast<uint32_t>(reinterpret_cast<uintptr_t>(madr));
+  *reinterpret_cast<volatile uint32_t*>(PSX_DMA3_BCR) = bcr;
+  // Last, and it is what starts the transfer.
+  *reinterpret_cast<volatile uint32_t*>(PSX_DMA3_CHCR) = chcr;
+}
+
 void psxCdSettle() {
   // CDI-4a: four word stores to address zero, leaving 3 there. That is the R3000's
   // TLB-refill vector, which this machine has no TLB to use, and the loop is plainly
@@ -84,6 +109,19 @@ void psxRomSysDeqIntRP(int32_t chain, PsxExcNode* node) {
                    : "r"(vector), "r"(number), "r"(a0), "r"(a1)
                    : "$2", "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
+}
+
+void psxRomEnterCriticalSection() {
+  // CDC-16: a `syscall`, the same one src/kernel/card_shim.cpp raises. An instruction, not
+  // a `jal`, so it needs no cross-region thunk and this is only here to keep the four
+  // target-only calls together.
+  register int32_t a0 __asm__("$4") = 1;
+  __asm__ volatile("syscall" : : "r"(a0) : "$2", "memory");
+}
+
+void psxRomExitCriticalSection() {
+  register int32_t a0 __asm__("$4") = 2;
+  __asm__ volatile("syscall" : : "r"(a0) : "$2", "memory");
 }
 
 void psxRomReturnFromException() {

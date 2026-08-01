@@ -90,6 +90,38 @@ int32_t callA0Printf(const char* fmt, int32_t arg) {
   return v0;
 }
 
+// CDC-17: the CD-ROM's slots, reached the same way. All three take no argument and only
+// the init returns anything, so one helper covers them.
+int32_t callA0NoArgs(int32_t number) {
+  register int32_t v0 __asm__("$2");
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t function __asm__("$9") = number;
+  __asm__ volatile("jalr %1"
+                   : "=r"(v0)
+                   : "r"(vector), "r"(function)
+                   : "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
+                     "$15", "$24", "$25", "$31", "memory");
+  return v0;
+}
+
+// CDC-17: A0(7Ch)'s destination, and a value the drive cannot report -- the status byte's
+// top bit is never set on an idle drive, so a change proves INT3 wrote it.
+constexpr uint8_t kCdStatusUnset = 0xA5;
+uint8_t g_cdStatus;
+
+int32_t callA0OneArg(int32_t number, int32_t arg) {
+  register int32_t v0 __asm__("$2");
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t function __asm__("$9") = number;
+  register int32_t a0 __asm__("$4") = arg;
+  __asm__ volatile("jalr %1"
+                   : "=r"(v0)
+                   : "r"(vector), "r"(function), "r"(a0)
+                   : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
+                     "$24", "$25", "$31", "memory");
+  return v0;
+}
+
 // Plausible values for a thread we never switch to -- OpenTh only stores them.
 constexpr PsxTargetAddr kDummyPc = 0x80010000;
 constexpr PsxTargetAddr kDummySp = 0x801FFF00;
@@ -618,6 +650,57 @@ void runSelfTest() {
         psxRemoveDevice("bu");
       }
       postCode(PSX_POST_SELFTEST_CARD_DIR);
+
+      // 16. CDC-17. The first step in this project that drives a device the emulator
+      // actually has, end to end, with nothing of ours standing in for the part.
+      //
+      // A0(95h) is synchronous and answers 1 or 0, so one call proves the whole chain:
+      // A0(A2h) put two nodes on chain 0, the init unmasked and enabled every cause and
+      // issued an Init, the drive raised its interrupt, CDI-4's verifier read the flag
+      // register and dispatched cause 2, and CDC-11b's 0xCCC arm wrote the completion
+      // state the poll was waiting on. Every one of those is a real register.
+      //
+      // The poll bounds it: 30000 iterations, so a drive that never answers fails in
+      // milliseconds rather than hanging. What it cannot survive is running with
+      // interrupts masked, which is why the init leaves its critical section before
+      // issuing the command (CDC-4) -- and why 45 §3 having that backwards would have
+      // shown up here and nowhere else.
+      {
+        // CDC-4c: A0(95h) answers 0 here and that is not a failure. Its poll is 30000
+        // iterations and the drive's INT2 for an Init arrives roughly 240000 iterations
+        // of a four-instruction loop later -- measured, by a throwaway step that issued
+        // the command by hand with interrupts masked and timed both causes. INT3 came
+        // back at once, INT2 tens of milliseconds afterwards. So the init still completes;
+        // the synchronous answer just gives up before it does.
+        //
+        // What proves completion is therefore a published slot rather than the return
+        // value: A0(7Ch) refuses while anything is running (CDC-2a), so the first call it
+        // accepts is the first moment INT2's 0xCCC arm has run.
+        callA0NoArgs(0xA2);
+        (void)callA0NoArgs(0x95);
+
+        g_cdStatus = kCdStatusUnset;
+        uint32_t polls = 0;
+        while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(&g_cdStatus)) != 1) {
+          if (++polls > kDeliveryPollLimit) {
+            fail();
+          }
+        }
+        // And the second one it accepts is the first moment INT3 has stored the status
+        // byte and taken the driver back to idle.
+        polls = 0;
+        while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(&g_cdStatus)) != 1) {
+          if (++polls > kDeliveryPollLimit) {
+            fail();
+          }
+        }
+        if (g_cdStatus == kCdStatusUnset) {
+          fail();
+        }
+        // Leave the chain as it was found: CDI-3 makes a second enqueue additive.
+        callA0NoArgs(0xA3);
+      }
+      postCode(PSX_POST_SELFTEST_CDROM);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

@@ -131,6 +131,13 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x9E: ("psxSetCdIrqAutoAck", "CDI-6a"),
     0xA2: ("psxEnqueueCdIntr", "CDI-3"),
     0xA3: ("psxDequeueCdIntr", "CDI-3"),
+    # docs/spec/38-cdrom-commands.md, CDC-1.
+    0x78: ("psxCdAsyncSeek", "CDC-1"),
+    0x7C: ("psxCdAsyncGetStatus", "CDC-1"),
+    0x7E: ("psxCdAsyncRead", "CDC-1"),
+    0x81: ("psxCdAsyncSetMode", "CDC-1"),
+    0x94: ("psxCdGetLastError", "CDC-1"),
+    0x95: ("psxCdInitDriver", "CDC-1"),
     # docs/spec/36-card-async-api.md, AOP-5 .. AOP-7. 0x55 and 0x70 are one function.
     0x55: ("psxCardLoadBothChannels", "AOP-7"),
     0x70: ("psxCardLoadBothChannels", "AOP-7"),

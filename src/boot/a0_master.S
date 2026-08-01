@@ -120,13 +120,27 @@ kA0Master:
     .word psxCardLoadBothChannels       /* A0(55h) */
     Unimplemented 0x1A                  /* A0(56h)-A0(6Fh) */
     .word psxCardLoadBothChannels       /* A0(70h) */
-    Unimplemented 0x1F                  /* A0(71h)-A0(8Fh) */
+    Unimplemented 0x07                  /* A0(71h)-A0(77h) */
+    /*
+     * CDC-1: the CD-ROM's command interface. A0(78h) is the only one that may start
+     * while something else is running, and only over a caller-driven read (CDC-8).
+     */
+    .word psxCdAsyncSeek                /* A0(78h) */
+    Unimplemented 0x03                  /* A0(79h)-A0(7Bh) */
+    .word psxCdAsyncGetStatus           /* A0(7Ch) */
+    Unimplemented 0x01                  /* A0(7Dh) */
+    .word psxCdAsyncRead                /* A0(7Eh) */
+    Unimplemented 0x02                  /* A0(7Fh)-A0(80h) */
+    .word psxCdAsyncSetMode             /* A0(81h) */
+    Unimplemented 0x0E                  /* A0(82h)-A0(8Fh) */
     /* CDI-1: the CD-ROM's two chain pairs -- verifier, verifier, handler, handler. */
     .word psxCdIrqVerifier              /* A0(90h) */
     .word psxCdDmaIrqVerifier           /* A0(91h) */
     .word psxCdIrqHandler               /* A0(92h) */
     .word psxCdDmaIrqHandler            /* A0(93h) */
-    Unimplemented 0x03                  /* A0(94h)-A0(96h) */
+    .word psxCdGetLastError             /* A0(94h) */
+    .word psxCdInitDriver               /* A0(95h) */
+    Unimplemented 0x01                  /* A0(96h) -- group 3's device registration */
     .word psxAddMemCardDevice           /* A0(97h) */
     .word psxAddConsoleDevice           /* A0(98h) */
     .word psxAddDummyTtyDevice          /* A0(99h) */

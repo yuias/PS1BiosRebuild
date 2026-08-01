@@ -10,6 +10,7 @@
 
 #include <psx/cdrom.hpp>
 
+#include <psx/cdrom_cmd.hpp>
 #include <psx/hardware.inc>
 #include <psx/rom_section.hpp>
 
@@ -172,11 +173,31 @@ void psxCdEnableIrqs() {
 }
 
 void psxCdOnInterrupt(int32_t cause) {
-  // CDI-9: group 2's five state functions go here. Recording what it was handed is the
-  // whole of the stub, and it is what makes group 1's dispatch observable -- the choice
-  // of cause is this group's, what a cause means is not.
+  // CDI-9 was a stub; CDC-11 fills it. The recording stays, because the choice of cause is
+  // still this group's and a test of the dispatch should not have to reason about what a
+  // cause then does.
   g_lastCause = cause;
   ++g_causeCount;
+
+  switch (cause) {
+    case 1:
+      psxCdOnDataReady();
+      return;
+    case 2:
+      psxCdOnComplete();
+      return;
+    case 3:
+      psxCdOnAcknowledge();
+      return;
+    case 4:
+      psxCdOnDataEnd();
+      return;
+    case 5:
+      psxCdOnError();
+      return;
+    default:
+      return;
+  }
 }
 
 int32_t psxCdLastCause() { return g_lastCause; }
@@ -186,6 +207,8 @@ int32_t psxCdCauseCount() { return g_causeCount; }
 int32_t psxCdLastStatus() { return g_lastStatus; }
 
 void psxSetCdSectorCount(int32_t sectors) { g_sectorsLeft = sectors; }
+
+void psxSetCdDmaBusy(int32_t busy) { g_dmaBusy = busy; }
 
 int32_t psxCdSectorCount() { return g_sectorsLeft; }
 

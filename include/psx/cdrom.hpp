@@ -63,6 +63,8 @@ int32_t psxCdCauseCount();
 // how many sectors the DMA still owes.
 int32_t psxCdLastStatus();
 void psxSetCdSectorCount(int32_t sectors);
+// CDC-4 clears this, which is the only writer besides CDI-5's verifier.
+void psxSetCdDmaBusy(int32_t busy);
 int32_t psxCdSectorCount();
 // The chain nodes, so a test can see what was enqueued.
 PsxExcNode* psxCdIrqNode(int32_t which);

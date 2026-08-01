@@ -182,14 +182,15 @@
 #define PSX_POST_SELFTEST_SERIAL 0xEF
 #define PSX_POST_SELFTEST_CARD 0xF0
 #define PSX_POST_SELFTEST_CARD_DIR 0xF1
+#define PSX_POST_SELFTEST_CDROM 0xF2
 /*
  * The step block is 0xE0..0xEF with 0xEE excluded. PASSED moved to 0xEF when step 13
  * landed and to 0xF0 when step 14 did, because 0xEE is FAILED and SELF-1 requires a pass
  * never to be mistakable for one -- a new step takes the next free step code, not 0xEE.
- * It moved again to 0xF2 when step 15, DIR-14's, landed.
+ * It moved again to 0xF2 when step 15, DIR-14's, landed, and to 0xF3 for CDC-17's.
  */
 #define PSX_POST_SELFTEST_FAILED 0xEE
-#define PSX_POST_SELFTEST_PASSED 0xF2
+#define PSX_POST_SELFTEST_PASSED 0xF3
 
 /* Distinct high codes so a stall is immediately distinguishable from progress. */
 /* ABORT-4: an I/O abort unwound to the boot. Distinct from a fault and from a halt. */
@@ -336,6 +337,29 @@
 /* DMA. DICR's high byte holds the per-channel flags and bit 31 the master flag. */
 #define PSX_DICR 0x1F8010F4
 #define PSX_DICR_ACK_CD 0x88000000
+
+/*
+ * Channel 3 is the CD-ROM's -- docs/spec/38-cdrom-commands.md, CDC-13. DPCR holds every
+ * channel's priority and enable in one word, which is why the init writes it whole.
+ */
+#define PSX_DPCR 0x1F8010F0
+#define PSX_DMA3_MADR 0x1F8010B0
+#define PSX_DMA3_BCR 0x1F8010B4
+#define PSX_DMA3_CHCR 0x1F8010B8
+
+#define PSX_DPCR_INIT_VALUE 0x9099
+#define PSX_DPCR_CD_ENABLE 0x8000
+#define PSX_DICR_ENABLE_CD 0x00880000
+#define PSX_DMA3_BCR_ONE_BLOCK 0x00010000
+#define PSX_DMA3_CHCR_READ 0x11000000
+
+/*
+ * CDC-12b: the driver rewrites two of the memory controller's delay registers before
+ * every sector, and neither value is the one the boot path installed above -- the CD's
+ * differs by a nibble and COM_DELAY's is a different number entirely.
+ */
+#define PSX_MEMCTL_CDROM_DELAY_READ_VALUE 0x00020943
+#define PSX_MEMCTL_COM_DELAY_READ_VALUE 0x0000132C
 
 /* ---- SPU ----------------------------------------------------------------- */
 

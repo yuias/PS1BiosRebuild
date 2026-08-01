@@ -47,6 +47,7 @@ add_executable(bios.elf
     src/boot/card_directory.cpp
     src/boot/card_dir_rom_shim.cpp
     src/boot/cdrom_irq.cpp
+    src/boot/cdrom_cmd.cpp
     src/boot/cdrom_rom_shim.cpp
     src/kernel/vectors.S
     src/kernel/tables.S
