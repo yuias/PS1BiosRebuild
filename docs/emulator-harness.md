@@ -337,6 +337,22 @@ after selecting a card with control `0x1003` and sending `0x81` it reads `0x07`,
 byte waiting in the receive FIFO. That byte is `0xFF`, which is what the first byte of the
 sequence returns on real hardware too.
 
+**And the drive answers a command.** Measured the same way, by a throwaway step that
+issued `Init` (`0Ah`) by hand with interrupts masked and counted a four-instruction spin
+until `I_STAT` bit 2:
+
+| Cause | Iterations after the command | Flag register |
+| --- | --- | --- |
+| `INT3`, the acknowledge | under `0x100` | `0xE3` |
+| `INT2`, the completion | about `0x3AE00` — roughly 240000 | `0xE2` |
+| — | `1 << 22` and nothing more | `0xE0` |
+
+So a whole command completes, in two interrupts, exactly as
+`docs/analysis/47-cdrom-state-functions.md` describes them. The gap between the two is the
+point: **`A0(95h)`'s own poll gives up after 30000 iterations**, which is an order of
+magnitude short of the second interrupt, so the reference's init reports failure on a drive
+that is working. `CDC-4c` records it and `CDC-17`'s self-test step is shaped around it.
+
 What this does **not** establish, and what the next self-test step to touch either has to
 find out:
 

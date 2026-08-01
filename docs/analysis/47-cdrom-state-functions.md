@@ -299,10 +299,11 @@ that leaves `0` there asks for `0xFF` bytes.
   binary; the parameter FIFO gets `(n / 10) << 4 | n % 10`. Both conversions are open-coded.
 - **The entry stride is three bytes and only two are written.** The third byte of each
   entry is never touched.
-- **The lead-out entry is overwritten by track one's.** `0xBFC06288` stores `GetTD(0)`'s two
-  bytes at `[0x91A4] + 0`, and `0xBFC063CC` computes `3 * (cursor - 1)`, which is also `0`
-  for the first track. So the first of the five commands produces a result that the fourth
-  destroys.
+- **The offset is computed from the cursor's *next* value.** `0xBFC063CC` runs while
+  `0x91B8` already names the track after the one being answered, so `3 * cursor - 3` puts
+  track `T` at `3 * T` and leaves offsets `0`-`2` to `GetTD(0)`'s answer. The buffer is one
+  three-byte entry per track with the lead-out at index `0`, and nothing overwrites
+  anything.
 - **The `PRMWRDY` check's failure path is a full re-init.** Both `0xBFC06218` and the two
   `GetTD` issuers call `0xBFC0661C` (`45` §1's `0xDDD` path) when the parameter FIFO is not
   writable, so a busy FIFO in the middle of a TOC walk restarts the drive and abandons the
@@ -373,6 +374,13 @@ which arms exist and why.
   `Pause`. §5b.
 - `45` §9 said `A0(94h)`'s pair is written by "group 2b". Precisely: `INT5`, before it
   dispatches, on every error.
+- **`45` §3 has the init's two critical-section calls the wrong way round**, and it is
+  load-bearing. `0xBFC0D960` is `syscall(1)` and `0xBFC0D8C0` is `syscall(2)`, so the init
+  *enters* a critical section at the top and *leaves* it before issuing the command — the
+  setup runs with interrupts off and the poll with them on. The other way round the poll
+  waits inside a critical section for a variable only `INT2` can write, and no init could
+  ever succeed. Found by writing the self-test step, not by reading: the step would have
+  failed on a CPU, which is the whole reason `CDC-17` exists.
 - `46` §2's table gives `0xBFC05C18(1)` for `0xE2` and `(0)` for `0xF2`. The argument
   selects `16h` over `15h`; only the `0` case is reachable.
 - `46` §4 asked which read-token pair is which. Neither pair is a kind of read: the low

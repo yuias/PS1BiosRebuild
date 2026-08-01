@@ -58,7 +58,7 @@ command is indistinguishable from a busy one.
 
 ```
 [0x91C4] = 0; [0x91C8] = 0; [0x91CC] = 0
-ExitCriticalSection()
+EnterCriticalSection()
 I_MASK &= ~0x04; I_MASK &= ~0x08
 I_STAT = ~0x04;  I_STAT = ~0x08
 autoAck[1] = 1; autoAck[0] = 1                 # CDI-6's switch, both on
@@ -71,7 +71,7 @@ busy = 0xCCC
 psxCdEnableIrqs()                              # CDI-7
 I_STAT = ~0x04
 I_MASK |= 0x04; I_MASK |= 0x08
-EnterCriticalSection()
+ExitCriticalSection()
 cd[Index] = 0; cd[Reg1] = 0x0A                 # Init
 for (n = 30000; ; --n):
     if ([0x91C4] == 1) return 1
@@ -82,11 +82,11 @@ for (n = 30000; ; --n):
 - **This is what turns the auto-acknowledge flags on**, which `CDI-6` recorded as
   "something has to, and what does is group 2's". Both, unconditionally, before any
   interrupt can arrive.
-- **It runs with interrupts enabled and ends with them disabled.** `ExitCriticalSection`
-  at the top and `EnterCriticalSection` before the command — so the poll below spins in a
-  critical section, and the interrupt it is waiting for is one the exception path takes
-  anyway. Recorded; whether the critical section masks it is `SYSC`'s question, not this
-  one's.
+- **It runs with interrupts disabled and ends with them enabled.** `EnterCriticalSection`
+  at the top and `ExitCriticalSection` before the command, so the poll below is the one
+  part that runs with the drive's interrupt live — which it has to be, since `INT2` is the
+  only thing that can end it. (This bullet had the two the wrong way round until `47` §7;
+  the two wrappers at `0xBFC0D960` and `0xBFC0D8C0` are `syscall(1)` and `syscall(2)`.)
 - **`0x91C4` is the init's completion state**: `1` succeeded, `2` failed, `0` pending, and
   group 2b writes it.
 - **30000 iterations of a three-test loop**, and the timeout is checked *between* the two

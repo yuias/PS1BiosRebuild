@@ -111,9 +111,21 @@ handler resumes the thread without advancing `EPC` past it — so the `syscall` 
 is preempted again, and never completes. `StartCard`'s critical section is the first
 `syscall` after step 2, which is why fourteen steps went by without noticing.
 
-The pass code moved to `0xEF` when step 13 landed, to `0xF0` for step 14 and to `0xF1` for
-step 15: the step block has to skip `0xEE`, which is the failure code, and `SELF-1`
-requires the two never to be confusable.
+Step 16 is the first step that drives a device the emulator really has, with nothing of
+ours standing in for the part (`CDC-17`). `A0(A2h)` puts the CD's two nodes on chain `0`
+and `A0(95h)` runs the whole init; the drive answers, `CDI-4`'s verifier reads its flag
+register, and `CDC-11b`'s `0xCCC` arm writes the completion state.
+
+**It does not check `A0(95h)`'s return value, and that is `CDC-4c`.** The init's poll is
+30000 iterations and the drive's `INT2` for an `Init` arrives roughly 240000 iterations of
+a four-instruction loop later, so `A0(95h)` answers `0` on a drive that then completes
+perfectly well. What the step waits for instead is the first `A0(7Ch)` the driver accepts,
+which is the first moment the token is idle again — a published slot rather than a reader
+of our own. A second accepted `A0(7Ch)` proves `INT3` stored the status byte.
+
+The pass code moved to `0xEF` when step 13 landed, to `0xF0` for step 14, to `0xF1` for
+step 15 and to `0xF3` for step 16: the step block has to skip `0xEE`, which is the failure
+code, and `SELF-1` requires the two never to be confusable.
 
 Step 5 is the one that matters most: it is the only thing that exercises the exception
 entry, the chain walk, a verifier, `DeliverEvent` and `I_STAT = ~bit` together, and none
