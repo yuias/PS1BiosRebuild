@@ -300,8 +300,55 @@ Before any writes, the whole window reads as `0x00`. So a driver that only ever 
 status register would see "nothing is ready" and behave; one that configures first will
 see its own configuration coming back at it.
 
-The practical rule: a self-test step may **install and open** a device on hardware that
-is not there, and must not transfer through one.
+The practical rule for **that window**: a self-test step may **install and open** a device
+on hardware that is not there, and must not transfer through one.
+
+### 5b. Two peripherals that *are* emulated, contrary to what this project assumed
+
+`PROTO-10`, `DIR-14` and `CDI-11` all said or implied that the emulator has neither a
+controller port nor a CD-ROM. Measured, by a throwaway self-test step that posted the
+registers as POST codes, both are wrong.
+
+**The CD-ROM controller at `0x1F801800` is a real part here.** Identical with a disc
+attached and without one:
+
+| Read | Value | What it means |
+| --- | --- | --- |
+| `0x1F801800` | `0x18` | parameter FIFO empty and writable, index `0` — an idle controller |
+| `0x1F801800` after writing `1` | `0x19` | the index field is honoured |
+| `0x1F801803`, index `1` | `0xE0` | the flag register's three always-set bits |
+| `0x1F801801`, index `1` | `0x00` | the response FIFO is empty |
+
+A plain-memory window would have read back `0x01` from the index and `0x00` from the rest.
+It does not: the status bits are synthesised, so this is the drive and not a hole in the
+address map.
+
+**A disc image loads.** `-iso <file.cue>` in `-cli` mode accepts a hand-built
+`MODE2/2352` CUE+BIN and reports the track:
+
+```
+Loaded CD Image: .../probe.cue[+cue].
+Track 01 (DATA) - Start 00:02:00, Length 00:00:16
+```
+
+**The controller/memory-card port at `0x1F801040` responds too.** `SIO0_STAT` reads `0x05`
+idle — transmitter ready and done, which plain memory would have read as `0x00` — and
+after selecting a card with control `0x1003` and sending `0x81` it reads `0x07`, with a
+byte waiting in the receive FIFO. That byte is `0xFF`, which is what the first byte of the
+sequence returns on real hardware too.
+
+What this does **not** establish, and what the next self-test step to touch either has to
+find out:
+
+- whether a whole memory-card transaction completes. `DIR-14`'s step still times out, and
+  now "there is no port" is not the explanation. The likely candidates are the ACK
+  interrupt on `I_STAT` bit 7 and the protocol's own timing, neither of which this
+  measured.
+- whether the CD's interrupt arrives at all, which needs a command issued — group 2 of
+  `docs/analysis/43-cdrom-survey.md`.
+
+So the CD-ROM is the first device in this project whose register sequence can be checked
+against something other than `tests/`' own fake, and the memory card may be the second.
 
 ## 6. The gate
 

@@ -145,9 +145,11 @@ is the front door for running. This is the working document.
 - **The rest of the CD-ROM.** Group 1 of three is in; the command interface (group 2) and
   the `"cdrom"` file system (group 3) are not, so `A0(96h)` does not register a device yet
   and nothing can read a disc.
-- **Any of it against real hardware.** Nothing this project drives — the DUART, the
-  controller port — is emulated here, so every device's register sequence is verified
-  against a fake in `tests/` and by nothing else.
+- **Any of it against real hardware.** The DUART is not emulated here, so the serial
+  console's register sequence is verified against a fake in `tests/` and by nothing else.
+  The CD-ROM and the controller port **are** emulated, which this project assumed
+  otherwise until it measured them (`docs/emulator-harness.md` §5b) — neither is yet
+  driven from a self-test step, and that is now a gap rather than an impossibility.
 - **Most A-functions are still unexecuted.** `printf` now runs on a CPU (`SELF-8`), but
   the string, memory and conversion library, the heap and sorting have never been called
   there — only host-tested.
@@ -477,7 +479,7 @@ Four layers, none of which is complete:
   verifier delivers before it acknowledges" and "a callback is actually reachable" are
   both unverified until something runs the image.
 - **Every device's register sequence.** The DUART (`SIO-13a`), the controller port
-  (`PROTO-10`) and now the CD-ROM (`CDI-11`) are all driven against a fake part in
+  (`PROTO-10`) and the CD-ROM (`CDI-11`) are all driven against a fake part in
   `tests/` and against nothing else —
   see `docs/emulator-harness.md` §5a for why, and read it before writing a self-test step
   that touches hardware. What the self-test *does* prove for the card (`PROTO-11`) is the

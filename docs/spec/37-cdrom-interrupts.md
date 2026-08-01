@@ -190,9 +190,17 @@ pair — is portable and host-tested.
 
 ## CDI-11: What the self-test can add
 
-Nothing yet. The emulator has no CD-ROM (`docs/emulator-harness.md` §5a), so a verifier run
-on a CPU would read an unmapped register. What `checkimage` gains is seven more pinned
-slots.
+Nothing *yet*, but not for the reason this requirement first gave. It said the emulator has
+no CD-ROM; measured, it has one — `docs/emulator-harness.md` §5b records the register reads,
+and `-iso` even attaches a CUE+BIN. The drive is emulated well enough to read as an idle
+controller rather than as a hole in the address map.
+
+What is missing is something to run: a verifier only fires on an interrupt, and nothing
+raises one until a command is issued (group 2). So this group's self-test contribution is
+still nothing, and group 2's is the first step in the project that can check a device's
+register sequence against something other than `tests/`' own fake.
+
+What `checkimage` gains here is seven more pinned slots.
 
 ## Requirements summary
 
@@ -210,4 +218,4 @@ slots.
 | CDI-8 | The class is `0xF0000003`, the same one `C0(0Ch)` reports. |
 | CDI-9 | The five causes are a stub until group 2. |
 | CDI-10 | The registers, the settle and three vector crossings are target-only. |
-| CDI-11 | The self-test gains nothing; the emulator has no drive. |
+| CDI-11 | The self-test gains nothing until a command exists -- but the emulator *does* have a drive. |

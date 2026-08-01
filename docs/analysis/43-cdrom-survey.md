@@ -92,6 +92,11 @@ That is the shape `docs/emulator-harness.md` §5a asks for and the serial consol
 given by hand: **the part is already behind one accessor**, and it is a data table rather
 than code, so `tests/` can substitute a fake by pointing four words somewhere else.
 
+And unlike the DUART, the part on the other side of those pointers is emulated here:
+§5b records what the four registers actually read back, and `-iso` attaches a CUE+BIN. So
+this subsystem can be checked against something other than a fake -- the first in the
+project that can.
+
 ## The driver
 
 ### Two chain nodes, not one
