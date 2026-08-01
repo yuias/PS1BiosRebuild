@@ -12,7 +12,7 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 65 | 192 |
+| A0 | 69 | 192 |
 | B0 | 57 | 94 |
 | C0 | 21 | 30 |
 
@@ -115,7 +115,13 @@ is the front door for running. This is the working document.
   The `"bu"` device is the first to set `kPsxDeviceBlock`, so `FILE-8`'s block arithmetic
   finally runs against something. Both the synchronous and the asynchronous paths are
   implemented; only the write's completion case is taken on symmetry (`FIO-7d`).
-- **The directory API** (`docs/spec/35-directory-api.md`): the memory card is complete.
+- **The asynchronous card API** (`docs/spec/36-card-async-api.md`): the eight operation
+  codes the five outcome slots dispatch on, `A0(ACh)`'s interrupt-driven directory load,
+  `A0(AFh)`'s write test and `A0(55h)`/`A0(70h)`. With it the memory card is complete: no
+  entry point of it is on a stub. It also **corrects two guesses** -- `FIO-7d`'s write
+  completion and `DIR-4f`'s fifth-outcome spec, neither of which was what the reference
+  does.
+- **The directory API** (`docs/spec/35-directory-api.md`):
   `FILE-14`'s seven reserved device entry points turned out to be reached by eight `B0`
   slots — `B0(40h)`-`B0(46h)` and `B0(59h)` — so the group is both layers: the
   dispatchers, and the card's `delete`, `undelete`, `firstfile`, `nextfile`, `rename` and
@@ -134,9 +140,6 @@ is the front door for running. This is the working document.
   (`I_STAT` bit 7) is the exception: the memory card transport claims it and drives it.
 - **The CD-ROM** (`A0(96h)`) is untouched, and it is the only device left with the
   directory API on the shared stub.
-- **The asynchronous A0-level card API.** `A0(ACh)`, `A0(AFh)` and the five operation
-  codes their completions dispatch on (`DIR-4f`). Codes `1`, `2` and `3` — the info
-  request and the two file transfers — are implemented.
 - **Any of it against real hardware.** Nothing this project drives — the DUART, the
   controller port — is emulated here, so every device's register sequence is verified
   against a fake in `tests/` and by nothing else.
@@ -176,6 +179,7 @@ implementation and tests.
 | `JMP-6`, `EXC-9`, `WAIT-3a` | What `tests/` cannot reach, `checkimage.py` decodes out of the built image instead — register save offsets, `rfe` placement, `jmp_buf` layout, and that `WaitEvent`'s spin still contains a load. |
 | `DEV-2a`, `FD-2b` | A table's own users are the wrong place to learn who advertises it. Both requirements claimed their table had no low-memory pointer, having read only the functions that consume it; `C0(12h)` publishes both. Read the initialiser too. |
 | `DIR-4a`, `FILE-2a` | The same again, twice more, and both were load-bearing. `PROTO-8` called five A0 slots "read by nothing" having read only the driver that calls them; they are the card file system's completion flags. `FILE-2a` called `open`'s third argument a leftover register; it is `mode`, and the memory card reads a block count out of it. **"Nothing reads it" is a claim about code that does not exist yet.** |
+| `FIO-7d`, `DIR-4f` | **Structural symmetry is a hypothesis, not evidence.** `FIO-7d` implemented the asynchronous write's completion as the read's, on the argument that the two paths mirror each other everywhere else. All three of its claims were wrong (`AOP-4`), and `DIR-4f`'s invented event spec for the fifth outcome was wrong too. Mark what is taken on symmetry, and read it before anything is built on it — which is what `FIO-7d` did, and is why this cost one group rather than three. |
 | `ABORT-3` | **A `jr $ra` is not evidence that a function returns.** `ioabort`'s was believed for three groups running, and the call before it turned out to be a `longjmp`. Read what a function calls, not only how it ends — the same failure as `DEV-2a`, one level down. |
 | `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8`, `DLV-7`, `RCNT-10` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
 
@@ -421,6 +425,19 @@ Do not "fix" these; the tests assert them.
 - There are **two do-nothing stubs and they disagree**. The shared one returns `0`, which
   every directory-API dispatcher reads as success; the memory card's `+0x40` and `+0x4C`
   use a bare `jr $ra` that returns the caller's own `$v0`, which is never `0` there.
+- An asynchronous **write ends with an info handshake** and a **read does not**, so only
+  the write advances the control block's position for its final frame.
+- **A refused handshake leaves the channel busy for good.** The store that sets the
+  waiting code is past the branch, so it runs after the failure path has already cleared
+  it, and nothing will ever complete a code with no request behind it.
+- The asynchronous reallocation **retires the wrong sector**: it subtracts one from an
+  index that already names the frame in flight, so it remaps the frame *before* the one
+  the card refused and leaves the bad one mapped.
+- **`A0(ACh)` is not `DIR-6`.** The asynchronous directory load frees every deleted file
+  — its reachability pass seeds on live heads alone — so one of them leaves undelete
+  nothing to find. It also ignores a bad checksum where the synchronous load fails.
+- Both asynchronous transfers deliver a **second event whose class is the file
+  descriptor number**, alongside the `0xF4000001` one everything else uses.
 
 ---
 
@@ -481,18 +498,11 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The memory card's last piece.** `docs/analysis/32-memory-card-survey.md` maps the
-   whole subsystem and splits it; all four groups are done. What is left is the part
-   group 3a met and deferred (`DIR-4f`): **the asynchronous A0-level API**, `A0(ACh)`,
-   `A0(AFh)`, and the five remaining operation codes the completion slots dispatch on.
-   Codes `1`, `2` and `3` are implemented. `0xBFC09914` — which resets both channels and
-   loads both directories, and which no entry point reaches — belongs with it.
-
-   Then `A0(96h)`, the CD-ROM: the last device with the directory API on the shared stub.
-   The serial console is the template for it — analyse the part, put every register
-   access behind one accessor, and let `tests/` substitute a fake. None of this hardware
-   is emulated here — see `docs/emulator-harness.md` §5a before deciding what a self-test
-   step can do with it.
+1. **`A0(96h)`, the CD-ROM.** The memory card is finished, and this is the last device
+   with the directory API on the shared stub. The serial console is the template —
+   analyse the part, put every register access behind one accessor, and let `tests/`
+   substitute a fake. None of this hardware is emulated here — see
+   `docs/emulator-harness.md` §5a before deciding what a self-test step can do with it.
 
 2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
@@ -532,6 +542,10 @@ Each is recorded at its site too.
   the event group is now read, and none addresses either word (`DLV-6`). Why the
   descriptor is `0x1C` bytes rather than `0x14` is unestablished.
 - Event class `0xF0000010`'s name.
+- Why the card's file system delivers on `0xF4000001` when its own transport delivers on
+  `0xF0000011` (`DIR-4d`), and why the two asynchronous transfers deliver a second event
+  on a class that is a file descriptor number (`AOP-4c`). Both behaviours are certain;
+  both readings of them are inferences.
 - ~~File control block word `+0x24`.~~ Closed: it is the file's directory entry index,
   written by the memory card's `open` (`DIR-9d`). `+0x20` is closed — it is the file's size in bytes,
   written by the memory card's `open` (`docs/analysis/38`). `+0x04` is closed twice over: it is the
