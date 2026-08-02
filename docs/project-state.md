@@ -6,14 +6,16 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** between groups. **Every real function in every table is
-> implemented**, and §5's list is down to what was deferred by choice. The self-test now
-> runs twenty-one steps and reaches POST `0xF8`. The **GPU**
-> landed before it, which was the last of §5 item 4 — the SPU and the DMA turned out to have no surface to implement. The tree
-> is clean and all four verification layers pass: `cmake --build build`, `ctest --test-dir
-> build-tests` (29/29) and `tools/runimage.py build/bios.bin`. The tree is clean and all four verification layers pass —
-> `cmake --build build`, `ctest --test-dir build-tests` (25/25) and `tools/runimage.py
-> build/bios.bin`, which now reaches POST `0xF6` through nineteen self-test steps.
+> **Where the work is right now:** between groups, with nothing half-done.
+>
+> **Every real function in every table is implemented.** What is left in the three tables
+> is `docs/analysis/51`'s reserved stubs, which are correct as stubs, and the two functions
+> §5 defers by choice. The tree is clean and all four verification layers pass:
+> `cmake --build build`, `ctest --test-dir build-tests` (29/29) and
+> `tools/runimage.py build/bios.bin`, whose self-test runs twenty-one steps to POST `0xF8`.
+>
+> §5 is a fresh list of candidates rather than a queue — the queue it used to hold is
+> finished. `git log --oneline` is the history.
 
 ---
 
@@ -30,10 +32,15 @@ is the front door for running. This is the working document.
 ### Working
 
 - **Boot**: reset stub, memory controller, cache init, kernel relocation, POST codes.
-- **The self-test** (`docs/spec/18-boot-self-test.md`): the image proves, on a CPU, that
-  `OpenTh` allocates, a `syscall` is dispatched and returns through `rfe`, an event arms,
-  a root counter starts, and a timer interrupt delivers its event and is acknowledged.
-  `tools/runimage.py` turns that into a pass/fail gate in under a second.
+- **The self-test** (`docs/spec/18-boot-self-test.md`): **twenty-one steps, POST `0xE0`
+  to `0xF8`**, and `tools/runimage.py` turns them into a pass/fail gate in a few seconds.
+  It proves on a CPU that threads, syscalls, events, root counters and interrupts work;
+  that a file can be opened, written and closed through a device on both dispatch paths;
+  that a whole memory card read, a whole CD-ROM command and a file read off an ISO 9660
+  disc all reach real hardware; that `exit` unwinds; that both controller ports are polled
+  from the frame interrupt; that the GPU answers a reset and a sync; and that twenty
+  A-functions of the library run through the A0 vector. §4's table lists what each layer
+  covers and what it misses.
 - **Syscall dispatch**: the A0/B0/C0 trampolines, tables and the ABI-fixed addresses.
 - **Library functions**: memory primitives, string functions, character classes, numeric
   conversion, the heap allocator, `rand`, sorting/searching, `setjmp`/`longjmp`.
@@ -195,12 +202,13 @@ is the front door for running. This is the working document.
 
 ### Not working
 
-- **Drivers for most of the non-timer sources.** `C0(0Ch)` reports them all as events. The
-  GPU is off this list -- `A0(46h)`-`A0(4Eh)` configure it and drive DMA channel 2 -- and
-  so are:
-  the controller port (`I_STAT` bit 7), which the memory card transport and the pad's
-  poll both claim and drive, and the CD-ROM (bit 2), which its own driver claims for
-  itself.
+- **Drivers for the remaining non-timer sources.** `C0(0Ch)` reports every `I_STAT` bit as
+  an event, and three of them now have a driver behind them: the controller port (bit 7),
+  which the memory card's transport and the pad's poll both claim; the CD-ROM (bit 2),
+  which its own driver claims; and the GPU, which `A0(46h)`-`A0(4Eh)` configure along with
+  DMA channel 2. What is left reported and not driven is the rest of the DMA channels,
+  the SPU and the PIO — and **the image has no surface for any of them**, so this is a
+  fact about the reference rather than a gap in the reimplementation.
 - **The DUART, and only the DUART.** It is not emulated here, so the serial console's
   register sequence is verified against a fake in `tests/` and by nothing else. Everything
   else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
@@ -709,134 +717,78 @@ Four layers, none of which is complete:
   to stay in its region. Worth remembering as the shape of the problem, though — fifteen
   broken calls passed the link script, `checkimage` and the host tests, and an emulator
   found them in four seconds.
-- **Everything past POST `0x04`.** The image now runs, but only that far, so every
-  requirement below the boot path is still verified by static analysis and host tests
-  alone. The intended first milestone remains: POST reaches `0x06`, `OpenTh` succeeds, a
-  `syscall` returns, a timer tick is acknowledged, and an event opened on
-  `0xF2000000`/spec `2` sees that tick — reachable in one sequence via `OpenEvent`,
-  `EnableEvent`, `SetRCnt`, `StartRCnt`, `WaitEvent`.
+- **The program loader's `psxExec`** (`LOAD-8`). `psxLoadHeader` and `psxLoad` are covered
+  against a scripted file in `tests/`, but `psxExec` is assembly — the `$sp`/`$fp`/`$gp`
+  swap and the call through a word out of memory — and nothing runs it anywhere.
+  `psxLoadExec` cannot be covered at all: it does not return (`LOAD-6d`).
+- **The kernel allocator and the Shift-JIS font** (`KMEM-8`, `FONT-6`). Both are pure
+  computation with no hardware, so `tests/` covers their logic completely; what is not
+  covered is their table wiring and their reachability through the vectors, which is the
+  gap `SELF-9` closed for the A-function library and could close for these.
+- ~~**Everything past POST `0x04`.**~~ Closed, and thoroughly: the self-test now runs
+  twenty-one steps to POST `0xF8`, and §4's table lists what each of them reaches. What is
+  left unexercised on a CPU is the four entries above and every A-function outside
+  `SELF-9`'s twenty — the CD-ROM and memory card A0 slots in particular, which have their
+  own rows here.
 
 ---
 
-## 5. Next steps, in order
+## 5. Next steps
 
-1. ~~**The CD-ROM, group 3 — the `"cdrom"` file system.**~~ Landed. The analysis is in
-   two documents:
+**The queue this section used to hold is finished.** Every group it listed landed; the
+history is `git log --oneline` and the residue is in §1's Working list, §3's quirks and
+§2's conventions. What follows is a fresh set of candidates, ordered by how ready each one
+is rather than by importance.
 
-   - `docs/analysis/48-cdrom-file-system.md` — the device's `open`, `close` and `read`,
-     `A0(A6h)`, the init's five events, and the fact that the disc is ordinary ISO 9660
-     (LBA `0x10`, `"CD001"`).
-   - `docs/analysis/49-cdrom-directory.md` — the ten published slots and the device record,
-     `loadVolume` in full, the path table and the directory cache, `lookup`'s path walk and
-     wildcard, `A0(A4h)`, `A0(A5h)`, `firstfile`/`nextfile`, `+0x40` as `chdir`, and the
-     init's two callers. It **corrects four claims in `48`**, all marked in place.
+Nothing here is half-done. Any of them can be started cold.
 
-   **Done.** `docs/spec/39-cdrom-file-system.md` specifies both halves as one group,
-   `src/boot/cdrom_fs.cpp` implements them behind ten pinned slots, and the self-test
-   reads `SYSTEM.CNF` off a disc in the emulator.
+### 5.1 `strtok` — the last small function group
 
-   One thing group 2 left for it that group 3 does **not** answer: **spec `0x100`**, which
-   the driver undelivers before every command, and which the file system neither opens nor
-   tests. There is no group left to ask.
+`A0(23h)`, deferred since the string library because the reference **copies its input into
+a fixed kernel buffer** instead of tokenising in place, and neither the buffer's size nor
+its overflow behaviour was established. That is a reading job, not a design one: find the
+buffer, find its bound, and the group is one function.
 
-2. ~~**`gets` and the rest of stdio.**~~ Landed (`docs/analysis/50-gets-exit-and-the-init.md`,
-   `docs/spec/40-gets-and-exit.md`). There is no `sprintf` and no `sscanf` in the image,
-   and the `A0(00h)`-`A0(09h)` aliases hold the shared stub in ROM -- `SYS-7`'s adjuster
-   is all there is to them.
+The most ready of the three, and it closes "Deferred by choice" down to one entry.
 
-3. ~~**The controller pad**, `B0(12h)`-`B0(16h)`.~~ Landed. Three analysis documents
-   (`docs/analysis/52-pad-survey.md`, `53-pad-driver.md`, `54-pad-second-driver.md`) and
-   `docs/spec/41-controller-pad.md`. `src/lib/pad.cpp` implements the five slots and
-   `src/lib/port_node.cpp` holds the node they share with the memory card.
+### 5.2 Verification gaps that are now reachable
 
-   Three things it settled that outlive it:
+The four layers are in §4, and three of its gaps have become cheap since the code they
+cover landed:
 
-   - **`0x74C0` was `_new_card`'s flag all along** (`PAD-3a`). `CARD-7d` left the port
-     reset's clear out on the strength of `docs/analysis/33`'s second note about the word,
-     which contradicted its own first note four paragraphs earlier. Fixed here.
-   - **`InitCard`'s argument is the pad's enable flag** (`PAD-4d`), which `CARD-6` had
-     recorded as a card variable with no reader. `psxCardPadFlag` is gone.
-   - **`0x74E0`/`0x74E4` and `0x74A0` are written and never read**, and the helper that
-     writes the first pair is unpublished — so `53` §3a's null dereference is not a corner
-     case but what every `readPad` call on an unmodified image does (`54` §3, §7c).
+- **`psxExec` has never run on a CPU** (`LOAD-8`). A self-test step could assemble a
+  four-instruction program into RAM, build a header over it and `psxExec` it — which would
+  exercise the one piece of the loader that is assembly, the `$sp`/`$gp` swap included.
+  The header's `pc0` would point at RAM the step owns, so nothing needs a file or a disc.
+- **The kernel allocator and the font are host-tested only** (`KMEM-8`, `FONT-6`). Both
+  are pure computation reached through the B0 and C0 vectors, so a step for either is a
+  handful of calls in `SELF-9`'s shape. Neither is likely to find anything; both are
+  nearly free.
+- **The GPU's two transfer paths** (`GPU-10`) are the interesting one and the risky one.
+  `GPU-3`'s wait has no bound, so a wrong guess about the emulator's `GPUSTAT` is a hang
+  rather than a failing step. Worth doing carefully, or not at all.
 
-   What the group did **not** answer is in `docs/analysis/54` §8: what `B0(15h)`'s return
-   value of `2` counts, what the second per-port table is for, and why the outgoing stream
-   is one bit per byte.
+**`SIO-13a` is still blocked** and will stay blocked: the emulator maps the DUART's window
+as plain memory, so the serial console's data paths cannot run anywhere but `tests/`.
 
-   ### The rest of the B0 table
+### 5.3 `strtod` and `atof` — a group of their own
 
-   `B0(00h)`/`B0(01h)` (kernel `malloc`/`free`) and `B0(51h)`/`B0(53h)` (Shift-JIS font
-   address helpers) are the only real functions left in it; the other thirteen gaps are
-   `docs/analysis/51`'s reserved stubs and are pinned to the unimplemented stub by
-   `checkimage`'s `STUB-1`.
+`A0(32h)` and `A0(0Bh)`. They need software floating point, which is why they were
+deferred and why they are last: the work is a floating-point library rather than a BIOS
+group, and nothing else in the image depends on them.
 
-4. ~~**Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU.~~ Closed,
-   and two of the three closed by measurement rather than by code
-   (`docs/analysis/55-gpu-survey.md` §1):
+### 5.4 Reading, without implementing
 
-   - **The SPU has no surface in the image.** Not a group, not deferred — absent.
-   - **The DMA has no API of its own.** Only channels 2 and 3 are ever touched, each by
-     the driver at the other end. Channel 3 is the CD-ROM's and landed with it; channel 2
-     is the GPU's and landed here.
-   - **The GPU was a group of slots after all**, and it is implemented:
-     `docs/analysis/56-gpu-driver.md`, `docs/spec/42-gpu.md`, `src/boot/gpu.cpp`.
+The Open questions list below is the backlog. Several are answerable with an hour of
+disassembly and would close entries rather than open them:
 
-   What it leaves for whoever picks it up next is in `docs/analysis/56` §9 and the open
-   questions below — and one deliberate omission: **neither transfer path is driven from
-   the self-test** (`GPU-10`). Both end in `GPU-3`'s unbounded wait, so a wrong guess about
-   the emulator's `GPUSTAT` would be a hang rather than a failing step. That is a step of
-   its own.
-
-5. ~~**The program loader** — `A0(41h)`, `A0(42h)`, `A0(43h)`, `A0(51h)`.~~ Landed:
-   `docs/analysis/58-program-loader.md`, `docs/spec/43-program-loader.md`,
-   `src/boot/loader.cpp` and `src/boot/exec.S`. It **corrects `55` §2a**, which called two
-   of these the critical sections from a recalled name rather than from the code.
-
-   Two things it left on the record: **`psxLoadExec` never returns**, so nothing in this
-   project may call it and `tests/` cannot cover it (`LOAD-8`); and the whole PS-EXE header
-   layout is now written down, `d_addr`/`d_size` included — which nothing reads.
-
-6. ~~**The kernel's own allocator** — `B0(00h)`, `B0(01h)`.~~ Landed, and it is **three
-   slots**: `C0(08h)` is the init `57` §4 missed. `docs/analysis/59-kernel-allocator.md`,
-   `docs/spec/44-kernel-allocator.md`, `src/lib/kernel_heap.cpp`.
-
-   Worth carrying forward: **bit 0 of a block tag means free, not in use**, which reads
-   the allocator's first comparison backwards if taken the obvious way; and **nothing in
-   the image calls any of the three**, so on an unmodified BIOS the kernel heap is never
-   initialised and `B0(00h)` answers `0` forever.
-
-7. ~~**The Shift-JIS font** — `B0(51h)`, `B0(53h)`.~~ Landed.
-   `docs/analysis/60-shift-jis-font.md`, `docs/spec/45-shift-jis-font.md`,
-   `src/lib/font.cpp`, `tools/makefont.py`.
-
-   **The clean-room problem was real and is solved by generating a font rather than
-   copying one.** The reference's glyphs are artwork; ours are built at build time from
-   `third_party/fonts/milkjf_k16.bdf`, whose licence chain — milkjf by permission of its
-   author, its kanji from Shinonome — is recorded in `licenses/README.md` with both texts.
-   `FONT-3a` states the one modification: sixteen rows squeezed into fifteen, losslessly
-   for 82% of glyphs and by at most six pixels for the rest.
-
-   The other thing worth carrying forward is `FONT-2a`: **the kanji anchors sit above the
-   codes they serve**, so the offset is negative for 31 of every 94 kanji. A reimplementation
-   that expands each bucket forward produces a table that is shifted rather than obviously
-   broken, and `tools/makefont.py` and `tests/` both check the map is dense to catch it.
-
-8. ~~**Exercise the rest of the A-functions from the self-test.**~~ Landed as step 21
-   (`SELF-9`): twenty A0 slots across memory, string, conversion, heap, sorting and
-   random, all through the vector. `InitHeap` gives the heap the only region anything ever
-   gives it, and `qsort` then allocates from it and calls back into kernel-resident code
-   through a register.
-
-   **It found a latent bug in every vector call in the tree** (`SELF-9a`). The helpers
-   declared the argument registers `"r"` rather than `"+r"`, so the compiler could believe
-   a value it left in `$a0` survived a call that destroys it. Step 21's `memchr` read the
-   wrong buffer because of it, and an unrelated statement inserted between two calls made
-   the symptom vanish — which is how it was identified rather than papered over. All of
-   them are corrected.
-
-   `setjmp`/`longjmp` cannot join this step: they save the *caller's* frame, so a helper
-   would save the helper's. `JMP-6` covers their layout from the built image instead.
+- **`0xBFC00778`**, the only unread part of the GPU's unreachable display init
+  (`docs/analysis/56` §8).
+- **The 1620 bytes after the Shift-JIS kanji block** (`docs/analysis/60` §6), which look
+  like a half-width font that no published slot reaches.
+- **`0x2114`**, the two-byte copy `B0(53h)` opens with.
+- **`malloc`'s helper at `0xBFC01B80`** and **`realloc`'s at `0xBFC01C8C`**, both carried
+  since the heap group.
 
 ### Deferred by choice
 
