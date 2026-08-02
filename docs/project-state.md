@@ -575,9 +575,9 @@ Four layers, none of which is complete:
      wildcard, `A0(A4h)`, `A0(A5h)`, `firstfile`/`nextfile`, `+0x40` as `chdir`, and the
      init's two callers. It **corrects four claims in `48`**, all marked in place.
 
-   What is left is to **specify both halves as one group and implement them**. It is the
-   largest spec since the memory card: three A0 slots for the drive-facing half, seven more
-   published slots, eleven device entry points and two on-disc formats.
+   **The spec is written** — `docs/spec/39-cdrom-file-system.md`, both halves as one group,
+   because `48`'s `open` is unreadable without `49`'s directory cache and `49`'s cursor is
+   written by `48`'s `open`. What is left is the implementation and its tests.
 
    One thing group 2 left for it that group 3 does **not** answer: **spec `0x100`**, which
    the driver undelivers before every command, and which the file system neither opens nor
