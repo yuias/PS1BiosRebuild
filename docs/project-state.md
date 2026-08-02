@@ -6,11 +6,11 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** between groups, with the next three surveyed.
-> `docs/analysis/57-loader-and-the-last-slots.md` measures what is left in the tables and
-> splits it into three. The **GPU** landed, which was the last of §5 item 4 — the SPU and the DMA turned out to have no surface to implement. The tree
+> **Where the work is right now:** between groups. The **program loader** landed
+> (§5 item 5), leaving two: the kernel's own allocator and the Shift-JIS font. The **GPU**
+> landed before it, which was the last of §5 item 4 — the SPU and the DMA turned out to have no surface to implement. The tree
 > is clean and all four verification layers pass: `cmake --build build`, `ctest --test-dir
-> build-tests` (26/26) and `tools/runimage.py build/bios.bin`, which reaches POST `0xF7`
+> build-tests` (27/27) and `tools/runimage.py build/bios.bin`, which reaches POST `0xF7`
 > through twenty self-test steps. The tree is clean and all four verification layers pass —
 > `cmake --build build`, `ctest --test-dir build-tests` (25/25) and `tools/runimage.py
 > build/bios.bin`, which now reaches POST `0xF6` through nineteen self-test steps.
@@ -21,7 +21,7 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 96 | 192 |
+| A0 | 100 | 192 |
 | B0 | 64 | 94 |
 | C0 | 21 | 30 |
 
@@ -172,6 +172,11 @@ is the front door for running. This is the working document.
   first driver group here that keeps not one variable. Both rectangle paths, the linked
   list, the abort and the status read. **The self-test resets the GPU, reads `GPUSTAT`
   back and syncs, all through the A0 vector on a CPU** (step 20, POST `0xF6`).
+- **The program loader** (`docs/spec/43-program-loader.md`): `A0(41h)`, `A0(42h)`,
+  `A0(43h)` and `A0(51h)` — a filename becomes a running program. The first group built
+  entirely on functions this project already had, so it adds no hardware surface at all.
+  `psxExec` is assembly, because it writes `$sp`, `$fp` and `$gp` and calls through a word
+  out of memory.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -190,6 +195,9 @@ is the front door for running. This is the working document.
   register sequence is verified against a fake in `tests/` and by nothing else. Everything
   else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
   drive, and `CARD-7d` a whole 140-step memory card read against a real card.
+- **The kernel's own allocator and the Shift-JIS font** — `B0(00h)`/`B0(01h)` and
+  `B0(51h)`/`B0(53h)`, the last four real functions in any table. Surveyed
+  (`docs/analysis/57` §4, §5), unread below that.
 - **The SPU, and it never will be.** The image has no SPU surface at all: no address in
   `0x1F801C00`-`0x1F801E80` appears anywhere in it (`docs/analysis/55` §1). There is
   nothing to implement, so this is a fact rather than a gap.
@@ -393,6 +401,21 @@ Do not "fix" these; the tests assert them.
   position and the file's own size — so a one-byte read is an error, and reading past the
   end is `-1` rather than `0`.
 - A `"cdrom"` `close` is three instructions and returns `0` without looking at anything.
+- **`A0(42h)` validates nothing about what it loads.** The destination address and the
+  length come out of the file, and it answers `1` whether or not the program's own read
+  worked -- only the header's failure is reported. A header claiming `t_addr = 0`
+  overwrites the exception vectors.
+- **`A0(41h)`/`A0(42h)` never look at the executable's signature.** Any file at least
+  `0x800` bytes long yields a header.
+- **`A0(43h)` `Exec` returns**, and saves only `$s0` of the eight saved registers -- into
+  the caller's own header rather than onto a stack, so a nested `Exec` on one header
+  destroys the outer one's return path.
+- **`A0(51h)` runs the boot file whether or not the caller's program loaded**, and then
+  spins forever. Its epilogue is unreachable, which makes it the fourth function in the
+  image that never returns.
+- **`A0(51h)` never uppercases a filename that has no `':'` in it.** The prefix copy stops
+  on the character after the one it stored, so with no `':'` to find it swallows the whole
+  name -- `"prog.exe"` stays lowercase and only gains `";1"`.
 - **`gets` bounds its line at 125 characters and beeps rather than overflowing** -- the one
   place in the image where a bound is both present and reported. It also **cannot end**:
   `getchar` has no way to report end of input, so only `0x0A` or `0x0D` leaves the loop and
@@ -747,13 +770,14 @@ Four layers, none of which is complete:
    the emulator's `GPUSTAT` would be a hang rather than a failing step. That is a step of
    its own.
 
-5. **The program loader** — `A0(41h)`, `A0(42h)`, `A0(43h)`, `A0(51h)`. Surveyed
-   (`docs/analysis/57-loader-and-the-last-slots.md` §3), and it **corrects `55` §2a**,
-   which called the first two "the critical sections" from a recalled name rather than
-   from the code. `57` §3c derives the whole PS-EXE header layout from `A0(43h)`.
+5. ~~**The program loader** — `A0(41h)`, `A0(42h)`, `A0(43h)`, `A0(51h)`.~~ Landed:
+   `docs/analysis/58-program-loader.md`, `docs/spec/43-program-loader.md`,
+   `src/boot/loader.cpp` and `src/boot/exec.S`. It **corrects `55` §2a**, which called two
+   of these the critical sections from a recalled name rather than from the code.
 
-   It is built entirely on file functions this project already has, so it needs nothing
-   new — the natural next group.
+   Two things it left on the record: **`psxLoadExec` never returns**, so nothing in this
+   project may call it and `tests/` cannot cover it (`LOAD-8`); and the whole PS-EXE header
+   layout is now written down, `d_addr`/`d_size` included — which nothing reads.
 
 6. **The kernel's own allocator** — `B0(00h)`, `B0(01h)`. A second heap, in the relocated
    kernel, with its own state and a different algorithm from `docs/spec/06`'s

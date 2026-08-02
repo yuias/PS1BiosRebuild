@@ -174,8 +174,14 @@ psxLoadExec(filename, stackbase, stackoffset):
 
 ### LOAD-6a: The name is uppercased after the device prefix, and `";1"` is appended
 
-Everything up to and including the first `':'` is copied verbatim; everything after it goes
+Everything up to the first `':'` is copied verbatim; the `':'` and everything after it goes
 through `toupper`. Then, if the result contains no `';'`, `";1"` is appended.
+
+**A name with no `':'` anywhere is never uppercased.** The prefix loop stops on the
+character *after* the one it stored, so with no `':'` to find it swallows the whole name
+and the `toupper` loop gets only the terminator: `"prog.exe"` becomes `"prog.exe;1"` and
+not `"PROG.EXE;1"` (`docs/analysis/58` §6a). Reproduced — it decides what filename reaches
+`open`.
 
 That is an ISO 9660 version suffix, and it is why a name like `cdrom:\PSX.EXE` finds
 `PSX.EXE;1`. **It is applied whatever the device is**, so a memory card path gets one too —
@@ -226,9 +232,14 @@ with their argument lists** and the words are ours (`docs/clean-room-policy.md` 
 ## LOAD-8: What verifies it
 
 - **`tests/`** covers `psxLoadHeader` and `psxLoad` against a scripted file — the short
-  read, the unchecked signature, the discarded body result, `LOAD-3a`'s shared buffer —
+  read, the unchecked signature, the discarded body result, `flushCache`'s position —
   plus `LOAD-6a`'s name normalisation in every case (`:` present and absent, `;` present
   and absent, an empty name) and `LOAD-5`'s BSS zeroing including the unaligned tail.
+
+  **It does not cover `psxLoadExec` itself.** `LOAD-6d` says it never returns, so a test
+  that called it would not come back — `LOAD-6b`'s two unpaired exits and `LOAD-6c`'s
+  unconditional fallback are verified by reading and by nothing else. `psxExec` is
+  `LOAD-5a`'s assembly and is stubbed so the translation unit links.
 - **`checkimage.py`** pins the four slots (`LOAD-1`) and enforces ROM residency.
 - **The self-test** does **not** run any of them. `psxLoad` needs a file whose first sector
   is a header, which the self-test's disc does not have, and `psxExec` jumps to it;

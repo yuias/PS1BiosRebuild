@@ -59,6 +59,11 @@ JMPBUF_BYTES = 0x30
 # produces an image that works until something calls it, so the mapping is worth
 # asserting rather than eyeballing.
 PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
+    # docs/spec/43-program-loader.md, LOAD-1.
+    0x41: ("psxLoadHeader", "LOAD-1"),
+    0x42: ("psxLoad", "LOAD-1"),
+    0x43: ("psxExec", "LOAD-1"),
+    0x51: ("psxLoadExec", "LOAD-1"),
     # docs/spec/42-gpu.md, GPU-1.
     0x46: ("psxGpuWriteRect", "GPU-1"),
     0x47: ("psxGpuSendDma", "GPU-1"),

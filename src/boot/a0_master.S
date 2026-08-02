@@ -112,7 +112,11 @@ kA0Master:
     Unimplemented 0x04
 
     .word psxPrintf                     /* A0(3Fh) */
-    Unimplemented 0x04                  /* A0(40h)-A0(43h) */
+    Unimplemented 0x01                  /* A0(40h) */
+    /* docs/spec/43-program-loader.md, LOAD-1. */
+    .word psxLoadHeader                 /* A0(41h) */
+    .word psxLoad                       /* A0(42h) */
+    .word psxExec                       /* A0(43h) */
     .word flushCache                    /* A0(44h) */
     .word installSyscallVectors         /* A0(45h) */
     /* docs/spec/42-gpu.md, GPU-1. */
@@ -125,7 +129,9 @@ kA0Master:
     .word psxGpuAbort                   /* A0(4Ch) */
     .word psxGpuStatus                  /* A0(4Dh) */
     .word psxGpuSync                    /* A0(4Eh) */
-    Unimplemented 0x05                  /* A0(4Fh)-A0(53h) */
+    Unimplemented 0x02                  /* A0(4Fh)-A0(50h) */
+    .word psxLoadExec                   /* A0(51h) -- LOAD-1 */
+    Unimplemented 0x02                  /* A0(52h)-A0(53h) */
     /*
      * CDF-1: the CD-ROM file system's init and deinit, published twice each --
      * A0(54h)/A0(71h) and A0(56h)/A0(72h) are the same two functions.

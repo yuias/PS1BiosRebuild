@@ -197,8 +197,29 @@ A0(51h)(filename, stackbase, stackoffset):
 
 ### 6a. The name is uppercased after the device prefix, and `";1"` is appended
 
-The prefix up to and including `':'` is copied verbatim and everything after it is passed
-through `toupper`. Then, if there is no `';'` anywhere in the result, `";1"` is appended.
+The prefix is copied verbatim and everything after it is passed through `toupper`. Then,
+if there is no `';'` anywhere in the result, `";1"` is appended.
+
+**The prefix loop stores the character it is looking at and stops on the one after it**:
+
+```
+c = name[0]
+forever:
+    *out++ = c
+    next = in[1];  in++
+    if (next == 0 || next == ':') break
+    c = next
+```
+
+Two consequences, and the second was found only by implementing it:
+
+- **The `':'` itself is left for the `toupper` loop**, which passes it through unchanged.
+  The two loops between them copy the whole name.
+- **A name with no `':'` anywhere is swallowed whole by the prefix loop**, so the `toupper`
+  loop gets only the terminator — and **such a name is never uppercased**. `"prog.exe"`
+  comes out as `"prog.exe;1"`, not `"PROG.EXE;1"`.
+
+The version suffix is appended either way.
 
 That is an ISO 9660 version suffix, and it is why `LoadExec("cdrom:\PSX.EXE")` finds
 `PSX.EXE;1` on a disc. It is applied **whatever the device is**, so a memory card path gets

@@ -52,6 +52,7 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/pad.cpp"
     "${PSX_ROOT}/src/lib/stdio.cpp"
     "${PSX_ROOT}/src/boot/card_directory.cpp"
+    "${PSX_ROOT}/src/boot/loader.cpp"
     "${PSX_ROOT}/src/boot/gpu.cpp"
     "${PSX_ROOT}/src/boot/cdrom_irq.cpp"
     "${PSX_ROOT}/src/boot/cdrom_cmd.cpp"
@@ -140,6 +141,12 @@ target_compile_options(test_card PRIVATE -Wall -Wextra)
 
 # PAD-9: pad_stub.cpp supplies psxKernelPrintf so PAD-7a's argument can be read back, so
 # this one links the io stubs individually rather than taking printf_stub.cpp with them.
+# LOAD-5a: psxExec is assembly and is not built here, so psxLoadExec is not linked either
+# -- test_loader covers the two loads, the BSS zeroing and the name normalisation.
+add_executable(test_loader test_loader.cpp loader_stub.cpp)
+target_link_libraries(test_loader PRIVATE psx_lib)
+target_compile_options(test_loader PRIVATE -Wall -Wextra)
+
 # GPU-1a: the fake part is nine accessors and a recording printf, which is the whole of
 # the group's hardware surface -- there is no state to stub.
 add_executable(test_gpu test_gpu.cpp gpu_stub.cpp)
@@ -221,6 +228,7 @@ add_test(NAME console COMMAND test_console)
 add_test(NAME card COMMAND test_card)
 add_test(NAME pad COMMAND test_pad)
 add_test(NAME gpu COMMAND test_gpu)
+add_test(NAME loader COMMAND test_loader)
 add_test(NAME card_dir COMMAND test_card_dir)
 add_test(NAME cdrom COMMAND test_cdrom)
 add_test(NAME cdrom_cmd COMMAND test_cdrom_cmd)
