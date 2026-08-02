@@ -186,15 +186,16 @@
 #define PSX_POST_SELFTEST_CDROM_FS 0xF3
 #define PSX_POST_SELFTEST_EXIT 0xF4
 #define PSX_POST_SELFTEST_PAD 0xF5
+#define PSX_POST_SELFTEST_GPU 0xF6
 /*
  * The step block is 0xE0..0xEF with 0xEE excluded. PASSED moved to 0xEF when step 13
  * landed and to 0xF0 when step 14 did, because 0xEE is FAILED and SELF-1 requires a pass
  * never to be mistakable for one -- a new step takes the next free step code, not 0xEE.
  * It moved again to 0xF2 when step 15, DIR-14's, landed, to 0xF3 for CDC-17's, and to
- * 0xF4 for CDF-20a's, to 0xF5 for STD-8a's, and to 0xF6 for PAD-10's.
+ * 0xF4 for CDF-20a's, to 0xF5 for STD-8a's, to 0xF6 for PAD-10's, and to 0xF7 for GPU-10's.
  */
 #define PSX_POST_SELFTEST_FAILED 0xEE
-#define PSX_POST_SELFTEST_PASSED 0xF6
+#define PSX_POST_SELFTEST_PASSED 0xF7
 
 /* Distinct high codes so a stall is immediately distinguishable from progress. */
 /* ABORT-4: an I/O abort unwound to the boot. Distinct from a fault and from a halt. */
@@ -350,6 +351,13 @@
 #define PSX_DMA3_MADR 0x1F8010B0
 #define PSX_DMA3_BCR 0x1F8010B4
 #define PSX_DMA3_CHCR 0x1F8010B8
+
+/* GPU-1a: channel 2 is the GPU's, and GP1 reads back as GPUSTAT. */
+#define PSX_GPU_GP0 0x1F801810
+#define PSX_GPU_GP1 0x1F801814
+#define PSX_DMA2_MADR 0x1F8010A0
+#define PSX_DMA2_BCR 0x1F8010A4
+#define PSX_DMA2_CHCR 0x1F8010A8
 
 #define PSX_DPCR_INIT_VALUE 0x9099
 #define PSX_DPCR_CD_ENABLE 0x8000

@@ -59,6 +59,16 @@ JMPBUF_BYTES = 0x30
 # produces an image that works until something calls it, so the mapping is worth
 # asserting rather than eyeballing.
 PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
+    # docs/spec/42-gpu.md, GPU-1.
+    0x46: ("psxGpuWriteRect", "GPU-1"),
+    0x47: ("psxGpuSendDma", "GPU-1"),
+    0x48: ("psxGpuControl", "GPU-1"),
+    0x49: ("psxGpuCommand", "GPU-1"),
+    0x4A: ("psxGpuCommandWords", "GPU-1"),
+    0x4B: ("psxGpuSendList", "GPU-1"),
+    0x4C: ("psxGpuAbort", "GPU-1"),
+    0x4D: ("psxGpuStatus", "GPU-1"),
+    0x4E: ("psxGpuSync", "GPU-1"),
     # docs/spec/05-numeric-conversion.md, CVT-1. 0x0B (atof) and 0x13/0x14
     # (setjmp/longjmp) are absent: still on the stub.
     0x0A: ("psxTodigit", "CVT-1"),

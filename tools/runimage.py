@@ -71,7 +71,8 @@ EXPECTED = [
     (0xF3, "a file was opened and read off an ISO 9660 disc"),
     (0xF4, "exit closed everything and put the console back"),
     (0xF5, "the controller pad polled both ports from the frame interrupt"),
-    (0xF6, "self-test passed"),
+    (0xF6, "the GPU answered a reset, a status read and a sync on a CPU"),
+    (0xF7, "self-test passed"),
     (0xFF, "deliberate halt"),
 ]
 

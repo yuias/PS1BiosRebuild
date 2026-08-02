@@ -46,6 +46,8 @@ add_executable(bios.elf
     src/boot/serial_rom_shim.cpp
     src/boot/card_directory.cpp
     src/boot/card_dir_rom_shim.cpp
+    src/boot/gpu.cpp
+    src/boot/gpu_rom_shim.cpp
     src/boot/cdrom_irq.cpp
     src/boot/cdrom_cmd.cpp
     src/boot/cdrom_rom_shim.cpp

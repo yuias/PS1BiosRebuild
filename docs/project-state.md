@@ -6,10 +6,11 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** mid-group on the **GPU**, §5 item 4. Both analysis
-> documents are written (`docs/analysis/55-gpu-survey.md`, `56-gpu-driver.md`) and **all
-> nine entry points are read**. Nothing is specified and nothing is built — the spec is
-> the next thing to write. The tree is clean and all four verification layers pass —
+> **Where the work is right now:** between groups. The **GPU** landed, which was the last
+> of §5 item 4 — the SPU and the DMA turned out to have no surface to implement. The tree
+> is clean and all four verification layers pass: `cmake --build build`, `ctest --test-dir
+> build-tests` (26/26) and `tools/runimage.py build/bios.bin`, which reaches POST `0xF7`
+> through twenty self-test steps. The tree is clean and all four verification layers pass —
 > `cmake --build build`, `ctest --test-dir build-tests` (25/25) and `tools/runimage.py
 > build/bios.bin`, which now reaches POST `0xF6` through nineteen self-test steps.
 
@@ -19,7 +20,7 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 87 | 192 |
+| A0 | 96 | 192 |
 | B0 | 64 | 94 |
 | C0 | 21 | 30 |
 
@@ -165,6 +166,11 @@ is the front door for running. This is the working document.
   `B0(16h)` folds them into one word, and **the self-test polls both ports from the frame
   interrupt on a CPU** (step 19, POST `0xF5`). It also pays `CARD-7d`'s debt: the port
   reset clears the new-card flag, which four groups of card code did not.
+- **The GPU** (`docs/spec/42-gpu.md`): `A0(46h)`-`A0(4Eh)`, the last group §5 item 4 had.
+  Nine entry points, one sync everything funnels through, and **no state at all** — the
+  first driver group here that keeps not one variable. Both rectangle paths, the linked
+  list, the abort and the status read. **The self-test resets the GPU, reads `GPUSTAT`
+  back and syncs, all through the A0 vector on a CPU** (step 20, POST `0xF6`).
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -173,8 +179,9 @@ is the front door for running. This is the working document.
 
 ### Not working
 
-- **Drivers for most of the non-timer sources.** `C0(0Ch)` reports DMA, GPU, SPU and the
-  rest as events, and nothing configures that hardware. Two are no longer on this list:
+- **Drivers for most of the non-timer sources.** `C0(0Ch)` reports them all as events. The
+  GPU is off this list -- `A0(46h)`-`A0(4Eh)` configure it and drive DMA channel 2 -- and
+  so are:
   the controller port (`I_STAT` bit 7), which the memory card transport and the pad's
   poll both claim and drive, and the CD-ROM (bit 2), which its own driver claims for
   itself.
@@ -182,9 +189,9 @@ is the front door for running. This is the working document.
   register sequence is verified against a fake in `tests/` and by nothing else. Everything
   else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
   drive, and `CARD-7d` a whole 140-step memory card read against a real card.
-- **The GPU.** `A0(46h)`-`A0(4Eh)` are on the unimplemented stub. Surveyed
-  (`docs/analysis/55-gpu-survey.md`); nothing is read below that depth. The **SPU is not on
-  this list and never will be** -- the image has no SPU surface at all.
+- **The SPU, and it never will be.** The image has no SPU surface at all: no address in
+  `0x1F801C00`-`0x1F801E80` appears anywhere in it (`docs/analysis/55` §1). There is
+  nothing to implement, so this is a fact rather than a gap.
 - **Most A-functions are still unexecuted.** `printf` now runs on a CPU (`SELF-8`), but
   the string, memory and conversion library, the heap and sorting have never been called
   there — only host-tested.
@@ -552,6 +559,25 @@ Do not "fix" these; the tests assert them.
   nothing to find. It also ignores a bad checksum where the synchronous load fails.
 - Both asynchronous transfers deliver a **second event whose class is the file
   descriptor number**, alongside the `0xF4000001` one everything else uses.
+- **Neither of the GPU's two waits for `GPUSTAT`'s ready bit can fail.** `A0(4Eh)`'s has
+  no counter at all -- the one it looks like it has is assigned in a branch delay slot on
+  both paths, so the test after it always passes and the timeout report is unreachable --
+  and `A0(46h)`'s reports once and then **keeps waiting**, its counter having wrapped. A
+  GPU that never reports ready hangs the machine, silently on the `A0(4Eh)` path.
+- **`A0(4Bh)` prints three unconditional lines** on every linked-list DMA, and two of its
+  register writes sit in those `printf` calls' branch delay slots. Tracing that shipped.
+- **`A0(4Bh)` zeroes the whole `DICR`**, which is one register for all seven DMA channels
+  -- so a linked-list transfer disables the CD-ROM's DMA interrupt too. `A0(47h)`, doing a
+  very similar job, does not touch it.
+- **`A0(47h)`'s block count truncates**, so a DMA rectangle whose word count is not a
+  multiple of sixteen moves less than it was asked to and reports nothing. `A0(46h)`, doing
+  the same job by CPU, moves all of it. The two are not interchangeable.
+- **Seven of the GPU's nine entry points have no return value**, and four of them leave a
+  determined one behind: `A0(47h)` answers `GP0`'s own address, `A0(49h)` answers the
+  sync's result, `A0(4Ah)` always answers `0`, and `A0(46h)` answers its advanced source
+  pointer.
+- **`A0(4Ch)` does not reset the GPU.** There is no `GP1(00)` in it, so the display mode,
+  the drawing area and the display range all survive an abort.
 - **The controller pad and the memory card share one chain node**, so `StopCard` stops
   reading pads and `StopPad` stops the card. Neither checks whether the other client is
   still running.
@@ -585,7 +611,7 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, `exit`, and both controller ports polled from the frame interrupt | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
+| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, `exit`, both controller ports polled from the frame interrupt, and a GPU reset, status read and sync | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
 
 ### Known gaps
 
@@ -620,6 +646,11 @@ Four layers, none of which is complete:
   and at "not yet after eight minutes". The tools for the step exist —
   `tools/makeiso.py` builds a disc and `tools/runimage.py` mounts it — so what is missing
   is a way past the loop, not a way to test.
+- **The GPU's two transfer paths** (`GPU-10`). The self-test reaches `A0(48h)`, `A0(4Dh)`,
+  `A0(4Eh)` and `A0(49h)` on a CPU, which is the whole of the first sync path. Neither
+  `A0(46h)` nor `A0(47h)` nor `A0(4Bh)` runs there, deliberately: all three end in
+  `GPU-3`'s unbounded wait, so a wrong guess about the emulator's `GPUSTAT` is a hang and
+  not a failing step. They are verified against `tests/`'s fake part alone.
 - **The DUART's register sequence** (`SIO-13a`) is driven against a fake part in `tests/`
   and against nothing else. `CDC-17` closed the CD-ROM's command interface and
   `CARD-7d` closed the controller port's —
@@ -698,43 +729,22 @@ Four layers, none of which is complete:
    `docs/analysis/51`'s reserved stubs and are pinned to the unimplemented stub by
    `checkimage`'s `STUB-1`.
 
-4. **The GPU**, `A0(46h)`-`A0(4Eh)` — **the next group, and it is a group of slots.**
+4. ~~**Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU.~~ Closed,
+   and two of the three closed by measurement rather than by code
+   (`docs/analysis/55-gpu-survey.md` §1):
 
-   `docs/analysis/55-gpu-survey.md` measured what this item actually contains, and it is
-   not what this list said. A scan of the whole image for hardware addresses — both `lui`
-   forms and the pointer words the code loads them from — settles all three at once:
-
-   - **The SPU has no surface whatsoever.** No address in `0x1F801C00`-`0x1F801E80`
-     appears anywhere in the image, as data or as an offset. There is nothing to write.
+   - **The SPU has no surface in the image.** Not a group, not deferred — absent.
    - **The DMA has no API of its own.** Only channels 2 and 3 are ever touched, each by
-     the driver at the other end: channel 3 is the CD-ROM's and is already implemented,
-     and channel 2 is the GPU's. `DPCR` and `DICR` are read-modify-written by both.
-   - **The GPU has nine published A0 slots**, all of them on our unimplemented stub, all
-     of them reaching hardware through one seven-word pointer table at `0xBFC0DE90`, and
-     **none of them keeping any RAM state** — a first for a driver group here.
+     the driver at the other end. Channel 3 is the CD-ROM's and landed with it; channel 2
+     is the GPU's and landed here.
+   - **The GPU was a group of slots after all**, and it is implemented:
+     `docs/analysis/56-gpu-driver.md`, `docs/spec/42-gpu.md`, `src/boot/gpu.cpp`.
 
-   `docs/analysis/56-gpu-driver.md` then read all nine. What the spec has to decide:
-
-   - **Neither of the two places that wait for `GPUSTAT` bit `0x04000000` can fail**
-     (`56` §1a, §3a). `A0(4Eh)`'s wait has no counter at all and the timeout report
-     guarding it is unreachable dead code; `A0(46h)`'s has a counter that reports once and
-     then **keeps waiting**. A GPU that never reports ready hangs the machine either way.
-   - **`A0(4Bh)` prints three unconditional debug lines on every call** (`56` §6), so every
-     linked-list DMA the BIOS performs writes to the console. Two of the register writes
-     sit in those `printf`s' branch delay slots. Shipped tracing, the same family as
-     `docs/analysis/51`'s shipped stubs.
-   - **`A0(4Bh)` zeroes the whole `DICR`** (`56` §6a), which is one register for all seven
-     DMA channels — so a linked-list transfer disables the CD-ROM's DMA interrupt too.
-   - **`A0(47h)`'s block count truncates** (`56` §4a), so a DMA rectangle whose word count
-     is not a multiple of sixteen moves less than it was asked to and reports nothing.
-     `A0(46h)`, doing the same job by CPU, moves all of them.
-   - **Only two of the nine have a return value** (`A0(4Dh)` and `A0(4Eh)`). The other
-     seven leave `$v0` holding whatever the last thing to touch it left — `A0(47h)` returns
-     `GP0`'s own address, `A0(49h)` returns the sync's result. `CHR-5a`'s question, seven
-     times over.
-   - **The image's own display init is unreachable** (`56` §8): `0xBFC00460` is a complete
-     GPU setup built out of `A0(48h)`/`A0(49h)`, and nothing in the 512 KB reaches it. It
-     is still the reference's own statement of a sane setup, and the only one there is.
+   What it leaves for whoever picks it up next is in `docs/analysis/56` §9 and the open
+   questions below — and one deliberate omission: **neither transfer path is driven from
+   the self-test** (`GPU-10`). Both end in `GPU-3`'s unbounded wait, so a wrong guess about
+   the emulator's `GPUSTAT` would be a hang rather than a failing step. That is a step of
+   its own.
 
 5. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
    calls `printf` through the A0 vector, so the shape exists and the first A-function has
@@ -786,6 +796,12 @@ Each is recorded at its site too.
 - **Device flag bit `0x04`**, set by the `"cdrom"` device and by nothing else, and read by
   nothing.
 - **What `B0(15h)`'s return value of `2` counts.** Nothing in the image reads it.
+- **Why `A0(4Bh)` clears `DICR` and `A0(47h)` does not.** Both certain, neither explained.
+- **`0xBFC00778`**, called only from the GPU display init that nothing reaches
+  (`docs/analysis/56` §8), and unread.
+- **`0xBFC0DD00`'s second copy of the `GP0`/`GP1` pointer pair.** Read by nothing found.
+- **`A0(41h)`, `A0(42h)`, `A0(43h)`** -- the critical sections and one more, adjacent to
+  the GPU's slots in both the table and the ROM, unread, and still on the stub.
 - **The pad's second per-port table** (`0x74E0`/`0x74E4`) and the word at `0x74A0`. Both
   written, neither read (`docs/analysis/54` §3, §7c).
 - **Why the pad's outgoing stream is one bit per byte** (`docs/analysis/54` §7b). The

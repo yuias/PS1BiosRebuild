@@ -12,6 +12,7 @@
 #if defined(PSX_SELF_TEST)
 
 #include <psx/card.hpp>
+#include <psx/gpu.hpp>
 #include <psx/pad.hpp>
 #include <psx/card_dir.hpp>
 #include <psx/console.hpp>
@@ -103,6 +104,22 @@ int32_t callA0NoArgs(int32_t number) {
                    : "r"(vector), "r"(function)
                    : "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
                      "$15", "$24", "$25", "$31", "memory");
+  return v0;
+}
+
+// GPU-10: the same again with one argument. The GPU's slots are ROM-resident and this is
+// kernel code, so SYS-11 forbids a direct call -- and going through the vector is what
+// proves the table entry as well as the function.
+int32_t callA0OneArg(int32_t number, uint32_t arg) {
+  register int32_t v0 __asm__("$2");
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t function __asm__("$9") = number;
+  register uint32_t a0 __asm__("$4") = arg;
+  __asm__ volatile("jalr %1"
+                   : "=r"(v0)
+                   : "r"(vector), "r"(function), "r"(a0)
+                   : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
+                     "$24", "$25", "$31", "memory");
   return v0;
 }
 
@@ -955,6 +972,37 @@ void runSelfTest() {
         psxStopPad();
       }
       postCode(PSX_POST_SELFTEST_PAD);
+
+      // 20. GPU-10. Three of the nine, and deliberately only three: A0(48h) writes GP1
+      // without waiting for anything (GPU-8), A0(4Dh) reads GPUSTAT back, and A0(4Eh)
+      // takes its first path -- which is the whole of the group that can fail rather
+      // than hang.
+      //
+      // GPU-3 is why neither transfer path is here. Both end in a wait with no bound, so
+      // a wrong guess about what the emulator's GPUSTAT does would be a hang and not a
+      // failing step. That belongs to a step of its own, with a real GPU to guess about.
+      {
+        // GP1(00): reset. It is the one command that needs no functioning GPU state.
+        callA0OneArg(0x48, 0x00000000);
+        const uint32_t stat = static_cast<uint32_t>(callA0NoArgs(0x4D));
+        // After a reset the part is ready for a command and no DMA direction is selected,
+        // which is exactly the case A0(4Eh)'s first path is written for.
+        if ((stat & kPsxGpuStatReadyCommand) == 0) {
+          fail();
+        }
+        if ((stat & kPsxGpuStatDmaDirection) != 0) {
+          fail();
+        }
+        if (callA0NoArgs(0x4E) != 0) {
+          fail();
+        }
+        // GPU-8a: A0(49h) leaks the sync's result, so a 0 here is both "the command went
+        // out" and "the sync agreed" -- and GP0(E3) sets a drawing area, which is inert.
+        if (callA0OneArg(0x49, 0xE3000000) != 0) {
+          fail();
+        }
+      }
+      postCode(PSX_POST_SELFTEST_GPU);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

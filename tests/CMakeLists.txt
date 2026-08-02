@@ -52,6 +52,7 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/pad.cpp"
     "${PSX_ROOT}/src/lib/stdio.cpp"
     "${PSX_ROOT}/src/boot/card_directory.cpp"
+    "${PSX_ROOT}/src/boot/gpu.cpp"
     "${PSX_ROOT}/src/boot/cdrom_irq.cpp"
     "${PSX_ROOT}/src/boot/cdrom_cmd.cpp"
     "${PSX_ROOT}/src/boot/cdrom_fs.cpp"
@@ -139,6 +140,12 @@ target_compile_options(test_card PRIVATE -Wall -Wextra)
 
 # PAD-9: pad_stub.cpp supplies psxKernelPrintf so PAD-7a's argument can be read back, so
 # this one links the io stubs individually rather than taking printf_stub.cpp with them.
+# GPU-1a: the fake part is nine accessors and a recording printf, which is the whole of
+# the group's hardware surface -- there is no state to stub.
+add_executable(test_gpu test_gpu.cpp gpu_stub.cpp)
+target_link_libraries(test_gpu PRIVATE psx_lib)
+target_compile_options(test_gpu PRIVATE -Wall -Wextra)
+
 add_executable(test_pad test_pad.cpp pad_stub.cpp pad_printf_stub.cpp card_stub.cpp
     chain_table_stub.cpp event_table_stub.cpp card_dir_stub.cpp device_stub.cpp
     file_stub.cpp console_stub.cpp serial_stub.cpp)
@@ -213,6 +220,7 @@ add_test(NAME file COMMAND test_file)
 add_test(NAME console COMMAND test_console)
 add_test(NAME card COMMAND test_card)
 add_test(NAME pad COMMAND test_pad)
+add_test(NAME gpu COMMAND test_gpu)
 add_test(NAME card_dir COMMAND test_card_dir)
 add_test(NAME cdrom COMMAND test_cdrom)
 add_test(NAME cdrom_cmd COMMAND test_cdrom_cmd)
