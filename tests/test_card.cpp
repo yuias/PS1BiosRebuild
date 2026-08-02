@@ -5,6 +5,8 @@
 #include "event_table_stub.hpp"
 
 #include <psx/card.hpp>
+#include <psx/pad.hpp>
+#include <psx/port_node.hpp>
 #include <psx/exception_chain.hpp>
 #include <psx/event.hpp>
 #include <psx/interrupt.hpp>
@@ -56,13 +58,15 @@ void testInitMarksBothChannels() {
   expectEq(psxCardServicedChannel(), 0, "CARD-6: no channel is being serviced");
   // CARD-6a said these stayed unset; SCHED-1 supplies them. testInitInstallsTheNode
   // owns the positive check.
-  expect(psxCardNode()->handler != nullptr, "SCHED-1: the node has a handler");
+  expect(psxPortNode()->handler != nullptr, "SCHED-1: the node has a handler");
 }
 
 void testInitStoresThePadArgument() {
   resetTestCard();
   psxInitCard(7);
-  expectEq(psxCardPadFlag(), 7, "CARD-6: the argument is kept");
+  // PAD-4d: the argument is the pad's enable flag, not a card variable.
+  expectEq(psxPadEnabled(), 7, "CARD-6, PAD-4d: the argument is the pad's flag");
+  psxSetPadEnabled(0);
 }
 
 // -- CARD-3, CARD-4: the requests ------------------------------------------------
@@ -186,7 +190,7 @@ void testStartCard() {
            "CARD-7a: the timer node must not acknowledge VBLANK");
   expectEq(psxCardRunning(), 1, "CARD-7: running");
   // The node is registered on chain 2.
-  expect(g_testChains[2].first == psxCardNode(), "CARD-7: the node is on chain 2");
+  expect(g_testChains[2].first == psxPortNode(), "CARD-7: the node is on chain 2");
   expectEq(g_cardCriticalDepth, 0, "CARD-7: the critical section is balanced");
   expectEq(g_cardCriticalEnters, 1, "CARD-7: and was entered once");
 }
@@ -216,8 +220,8 @@ void testStartCardIsIdempotent() {
   psxStartCard();
   psxStartCard();
   // CARD-7: the dequeue comes first, so the node appears once rather than looping.
-  expect(g_testChains[2].first == psxCardNode(), "CARD-7: still the head");
-  expect(psxCardNode()->next == nullptr, "CARD-7: and not linked to itself");
+  expect(g_testChains[2].first == psxPortNode(), "CARD-7: still the head");
+  expect(psxPortNode()->next == nullptr, "CARD-7: and not linked to itself");
 }
 
 void testStopCardIsNotTheMirror() {
@@ -252,33 +256,33 @@ void testVerifierClaimsVblank() {
   reset();
   g_cardIrqMask = 0;
   g_cardIrqStat = 0;
-  expectEq(psxCardVerifier(), 0, "SCHED-1a: masked and not pending");
+  expectEq(psxPortNodeVerifier(), 0, "SCHED-1a: masked and not pending");
   g_cardIrqStat = kPsxCardIrqVblank;
-  expectEq(psxCardVerifier(), 0, "SCHED-1a: pending but masked");
+  expectEq(psxPortNodeVerifier(), 0, "SCHED-1a: pending but masked");
   g_cardIrqMask = kPsxCardIrqVblank;
-  expectEq(psxCardVerifier(), 1, "SCHED-1a: pending and unmasked");
+  expectEq(psxPortNodeVerifier(), 1, "SCHED-1a: pending and unmasked");
   g_cardIrqStat = kPsxCardIrqPort;
-  expectEq(psxCardVerifier(), 0, "SCHED-1a: another source is not ours");
+  expectEq(psxPortNodeVerifier(), 0, "SCHED-1a: another source is not ours");
 }
 
 void testInitInstallsTheNode() {
   reset();
   // CARD-6a as answered by SCHED-1.
-  expect(psxCardNode()->verifier == psxCardVerifier, "SCHED-1: the verifier");
-  expect(psxCardNode()->handler == psxCardHandler, "SCHED-1: the handler");
+  expect(psxPortNode()->verifier == psxPortNodeVerifier, "SCHED-1: the verifier");
+  expect(psxPortNode()->handler == psxPortNodeHandler, "SCHED-1: the handler");
 }
 
 void testHandlerAcknowledgesOnlyWhenThePadFlagIsSet() {
   reset();
   psxStartCard();
   g_cardIrqStat = kPsxCardIrqVblank;
-  psxCardHandler(0);
+  psxPortNodeHandler(0);
   // SCHED-1c: StartCard set the flag, so the handler clears VBLANK.
   expectEq(g_cardIrqStat & kPsxCardIrqVblank, 0, "SCHED-1c: acknowledged");
 
   psxChangeClearPad(0);
   g_cardIrqStat = kPsxCardIrqVblank;
-  psxCardHandler(0);
+  psxPortNodeHandler(0);
   // The reference leaves it asserted, with the timer node already told not to clear it.
   expectEq(g_cardIrqStat & kPsxCardIrqVblank, kPsxCardIrqVblank,
            "SCHED-1c: and does not, with the flag clear");
@@ -287,11 +291,11 @@ void testHandlerAcknowledgesOnlyWhenThePadFlagIsSet() {
 void testTheTickOnlyRunsWhileStarted() {
   reset();
   const int32_t before = psxCardServicedChannel();
-  psxCardHandler(0);
+  psxPortNodeHandler(0);
   expectEq(psxCardServicedChannel(), before, "SCHED-2: a stopped card does not tick");
 
   psxStartCard();
-  psxCardHandler(0);
+  psxPortNodeHandler(0);
   expectEq(psxCardServicedChannel(), 1 - before, "SCHED-2: a started one does");
 }
 
@@ -419,7 +423,7 @@ void testInitInstallsBothNodes() {
   reset();
   expect(psxCardXferNode()->verifier == psxCardXferVerifier, "XFER-1: the verifier");
   expect(psxCardXferNode()->handler == psxCardXferHandler, "XFER-1: the handler");
-  expect(psxCardXferNode() != psxCardNode(), "XFER-1: and it is a second node");
+  expect(psxCardXferNode() != psxPortNode(), "XFER-1: and it is a second node");
 }
 
 // The whole pipeline: queue, schedule, start, run, report.

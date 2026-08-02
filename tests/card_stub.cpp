@@ -8,6 +8,15 @@
 uint32_t g_cardIrqMask = 0;
 uint32_t g_cardIrqStat = 0;
 uint16_t g_cardPortControl = 0;
+uint16_t g_cardPortStatus = 0x03;
+bool g_cardPortAutoAck = false;
+
+namespace {
+// The acknowledge is raised lazily, on the next look at I_STAT, because the driver
+// clears the bit immediately after handing the byte over (PAD-6a) -- a device that had
+// already raised it would be acknowledged out of existence.
+bool g_cardPortAckPending = false;
+}  // namespace
 CardPortWrite g_cardPortWrites[kMaxPortWrites];
 uint32_t g_cardPortWriteCount = 0;
 uint32_t g_cardCriticalDepth = 0;
@@ -40,6 +49,9 @@ void recordPortWrite(uint32_t reg, uint16_t value) {
 void resetTestCard() {
   g_cardIrqStat = 0;
   g_cardPortControl = 0;
+  g_cardPortStatus = 0x03;
+  g_cardPortAutoAck = false;
+  g_cardPortAckPending = false;
   g_cardPortWriteCount = 0;
   g_cardIrqMask = 0;
   g_cardCriticalDepth = 0;
@@ -60,7 +72,13 @@ void psxCardEnterCriticalSection() {
 
 void psxCardExitCriticalSection() { --g_cardCriticalDepth; }
 
-uint32_t psxCardIrqStat() { return g_cardIrqStat; }
+uint32_t psxCardIrqStat() {
+  if (g_cardPortAckPending) {
+    g_cardPortAckPending = false;
+    g_cardIrqStat |= 0x80;
+  }
+  return g_cardIrqStat;
+}
 uint32_t psxCardIrqMask() { return g_cardIrqMask; }
 
 // IRQ-6: the target writes ~bit, which clears that source and preserves every other.
@@ -89,10 +107,12 @@ void psxCardWritePortData(uint8_t value) {
     g_cardOut[g_cardOutCount] = value;
   }
   ++g_cardOutCount;
+  if (g_cardPortAutoAck) {
+    g_cardPortAckPending = true;
+  }
 }
 
-// PROTO-3b: always ready, so the spin in the last step does not spin here.
-uint16_t psxCardReadPortStatus() { return 0x02; }
+uint16_t psxCardReadPortStatus() { return g_cardPortStatus; }
 void psxCardWritePortBaud(uint16_t value) { recordPortWrite(0x0E, value); }
 void psxCardWritePortMode(uint16_t value) { recordPortWrite(0x08, value); }
 

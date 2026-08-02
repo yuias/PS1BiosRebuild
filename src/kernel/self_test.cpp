@@ -12,6 +12,7 @@
 #if defined(PSX_SELF_TEST)
 
 #include <psx/card.hpp>
+#include <psx/pad.hpp>
 #include <psx/card_dir.hpp>
 #include <psx/console.hpp>
 #include <psx/defint.hpp>
@@ -184,6 +185,11 @@ PsxDevice g_device;
 // PROTO-11's destination. Nothing ever arrives in it -- there is no card -- but the
 // driver stores the address and a step would write through it.
 uint8_t g_cardSector[kPsxCardSectorBytes];
+
+// PAD-10: the pad's two buffers, at the bound PAD-4b says nothing enforces. File scope
+// for the same reason g_device is, and volatile because the frame interrupt is what
+// writes them and step 19's wait is a spin (WAIT-3's reasoning, one driver along).
+volatile uint8_t g_padBuffer[kPsxPadPorts][kPsxPadBufferBytes];
 
 // Two frames have to pass before SCHED-4 fires, and a frame is most of a million cycles.
 // Generous enough that a working VBLANK always lands inside it, small enough that a
@@ -920,6 +926,35 @@ void runSelfTest() {
         }
       }
       postCode(PSX_POST_SELFTEST_EXIT);
+
+      // 19. PAD-10: the controller pad, as far as a machine with nothing plugged into it
+      // allows -- which is further than it sounds. InitPad zeroes both buffers, StartPad
+      // puts the shared node back on chain 2, and from then on every frame interrupt
+      // runs PAD-6's poll against the real SIO registers.
+      //
+      // The observable is that a buffer stopped being zero. Both outcomes write: a
+      // device that answers leaves 0 in buf[0] and its identifier in buf[1], and one that
+      // does not leaves 0xFF in buf[0] after PAD-6b's 81 polls. Zero in both is the state
+      // InitPad left, so seeing anything else proves the pad half of the node ran.
+      //
+      // PAD-2 is what makes this cheap: the node, the chain registration and the VBLANK
+      // acknowledge are all step 15's, already proven. What is new is the poll.
+      {
+        psxInitPad(const_cast<uint8_t*>(g_padBuffer[0]), kPsxPadBufferBytes,
+                   const_cast<uint8_t*>(g_padBuffer[1]), kPsxPadBufferBytes);
+        psxStartPad();
+
+        uint32_t polls = 0;
+        while ((g_padBuffer[0][0] | g_padBuffer[0][1]) == 0) {
+          if (++polls >= kCardPollLimit) {
+            fail();
+          }
+        }
+        // PAD-2e: this leaves the enable flag set, which is the reference's behaviour and
+        // harmless here because nothing registers the node again.
+        psxStopPad();
+      }
+      postCode(PSX_POST_SELFTEST_PAD);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

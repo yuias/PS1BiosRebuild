@@ -10,6 +10,8 @@
 
 #include <psx/card_dir.hpp>
 #include <psx/event.hpp>
+#include <psx/pad.hpp>
+#include <psx/port_node.hpp>
 #include <psx/rcnt.hpp>
 
 namespace {
@@ -34,8 +36,8 @@ int32_t outcomeForSpec(int32_t spec) {
 }
 
 PsxCardChannel g_channels[kPsxCardChannels];
-PsxExcNode g_node;
-// XFER-1: the transfer node, on priority 1.
+// PAD-2: the frame node is shared with the pad and lives in src/lib/port_node.cpp.
+// XFER-1: the transfer node, on priority 1, is this driver's alone.
 PsxExcNode g_xferNode;
 
 // The transport's, cleared here and read there (CARD-6a).
@@ -57,11 +59,7 @@ int32_t g_reportSuppressed;
 // XFER-2.
 int32_t g_connectorBit;
 int32_t g_newCard;
-int32_t g_pad;
 int32_t g_initFlag;
-
-// B0(5Bh)'s. The controller driver reads it and is out of scope (CARD-8).
-int32_t g_padClear;
 
 // CARD-2a: arithmetic, so it rounds toward zero and a negative port is not rejected --
 // port -1 names channel 0, which is a real channel.
@@ -405,11 +403,16 @@ void portSettle() {
   }
 }
 
-// CARD-7d: the controller port's own start, which StartCard runs before anything else.
-// Nothing else configures the port, so without this SIO_BAUD and SIO_MODE are still zero
-// when the first transfer selects a card -- and no byte is ever clocked out. That was
-// DIR-14.
-void startPort() {
+}  // namespace
+
+// CARD-7d, PAD-3: the controller port's own start, which both psxStartCard and
+// psxStartPad run before anything else. Nothing else configures the port, so without this
+// SIO_BAUD and SIO_MODE are still zero when the first transfer selects a card -- and no
+// byte is ever clocked out. That was DIR-14.
+//
+// It touches both connectors on the way through, which is why one reset serves both
+// clients.
+extern "C" void psxStartPort() {
   psxCardWritePortControl(0x40);
   psxCardWritePortBaud(0x88);
   psxCardWritePortMode(0x0D);
@@ -421,7 +424,13 @@ void startPort() {
   psxCardWritePortControl(0x2002);
   portSettle();
   psxCardWritePortControl(0);
+  // PAD-3a: and it clears the new-card flag. CARD-7d recorded this store as the pad
+  // driver's and left it out; it is CARD-8's own flag, four paragraphs from where
+  // docs/analysis/33 filed it under the wrong owner.
+  g_newCard = 0;
 }
+
+namespace {
 
 // SCHED-4: the previous frame's transfer did not finish.
 void watchdog() {
@@ -462,9 +471,6 @@ int32_t psxCardRunning() { return g_running; }
 int32_t psxCardInFlight() { return g_inFlight; }
 void psxSetCardInFlight(int32_t value) { g_inFlight = value; }
 int32_t psxCardNewCardFlag() { return g_newCard; }
-int32_t psxCardPadFlag() { return g_pad; }
-int32_t psxCardPadClearFlag() { return g_padClear; }
-PsxExcNode* psxCardNode() { return &g_node; }
 
 // -- CARD-4: the requests -------------------------------------------------------------
 
@@ -498,35 +504,6 @@ int32_t psxCardWait(int32_t chan) {
   while ((*state & kPsxCardPresent) == 0) {
   }
   return *state;
-}
-
-// -- SCHED-1, SCHED-2: the node ------------------------------------------------------
-
-int32_t psxCardVerifier() {
-  // SCHED-1a: IRQ-5's shape, for VBLANK.
-  if ((psxCardIrqMask() & kPsxCardIrqVblank) == 0) {
-    return 0;
-  }
-  return (psxCardIrqStat() & kPsxCardIrqVblank) != 0 ? 1 : 0;
-}
-
-void psxCardHandler(int32_t) {
-  // SCHED-1: the reference scans the controller ports here when InitCard was given a
-  // non-zero argument. That is the pad driver and is out of scope entirely; psxCardPadFlag
-  // is stored (CARD-6) so the eventual implementation has its condition.
-
-  // SCHED-1c: B0(5Bh)'s flag, which psxStartCard sets. Clearing it leaves VBLANK
-  // asserted with the timer node already told not to clear it, and the machine takes the
-  // interrupt again immediately. Reproduced, and not guarded against.
-  if (g_padClear != 0) {
-    psxCardAcknowledgeIrq(kPsxCardIrqVblank);
-  }
-
-  if (g_running != 0) {
-    psxCardTick();
-  }
-  // SCHED-1b: returns, so the chain walk continues. IRQ-6b's timer handlers resume the
-  // thread instead; this one deliberately gets out of the way.
 }
 
 // XFER-4, XFER-5: the shared tail. `state` and `spec` are what the outcome reports.
@@ -622,11 +599,8 @@ void psxCardXferHandler(int32_t) {
 // -- CARD-6, CARD-7, CARD-8: the lifecycle --------------------------------------------
 
 void psxInitCard(int32_t pad) {
-  // CARD-6a as answered by SCHED-1: the node's two halves exist now, which is what
-  // makes psxStartCard safe to call (CARD-7c).
-  g_node.next = nullptr;
-  g_node.handler = psxCardHandler;
-  g_node.verifier = psxCardVerifier;
+  // PAD-2c: the shared node, filled with the same four values psxInitPad fills it with.
+  psxPortNodeFill();
   // XFER-1: the second node, which the scheduler registers per transfer.
   g_xferNode.next = nullptr;
   g_xferNode.handler = psxCardXferHandler;
@@ -648,44 +622,25 @@ void psxInitCard(int32_t pad) {
   // own offsets, so there is nothing to patch that would mean the same thing. Group 2
   // gets a structural hook instead.
   g_initFlag = 1;
-  g_pad = pad;
+  // PAD-4d: the argument is the pad's enable flag, which CARD-6 kept here for want of a
+  // reader. It has one now, and it is not this driver's.
+  psxSetPadEnabled(pad);
 }
 
 int32_t psxStartCard() {
-  // CARD-7d: first, and outside the critical section, as the reference has it.
-  startPort();
-  psxCardEnterCriticalSection();
-  // CARD-7: dequeue first, so a second call replaces rather than doubles.
-  psxSysDeqIntRP(2, &g_node);
-  psxSysEnqIntRP(2, &g_node);
-  psxCardUnmaskVblank();
-  psxChangeClearPad(1);
-  // CARD-7a: RCNT-1's zero case, used here for the first time anywhere -- the timer node
-  // must stop acknowledging VBLANK so this driver's node can. Spec 3 is VBLANK (IRQ-3).
-  psxChangeClearRCnt(3, 0);
-  g_running = 1;
-  psxCardExitCriticalSection();
-  return 1;
+  // PAD-2d: the 0 is the whole difference from psxStartPad -- StartCard does not
+  // acknowledge VBLANK on the way in.
+  return psxPortNodeStart(0, &g_running);
 }
 
 int32_t psxStopCard() {
-  psxCardEnterCriticalSection();
-  psxChangeClearRCnt(3, 1);
-  psxSysDeqIntRP(2, &g_node);
-  g_running = 0;
-  psxCardExitCriticalSection();
+  psxPortNodeStop(&g_running);
   // CARD-7b: and that is all. VBLANK stays unmasked, ChangeClearPad is not undone, and
   // the controller port is not stopped. StopRCnt is asymmetric the same way (RCNT-7).
   return 1;
 }
 
 void psxNewCard() { g_newCard = 1; }
-
-int32_t psxChangeClearPad(int32_t value) {
-  const int32_t previous = g_padClear;
-  g_padClear = value;
-  return previous;
-}
 
 
 // C0(1Ah), C0(1Dh). DIR-10: re-read inside the lookup's loop, so changing the mode from

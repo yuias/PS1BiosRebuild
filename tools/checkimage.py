@@ -206,6 +206,12 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     # the stub: each dispatches through a device entry point that is not established yet.
     0x54: ("psxGetErrno", "FD-1"),
     0x55: ("psxGetError", "FD-1"),
+    # docs/spec/41-controller-pad.md, PAD-1.
+    0x12: ("psxInitPad", "PAD-1"),
+    0x13: ("psxStartPad", "PAD-1"),
+    0x14: ("psxStopPad", "PAD-1"),
+    0x15: ("psxSetupPad", "PAD-1"),
+    0x16: ("psxUpdatePad", "PAD-1"),
     # docs/spec/29-card-request-queue.md, CARD-1.
     0x4A: ("psxInitCard", "CARD-1"),
     0x4B: ("psxStartCard", "CARD-1"),

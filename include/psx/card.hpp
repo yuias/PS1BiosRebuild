@@ -85,6 +85,9 @@ struct PsxCardChannel {
 };
 
 // B0(4Ah). Marks both channels usable and clears the transport's state.
+//
+// PAD-4d: `pad` is the *controller pad's* enable flag, so psxInitCard(1) turns on pad
+// polling. CARD-6 kept it here for want of a reader; psx/pad.hpp has one now.
 void psxInitCard(int32_t pad);
 
 // B0(4Bh), B0(4Ch). CARD-7c: nothing may call psxStartCard until group 2 exists.
@@ -104,17 +107,16 @@ void psxNewCard();
 // group 2 changes it.
 int32_t psxCardPort();
 
-// B0(5Bh). A pad function, here only because psxStartCard calls it (CARD-1).
-int32_t psxChangeClearPad(int32_t value);
-
 // B0(5Ch), B0(5Dh). The same byte, without and with a spin (CARD-5b).
 int32_t psxCardState(int32_t chan);
 int32_t psxCardWait(int32_t chan);
 
-// SCHED-1: the node's two halves. Registered by psxStartCard, which fills them in
-// through psxInitCard.
-int32_t psxCardVerifier();
-void psxCardHandler(int32_t);
+// B0(5Bh) and the frame node moved to psx/port_node.hpp: they are the pad's as much as
+// the card's, and there is only one node (PAD-2).
+
+// CARD-7d, PAD-3: the controller port's reset, which both psxStartCard and psxStartPad
+// run before anything else. Also clears the new-card flag (PAD-3a).
+void psxStartPort();
 
 // XFER-1: the transfer node's two halves, on chain priority 1. Registered by the
 // scheduler for the duration of one transfer.
@@ -161,11 +163,6 @@ void psxSetCardStep(int32_t step);
 int32_t psxCardServicedChannel();
 int32_t psxCardRunning();
 int32_t psxCardNewCardFlag();
-int32_t psxCardPadFlag();
-// SCHED-1c: B0(5Bh)'s variable, read by the handler.
-int32_t psxCardPadClearFlag();
-// CARD-6a: allocated here; its handler and verifier are group 2's.
-PsxExcNode* psxCardNode();
 
 // -- Per-configuration ------------------------------------------------------------------
 //

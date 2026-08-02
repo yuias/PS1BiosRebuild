@@ -48,6 +48,8 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/console.cpp"
     "${PSX_ROOT}/src/lib/console_ring.cpp"
     "${PSX_ROOT}/src/lib/card.cpp"
+    "${PSX_ROOT}/src/lib/port_node.cpp"
+    "${PSX_ROOT}/src/lib/pad.cpp"
     "${PSX_ROOT}/src/lib/stdio.cpp"
     "${PSX_ROOT}/src/boot/card_directory.cpp"
     "${PSX_ROOT}/src/boot/cdrom_irq.cpp"
@@ -131,14 +133,22 @@ target_link_libraries(test_console PRIVATE psx_lib)
 target_compile_options(test_console PRIVATE -Wall -Wextra)
 
 add_executable(test_card test_card.cpp card_stub.cpp chain_table_stub.cpp event_table_stub.cpp
-    card_dir_stub.cpp $<TARGET_OBJECTS:psx_io_stubs>)
+    card_dir_stub.cpp pad_stub.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_card PRIVATE psx_lib)
 target_compile_options(test_card PRIVATE -Wall -Wextra)
+
+# PAD-9: pad_stub.cpp supplies psxKernelPrintf so PAD-7a's argument can be read back, so
+# this one links the io stubs individually rather than taking printf_stub.cpp with them.
+add_executable(test_pad test_pad.cpp pad_stub.cpp pad_printf_stub.cpp card_stub.cpp
+    chain_table_stub.cpp event_table_stub.cpp card_dir_stub.cpp device_stub.cpp
+    file_stub.cpp console_stub.cpp serial_stub.cpp)
+target_link_libraries(test_pad PRIVATE psx_lib)
+target_compile_options(test_pad PRIVATE -Wall -Wextra)
 
 # The directory layer drives the transport, so its own stub replaces the card rather
 # than the port -- DIR-13's split, which leaves everything but seven calls portable.
 add_executable(test_card_dir test_card_dir.cpp card_dir_stub.cpp card_stub.cpp
-    chain_table_stub.cpp event_table_stub.cpp $<TARGET_OBJECTS:psx_io_stubs>)
+    chain_table_stub.cpp event_table_stub.cpp pad_stub.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_card_dir PRIVATE psx_lib)
 target_compile_options(test_card_dir PRIVATE -Wall -Wextra)
 
@@ -202,6 +212,7 @@ add_test(NAME device COMMAND test_device)
 add_test(NAME file COMMAND test_file)
 add_test(NAME console COMMAND test_console)
 add_test(NAME card COMMAND test_card)
+add_test(NAME pad COMMAND test_pad)
 add_test(NAME card_dir COMMAND test_card_dir)
 add_test(NAME cdrom COMMAND test_cdrom)
 add_test(NAME cdrom_cmd COMMAND test_cdrom_cmd)

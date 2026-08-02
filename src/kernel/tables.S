@@ -92,7 +92,12 @@ kB0Table:
     .word psxOpenTh                     /* B0(0Eh) */
     .word psxCloseTh                    /* B0(0Fh) */
     .word psxChangeTh                   /* B0(10h) */
-    Unimplemented 0x06                  /* B0(11h)-B0(16h) */
+    Unimplemented 0x01                  /* B0(11h) */
+    .word psxInitPad                    /* B0(12h) */
+    .word psxStartPad                   /* B0(13h) */
+    .word psxStopPad                    /* B0(14h) */
+    .word psxSetupPad                   /* B0(15h) */
+    .word psxUpdatePad                  /* B0(16h) */
     .word kernelReturnFromException      /* B0(17h) */
     .word kernelSetDefaultExitFromException  /* B0(18h) */
     .word kernelSetCustomExitFromException   /* B0(19h) */
