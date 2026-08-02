@@ -115,12 +115,28 @@ kA0Master:
     Unimplemented 0x04                  /* A0(40h)-A0(43h) */
     .word flushCache                    /* A0(44h) */
     .word installSyscallVectors         /* A0(45h) */
-    Unimplemented 0x0F                  /* A0(46h)-A0(54h) */
+    Unimplemented 0x0E                  /* A0(46h)-A0(53h) */
+    /*
+     * CDF-1: the CD-ROM file system's init and deinit, published twice each --
+     * A0(54h)/A0(71h) and A0(56h)/A0(72h) are the same two functions.
+     */
+    .word psxCdFsInit                   /* A0(54h) */
     /* AOP-7: A0(55h) and A0(70h) are the same function. */
     .word psxCardLoadBothChannels       /* A0(55h) */
-    Unimplemented 0x1A                  /* A0(56h)-A0(6Fh) */
+    .word psxCdFsDeinit                 /* A0(56h) */
+    Unimplemented 0x0B                  /* A0(57h)-A0(61h) */
+    /*
+     * CDF-1: three device entry points published raw, so they keep the device
+     * signature -- A0(62h) and A0(64h) take a file control block neither reads.
+     */
+    .word psxCdFsFirstFile              /* A0(62h) */
+    .word psxCdFsNextFile               /* A0(63h) */
+    .word psxCdFsSetDir                 /* A0(64h) */
+    Unimplemented 0x0B                  /* A0(65h)-A0(6Fh) */
     .word psxCardLoadBothChannels       /* A0(70h) */
-    Unimplemented 0x07                  /* A0(71h)-A0(77h) */
+    .word psxCdFsInit                   /* A0(71h) */
+    .word psxCdFsDeinit                 /* A0(72h) */
+    Unimplemented 0x05                  /* A0(73h)-A0(77h) */
     /*
      * CDC-1: the CD-ROM's command interface. A0(78h) is the only one that may start
      * while something else is running, and only over a caller-driven read (CDC-8).
@@ -140,7 +156,9 @@ kA0Master:
     .word psxCdDmaIrqHandler            /* A0(93h) */
     .word psxCdGetLastError             /* A0(94h) */
     .word psxCdInitDriver               /* A0(95h) */
-    Unimplemented 0x01                  /* A0(96h) -- group 3's device registration */
+    /* CDF-17: nothing in the reference calls this, so the device exists only when
+     * software asks for it. kernelInit does not either. */
+    .word psxAddCdRomDevice             /* A0(96h) */
     .word psxAddMemCardDevice           /* A0(97h) */
     .word psxAddConsoleDevice           /* A0(98h) */
     .word psxAddDummyTtyDevice          /* A0(99h) */
@@ -150,7 +168,11 @@ kA0Master:
     /* CDI-3: both nodes at once, and neither call deregisters first. */
     .word psxEnqueueCdIntr              /* A0(A2h) */
     .word psxDequeueCdIntr              /* A0(A3h) */
-    Unimplemented 0x03                  /* A0(A4h)-A0(A6h) */
+    /* CDF-1: the drive-facing three. CDF-10: A0(A4h) tests the lookup's answer
+     * against 0 where open tests -1. */
+    .word psxCdFileFirstSector          /* A0(A4h) */
+    .word psxCdReadSectors              /* A0(A5h) */
+    .word psxCdWaitDrive                /* A0(A6h) */
     /* DIR-4: the five outcome slots the transport calls and the waits read. */
     .word psxCardCallbackDone           /* A0(A7h) */
     .word psxCardCallbackFailed         /* A0(A8h) */

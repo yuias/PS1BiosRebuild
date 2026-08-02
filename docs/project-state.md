@@ -137,6 +137,13 @@ is the front door for running. This is the working document.
   interrupt causes -- which fills `CDI-9`'s stub. **The self-test drives a real drive
   through an `Init` and a `GetStat` on a CPU** (`CDC-17`): the project's first device
   transaction with nothing of ours standing in for the part.
+- **The CD-ROM's file system** (`docs/spec/39-cdrom-file-system.md`): group 3, both
+  halves. The `"cdrom"` device -- `open`, `close`, `read`, `firstfile`, `nextfile` and
+  `chdir` -- over an ISO 9660 volume read the ordinary way: the primary volume descriptor
+  at LBA `0x10`, the type-L path table, a forty-entry directory cache and a wildcard
+  lookup. Ten A0 slots, three of which publish device entry points raw. `tests/` drives
+  every entry point against an ISO image built in memory, so the format claims are checked
+  against the format.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -149,13 +156,11 @@ is the front door for running. This is the working document.
   rest as events, and nothing configures that hardware. Two are no longer on this list:
   the controller port (`I_STAT` bit 7), which the memory card transport claims and drives,
   and the CD-ROM (bit 2), which its own driver claims for itself.
-- **The `"cdrom"` file system.** Groups 1 and 2 are in; group 3 is not, so `A0(96h)` does
-  not register a device yet and nothing can read a disc. The driver underneath it is
-  complete: a command can be issued, the drive answers, and every one of the five causes
-  does what `docs/analysis/47` found. **Group 3 is now analysed in full** —
-  `docs/analysis/48-cdrom-file-system.md` for the device's own entry points and
-  `docs/analysis/49-cdrom-directory.md` for the directory underneath — so what is left is
-  the spec and the implementation.
+- **The `"cdrom"` file system on a CPU.** The group is implemented and host-tested
+  (`docs/spec/39-cdrom-file-system.md`), but no self-test step reaches it: `CDF-20a`
+  measured `psxCdFsInit`'s `A0(95h)` loop nearly phase-locking with `CDC-4c`'s poll, so a
+  step could not bound its own runtime. `psxAddCdRomDevice` and `psxCdFsOpenEvents` have
+  run on a CPU; everything from `psxCdReadSectors` upward is verified by `tests/` alone.
 - **The DUART, and only the DUART.** It is not emulated here, so the serial console's
   register sequence is verified against a fake in `tests/` and by nothing else. Everything
   else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
@@ -537,8 +542,15 @@ Four layers, none of which is complete:
   cast that turns a descriptor's `func` into a call is in `event_table.cpp`. So "the
   verifier delivers before it acknowledges" and "a callback is actually reachable" are
   both unverified until something runs the image.
+- **The CD-ROM file system's data paths** (`CDF-20a`). `psxAddCdRomDevice` and
+  `psxCdFsOpenEvents` run on a CPU; `psxCdReadSectors`, `loadVolume`, the directory cache,
+  the lookup and all six device entry points do not, and cannot until something can drive
+  `psxCdFsInit` in bounded time. Two runs measured its `A0(95h)` loop at about 880 calls
+  and at "not yet after eight minutes". The tools for the step exist —
+  `tools/makeiso.py` builds a disc and `tools/runimage.py` mounts it — so what is missing
+  is a way past the loop, not a way to test.
 - **The DUART's register sequence** (`SIO-13a`) is driven against a fake part in `tests/`
-  and against nothing else. It is the last one: `CDC-17` closed the CD-ROM's and
+  and against nothing else. `CDC-17` closed the CD-ROM's command interface and
   `CARD-7d` closed the controller port's —
   see `docs/emulator-harness.md` §5a for why, and read it before writing a self-test step
   that touches hardware.
@@ -564,8 +576,8 @@ Four layers, none of which is complete:
 
 ## 5. Next steps, in order
 
-1. **The CD-ROM, group 3 — the `"cdrom"` file system.** The driver underneath it is
-   complete (`docs/spec/38-cdrom-commands.md`), and **the whole group is now analysed**:
+1. ~~**The CD-ROM, group 3 — the `"cdrom"` file system.**~~ Landed. The analysis is in
+   two documents:
 
    - `docs/analysis/48-cdrom-file-system.md` — the device's `open`, `close` and `read`,
      `A0(A6h)`, the init's five events, and the fact that the disc is ordinary ISO 9660
@@ -575,9 +587,9 @@ Four layers, none of which is complete:
      wildcard, `A0(A4h)`, `A0(A5h)`, `firstfile`/`nextfile`, `+0x40` as `chdir`, and the
      init's two callers. It **corrects four claims in `48`**, all marked in place.
 
-   **The spec is written** — `docs/spec/39-cdrom-file-system.md`, both halves as one group,
-   because `48`'s `open` is unreadable without `49`'s directory cache and `49`'s cursor is
-   written by `48`'s `open`. What is left is the implementation and its tests.
+   **Done**, except for the one thing `CDF-20a` records as impossible for now: a self-test
+   step. `docs/spec/39-cdrom-file-system.md` specifies both halves as one group, and
+   `src/boot/cdrom_fs.cpp` implements them behind ten pinned slots.
 
    One thing group 2 left for it that group 3 does **not** answer: **spec `0x100`**, which
    the driver undelivers before every command, and which the file system neither opens nor

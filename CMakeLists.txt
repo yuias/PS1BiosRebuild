@@ -49,6 +49,8 @@ add_executable(bios.elf
     src/boot/cdrom_irq.cpp
     src/boot/cdrom_cmd.cpp
     src/boot/cdrom_rom_shim.cpp
+    src/boot/cdrom_fs.cpp
+    src/boot/cdrom_fs_rom_shim.cpp
     src/kernel/vectors.S
     src/kernel/tables.S
     src/kernel/exception.S

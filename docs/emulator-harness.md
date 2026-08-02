@@ -303,6 +303,29 @@ see its own configuration coming back at it.
 The practical rule for **that window**: a self-test step may **install and open** a device
 on hardware that is not there, and must not transfer through one.
 
+### 5a-i. A disc is mounted for every run
+
+`tools/runimage.py` builds one with `tools/makeiso.py` and passes it as `-iso`, so the
+drive has media. The image is generated rather than checked in: it is the smallest ISO 9660
+a BIOS can read — a primary volume descriptor at LBA `0x10`, a terminator, a type-L path
+table, one directory and one file — and generating it keeps the layout visible next to
+`docs/analysis/49-cdrom-directory.md`, which describes the same structures.
+
+### 5a-ii. `A0(95h)` and a caller that loops on it do not converge here
+
+`CDC-4c` measured the `Init` command completing about **240000** iterations of a
+four-instruction spin after it is issued, while `A0(95h)` polls **30000**. So `A0(95h)`
+almost always reports failure on a drive that is working.
+
+The reference's CD file-system init (`CDF-16`) loops on it until it answers non-zero, and
+each call **re-issues `Init` and clears every pending cause on the way in**. The two periods
+nearly phase-lock, and whether a completion is ever seen depends on where in the next call's
+cycle it lands — an offset that barely moves. Measured with that loop in a self-test step:
+one run escaped after about **880** calls, another had not escaped after **eight minutes**.
+
+**Do not write a self-test step that calls `A0(54h)` or `A0(71h)`** until something changes
+here. `CDF-20a` records what that costs.
+
 ### 5b. Two peripherals that *are* emulated, contrary to what this project assumed
 
 `PROTO-10`, `DIR-14` and `CDI-11` all said or implied that the emulator has neither a

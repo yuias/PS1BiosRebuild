@@ -138,6 +138,20 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x81: ("psxCdAsyncSetMode", "CDC-1"),
     0x94: ("psxCdGetLastError", "CDC-1"),
     0x95: ("psxCdInitDriver", "CDC-1"),
+    # docs/spec/39-cdrom-file-system.md, CDF-1. Four of these are duplicate pairs --
+    # A0(54h)/A0(71h) and A0(56h)/A0(72h) are the same function, and A0(62h)-A0(64h)
+    # publish three device entry points raw.
+    0x54: ("psxCdFsInit", "CDF-1"),
+    0x71: ("psxCdFsInit", "CDF-1"),
+    0x56: ("psxCdFsDeinit", "CDF-1"),
+    0x72: ("psxCdFsDeinit", "CDF-1"),
+    0x62: ("psxCdFsFirstFile", "CDF-1"),
+    0x63: ("psxCdFsNextFile", "CDF-1"),
+    0x64: ("psxCdFsSetDir", "CDF-1"),
+    0x96: ("psxAddCdRomDevice", "CDF-1"),
+    0xA4: ("psxCdFileFirstSector", "CDF-1"),
+    0xA5: ("psxCdReadSectors", "CDF-1"),
+    0xA6: ("psxCdWaitDrive", "CDF-1"),
     # docs/spec/36-card-async-api.md, AOP-5 .. AOP-7. 0x55 and 0x70 are one function.
     0x55: ("psxCardLoadBothChannels", "AOP-7"),
     0x70: ("psxCardLoadBothChannels", "AOP-7"),

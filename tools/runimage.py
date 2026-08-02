@@ -29,6 +29,8 @@ import sys
 import tempfile
 import time
 
+import makeiso
+
 # docs/spec/01-boot-sequence.md BOOT-12, then docs/spec/18-boot-self-test.md SELF-1.
 # Every step depends on the ones before it, so the last code reached names the first
 # thing that broke -- which is why this is a sequence and not a set.
@@ -115,8 +117,15 @@ def run(emulator: str, image: pathlib.Path, timeout: int) -> tuple[list[int], st
         # DIR-9's directory load sends the header back to frame 0x3F, so a run pointed at
         # the user's own card would edit it. One per run also makes the card's state
         # reproducible, which is what step 15 depends on.
+        # CDF-20a: a disc, for the same reason as the scratch card -- step 17 opens and
+        # reads a file off one, and pointing the emulator at whatever happened to be
+        # inserted would make the step's result the user's business rather than ours.
+        # tools/makeiso.py builds it, so the layout is in the tree and not a blob.
+        iso = pathlib.Path(scratch) / "selftest.iso"
+        iso.write_bytes(makeiso.build())
         argv = [emulator, "-cli", "-logfile", str(log), "-interpreter",
                 "-memcard1", str(pathlib.Path(scratch) / "card1.mcd"),
+                "-iso", str(iso),
                 "-bios", str(image.resolve()), "-run"]
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL,

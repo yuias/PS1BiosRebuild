@@ -692,7 +692,7 @@ so the retry counts, the BCD conversion and the three-way wait all run on the ho
 | --- | --- |
 | `tests/test_cdrom_fs` | the volume parse, the path table, the cache, `resolveName`, `matchEntryName`, all eleven entry points, and `CDF-5` against a synthetic ISO image in memory |
 | `tools/checkimage.py` | the ten pinned slots, and that `cdrom_fs.cpp` and its shim are ROM-resident |
-| `tools/runimage.py` | `CDF-20a` |
+| `tools/runimage.py` | nothing — `CDF-20a` |
 
 The host test builds an ISO image as a byte array — a primary volume descriptor, a path
 table and two directories — and hands it to the stub a sector at a time. That makes every
@@ -701,19 +701,56 @@ the stamp, the forty-entry and forty-four-directory truncations, `CDF-6c`'s sum,
 fifteen-character limit, the eight-component depth, the wildcards, and the cursor `open` and
 `nextfile` share.
 
-### CDF-20a: The self-test opens a file on a real disc
+### CDF-20a: The self-test cannot reach this group, and why
 
-`CDC-17` established that the emulator drives a real CD-ROM, so this group's step is not
-against a fake: `psxAddCdRomDevice`, then `psxCdFsInit`, then `open("cdrom:SYSTEM.CNF;1")`
-through the ordinary `FILE-8` path, then one `read` of `0x800` bytes, then `close`.
+The intention was a step in the boot self-test: `psxAddCdRomDevice`, then `psxCdFsInit`,
+then `open("cdrom:SYSTEM.CNF;1")` through the ordinary `FILE-8` path, a `read` and a
+`close`. `tools/makeiso.py` exists for it — it builds the smallest ISO 9660 image this
+group can read, and `tools/runimage.py` mounts it — and the step was written and run.
 
-That exercises `CDF-5`'s seek and read against the emulator's drive, `CDF-6`'s ISO parse
-against a real image, and `FILE-8`'s block dispatch into a third device. **It needs a disc
-image in the harness**, which nothing before it has, so `docs/emulator-harness.md` gains
-one — a minimal ISO with a `SYSTEM.CNF` and no more.
+**It does not terminate, and the reason is `CDC-4c`.** `psxCdFsInit` polls `A0(95h)` until
+it answers non-zero, which is what the reference does. `A0(95h)`'s own poll is 30000
+iterations and the drive's `INT2` for an `Init` arrives about 240000 later, so each call
+gives up before its command lands — *and re-issues `Init` and clears every pending cause on
+the way in*. The two loops therefore nearly phase-lock: whether the completion is ever seen
+depends on where in the next call's cycle it falls, and that offset barely moves.
 
-If the harness cannot mount one, the step is skipped and this stays a known gap rather than
-a silent pass. `CARD-7d`'s lesson is that a gap nobody records stays open for four groups.
+Measured on this emulator, with the step in place:
+
+| Run | `A0(95h)` calls before the loop escaped |
+| --- | --- |
+| 1 | about 880 |
+| 2 | still looping after eight minutes |
+
+**A step that cannot bound its own runtime is not a gate**, so there is no step. This is
+recorded rather than worked around: bounding the loop would mean not implementing
+`psxCdFsInit`, and reaching the events another way would mean publishing something the
+reference does not.
+
+What that costs, precisely: on a CPU, this group has run `psxAddCdRomDevice` through the A0
+vector and `psxCdFsOpenEvents` end to end — the five `OpenEvent`s, the five `EnableEvent`s
+and the chain enqueue all completed. Everything from `psxCdReadSectors` upward is verified
+by `tests/test_cdrom_fs.cpp` and by nothing else.
+
+`CARD-7d`'s rule is why this is a paragraph rather than a silent omission: an open question
+left unrecorded stayed open for four groups.
+
+### CDF-20b: Two findings the attempt produced anyway
+
+Both are in the tree even though the step is not:
+
+- **`CDC-17`'s step left an outstanding command.** It proved the driver was alive by
+  issuing `GetStat` until one was accepted, then removed the chain nodes — while that last
+  `GetStat`'s `INT3` was still in flight. With `A0(95h)` having unmasked `I_STAT` bit 2 and
+  `CDI-6`'s acknowledge living in the node just removed, the interrupt is never
+  acknowledged and is then taken before every instruction forever; `SELF-6`'s trap makes
+  the next `syscall` unable to retire. Nothing posts, so it reads as a hang in whatever ran
+  next — which is exactly how it was found. The step now waits for the byte `INT3` writes
+  before it dequeues.
+- **The harness mounts a disc.** `tools/runimage.py` builds one with `tools/makeiso.py` and
+  passes it to the emulator, so `CDC-17` now runs against a drive with media rather than an
+  empty one. The image is generated rather than checked in, so its layout is visible and
+  matches `docs/analysis/49-cdrom-directory.md` field for field.
 
 ## CDF-21: Requirement summary
 
@@ -754,4 +791,5 @@ a silent pass. `CARD-7d`'s lesson is that a gap nobody records stays open for fo
 | CDF-18e | The two dead functions are not implemented. |
 | CDF-19 | The shim holds thirteen vector crossings and two `syscall`s; everything else is portable. |
 | CDF-20 | Host tests drive a synthetic ISO image through every entry point. |
-| CDF-20a | The self-test opens and reads a file on the emulator's drive, or records that it could not. |
+| CDF-20a | There is no self-test step: `A0(95h)`'s poll and `psxCdFsInit`'s loop nearly phase-lock, so the step cannot bound its runtime. |
+| CDF-20b | Two findings the attempt produced: `CDC-17` left a command outstanding, and the harness now mounts a generated disc. |

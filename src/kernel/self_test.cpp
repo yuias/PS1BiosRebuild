@@ -714,7 +714,6 @@ void runSelfTest() {
         callA0NoArgs(0xA2);
         (void)callA0NoArgs(0x95);
 
-        g_cdStatus = kCdStatusUnset;
         uint32_t polls = 0;
         while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(&g_cdStatus)) != 1) {
           if (++polls > kDeliveryPollLimit) {
@@ -723,19 +722,37 @@ void runSelfTest() {
         }
         // And the second one it accepts is the first moment INT3 has stored the status
         // byte and taken the driver back to idle.
+        g_cdStatus = kCdStatusUnset;
         polls = 0;
         while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(&g_cdStatus)) != 1) {
           if (++polls > kDeliveryPollLimit) {
             fail();
           }
         }
-        if (g_cdStatus == kCdStatusUnset) {
-          fail();
+        // The second GetStat is now outstanding, and this waits for ITS interrupt rather
+        // than issuing a third -- step 17 found out the hard way why that matters.
+        // A0(A3h) below removes the node that acknowledges the drive, and A0(95h) left
+        // I_MASK bit 2 set: an interrupt arriving after the node is gone is never
+        // acknowledged, so it is taken before every instruction forever and SELF-6's
+        // trap stops the next `syscall` retiring. Nothing posts, so it reads as a hang
+        // in whatever ran next.
+        polls = 0;
+        while (g_cdStatus == kCdStatusUnset) {
+          if (++polls > kDeliveryPollLimit) {
+            fail();
+          }
         }
         // Leave the chain as it was found: CDI-3 makes a second enqueue additive.
         callA0NoArgs(0xA3);
       }
       postCode(PSX_POST_SELFTEST_CDROM);
+
+      // CDF-20a's step is deliberately absent, and docs/spec/39-cdrom-file-system.md
+      // records why: A0(54h)'s init loop polls A0(95h), whose own poll is an order of
+      // magnitude shorter than the command it waits for (CDC-4c), and on this emulator
+      // the two nearly phase-lock -- one measured run took about 880 calls to escape and
+      // another had not escaped in eight minutes. A step that cannot bound its own
+      // runtime is not a gate. CARD-7d's rule: record it, do not pretend it passed.
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;
