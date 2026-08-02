@@ -6,8 +6,9 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** between groups. The **GPU** landed, which was the last
-> of §5 item 4 — the SPU and the DMA turned out to have no surface to implement. The tree
+> **Where the work is right now:** between groups, with the next three surveyed.
+> `docs/analysis/57-loader-and-the-last-slots.md` measures what is left in the tables and
+> splits it into three. The **GPU** landed, which was the last of §5 item 4 — the SPU and the DMA turned out to have no surface to implement. The tree
 > is clean and all four verification layers pass: `cmake --build build`, `ctest --test-dir
 > build-tests` (26/26) and `tools/runimage.py build/bios.bin`, which reaches POST `0xF7`
 > through twenty self-test steps. The tree is clean and all four verification layers pass —
@@ -746,7 +747,25 @@ Four layers, none of which is complete:
    the emulator's `GPUSTAT` would be a hang rather than a failing step. That is a step of
    its own.
 
-5. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
+5. **The program loader** — `A0(41h)`, `A0(42h)`, `A0(43h)`, `A0(51h)`. Surveyed
+   (`docs/analysis/57-loader-and-the-last-slots.md` §3), and it **corrects `55` §2a**,
+   which called the first two "the critical sections" from a recalled name rather than
+   from the code. `57` §3c derives the whole PS-EXE header layout from `A0(43h)`.
+
+   It is built entirely on file functions this project already has, so it needs nothing
+   new — the natural next group.
+
+6. **The kernel's own allocator** — `B0(00h)`, `B0(01h)`. A second heap, in the relocated
+   kernel, with its own state and a different algorithm from `docs/spec/06`'s
+   (`docs/analysis/57` §4).
+
+7. **The Shift-JIS font** — `B0(51h)`, `B0(53h)`. Last, and it has a problem the other
+   groups did not: **the return value is an address into a bitmap font in the reference
+   ROM**, which `docs/clean-room-policy.md` rule 3 forbids reproducing (`57` §5a). A
+   banner's text is not read by its caller; a glyph address is the whole result. The
+   decision has to be made in the spec and it is not obviously "substitute our own".
+
+8. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
    calls `printf` through the A0 vector, so the shape exists and the first A-function has
    run on a CPU. Every other one — the string, memory and conversion library, the heap,
    sorting — still has not: the host tests cover their logic but not their ROM residency,
@@ -800,8 +819,10 @@ Each is recorded at its site too.
 - **`0xBFC00778`**, called only from the GPU display init that nothing reaches
   (`docs/analysis/56` §8), and unread.
 - **`0xBFC0DD00`'s second copy of the `GP0`/`GP1` pointer pair.** Read by nothing found.
-- **`A0(41h)`, `A0(42h)`, `A0(43h)`** -- the critical sections and one more, adjacent to
-  the GPU's slots in both the table and the ROM, unread, and still on the stub.
+- **Who sizes the kernel heap** `B0(00h)` carves from, and what `[0x7464]` is
+  (`docs/analysis/57` §4).
+- **`B0(3Dh)`**, whose ROM thunk sits with `open`, `close` and `read` and which none of the
+  loader's four functions calls (`docs/analysis/57` §7).
 - **The pad's second per-port table** (`0x74E0`/`0x74E4`) and the word at `0x74A0`. Both
   written, neither read (`docs/analysis/54` §3, §7c).
 - **Why the pad's outgoing stream is one bit per byte** (`docs/analysis/54` §7b). The

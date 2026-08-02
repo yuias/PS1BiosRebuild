@@ -81,8 +81,8 @@ part of this group:
 
 | Slot | Address | Status here |
 | --- | --- | --- |
-| `A0(41h)`, `A0(42h)` | `0xBFC039B0`, `0xBFC03A18` | the critical sections. Unread, on our stub. |
-| `A0(43h)` | `0xBFC03CF0` | unread, on our stub, and it sits immediately before `A0(46h)` |
+| `A0(41h)`, `A0(42h)` | `0xBFC039B0`, `0xBFC03A18` | ~~the critical sections~~. **Wrong** -- `docs/analysis/57` §1: they are the program loader, and the critical sections are not A-functions at all. Unread here, on our stub. |
+| `A0(43h)` | `0xBFC03CF0` | unread, on our stub, and it sits immediately before `A0(46h)`. `57` §3c reads it: it is `Exec`. |
 | `A0(45h)` | `0xBFC042A0` | the syscall-vector installer, which this project already has — it is laid out *after* the GPU's code, which is a fact about the link order and nothing else |
 
 ## 3. The register table
