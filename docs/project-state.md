@@ -353,9 +353,15 @@ Do not "fix" these; the tests assert them.
 - `WaitEvent` on an enabled callback-mode event spins forever — `DeliverEvent` never marks
   a callback descriptor delivered, and `WaitEvent` does not check `mode`.
 - `longjmp(buf, 0)` returns 0, not 1.
-- **Four A0 slots are implemented by the thunk that calls them**, so calling any of them
-  loops forever: `A0(3Ah)`, `A0(9Ah)`, `A0(9Bh)` and `A0(A1h)` `SystemError`. The
-  CD-ROM's file system reports every one of its failures through the last of them.
+- **Twenty-three slots are implemented by the thunk that calls them**, so calling any of
+  them loops forever — nine in A0, thirteen in B0 and one in C0
+  (`docs/analysis/51-published-stubs.md`). Two contiguous runs in B0 make them **reserved
+  numbers rather than defects**: a table entry cannot be null and has no return value to
+  invent, so a thunk to itself is what a reserved slot holds. Ours stay on the
+  unimplemented stub, which returns, and `checkimage` pins that.
+  **Six are reachable from the image**: `A0(A1h)` from thirteen sites, `A0(3Ah)` from
+  `exit` and from a second `exit` in ROM, and `A0(40h)` from the one routine that reports
+  on class `0xF0000010` and then stops.
 - A `"cdrom"` file's `read` measures **everything** against `0x800` — the length, the
   position and the file's own size — so a one-byte read is an error, and reading past the
   end is `-1` rather than `0`.
@@ -625,10 +631,17 @@ Four layers, none of which is complete:
    and the `A0(00h)`-`A0(09h)` aliases hold the shared stub in ROM -- `SYS-7`'s adjuster
    is all there is to them.
 
-3. **Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU. What is
-   missing is the hardware setup that makes an event arrive at all. Neither the controller
-   port nor the CD-ROM is on this list any more.
-4. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
+3. **The controller pad**, `B0(12h)`-`B0(16h)`. The last real driver with a BIOS surface,
+   and it runs on the port the memory card already drives (`CARD-*`), so the emulator can
+   execute it — unlike anything below. `B0(00h)`/`B0(01h)` (kernel `malloc`/`free`) and
+   `B0(51h)`/`B0(53h)` (Shift-JIS font address helpers) are the only other real functions
+   left in that table; the other thirteen gaps are `docs/analysis/51`'s reserved stubs.
+
+4. **Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU. What is
+   missing is the hardware setup that makes an event arrive at all, and **the BIOS has
+   almost no surface for any of them**, so this is hardware work rather than a group of
+   slots. Neither the controller port nor the CD-ROM is on this list any more.
+5. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
    calls `printf` through the A0 vector, so the shape exists and the first A-function has
    run on a CPU. Every other one — the string, memory and conversion library, the heap,
    sorting — still has not: the host tests cover their logic but not their ROM residency,
@@ -658,7 +671,9 @@ Each is recorded at its site too.
 - Event descriptor reserved words `+0x14`/`+0x18`. Narrowed, not closed: every function in
   the event group is now read, and none addresses either word (`DLV-6`). Why the
   descriptor is `0x1C` bytes rather than `0x14` is unestablished.
-- Event class `0xF0000010`'s name.
+- Event class `0xF0000010`'s name. Narrowed, not closed: its only producer is the routine
+  at kernel `0x1AF8` that delivers it and then calls `A0(40h)`, which does not return
+  (`docs/analysis/51` §2c). Whatever it means, its one producer treats it as terminal.
 - Why the card's file system delivers on `0xF4000001` when its own transport delivers on
   `0xF0000011` (`DIR-4d`), and why the two asynchronous transfers deliver a second event
   on a class that is a file descriptor number (`AOP-4c`). Both behaviours are certain;

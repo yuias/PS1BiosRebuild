@@ -168,6 +168,20 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
 
 # Kernel-resident tables. Unlike the A0 slots these hold kernel addresses, so the
 # ROM-residency check does not apply to them.
+# docs/analysis/51-published-stubs.md. Twenty-three table entries in the reference point at
+# a four-instruction thunk that calls the slot itself, so calling one loops forever. They
+# are reserved numbers, not defects (51 SS1), and HEAP-9's decision is that ours stay on
+# the unimplemented stub -- which returns.
+#
+# Pinned so that a later group cannot quietly fill one: putting a real function in one of
+# these means deciding that the reference publishes it for something, and that decision
+# should be visible in a diff.
+SELF_CALLING_SLOTS: dict[str, tuple[int, ...]] = {
+    "A0": (0x3A, 0x40, 0x4F, 0x50, 0x52, 0x53, 0x9A, 0x9B, 0xA1),
+    "B0": (0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x21, 0x22, 0x23, 0x2A, 0x2B, 0x52, 0x5A),
+    "C0": (0x0B,),
+}
+
 PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     # docs/spec/40-gets-and-exit.md, STD-1.
     0x38: ("psxExit", "STD-1"),
@@ -501,6 +515,23 @@ def checkTables(rom: Rom) -> None:
                   f"{name} at {want:#010x} is not in the relocated kernel")
 
     # The pinned slots hold the right function, and A-functions are ROM-resident.
+    stub = rom.symbols.get("syscallUnimplemented")
+    if stub is None:
+        check(False, "STUB-1", "syscallUnimplemented is missing")
+    else:
+        # The A0 master lives in ROM and the other two in the relocated kernel, so the two
+        # halves are read through different accessors.
+        for table_name, slots in SELF_CALLING_SLOTS.items():
+            for slot in slots:
+                if table_name == "A0":
+                    got = rom.romWord(master + slot * 4)
+                else:
+                    base = B0_TABLE if table_name == "B0" else C0_TABLE
+                    got = rom.kernelWord(base + slot * 4)
+                check(got == stub, "STUB-1",
+                      f"{table_name}({slot:02X}h) = {got:#010x}, expected the "
+                      f"unimplemented stub -- docs/analysis/51-published-stubs.md")
+
     for slot, (name, requirement) in PINNED_A0_SLOTS.items():
         want = rom.symbols.get(name)
         if want is None:

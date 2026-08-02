@@ -43,19 +43,21 @@ never does anything.
 
 `HEAP-9` recorded exactly this shape for `A0(3Ah)`, whose entry is `0xBFC0D8D0`, and called
 it a one-off. It is not: **`A0(9Ah)` and `A0(9Bh)` are the same**, at `0xBFC0D930` and
-`0xBFC0D940`. Four published slots whose implementation is the thunk that calls them.
+`0xBFC0D940`.
 
-| Slot | Table entry | Thunk's function number |
-| --- | --- | --- |
-| `A0(3Ah)` | `0xBFC0D8D0` | `0x3A` |
-| `A0(9Ah)` | `0xBFC0D930` | `0x9A` |
-| `A0(9Bh)` | `0xBFC0D940` | `0x9B` |
-| `A0(A1h)` | `0xBFC0D950` | `0xA1` |
+> **Extended by `docs/analysis/51`.** Four was what reading this subsystem turned up. A
+> scan of all three tables for the shape finds **twenty-three**, and the reading below is
+> no longer "either way" — see `51` §1.
+
+| Table | Slots |
+| --- | --- |
+| A0 | `3Ah`, `40h`, `4Fh`, `50h`, `52h`, `53h`, `9Ah`, `9Bh`, `A1h` |
+| B0 | `1Ah`-`1Fh`, `21h`-`23h`, `2Ah`, `2Bh`, `52h`, `5Ah` |
+| C0 | `0Bh` |
 
 The reading that fits is that these are slots the kernel **publishes for software to
 replace**, and the thunk is what a table entry has to hold to be reachable at all — the
-loop is what happens when nobody has replaced it. Either way the observable behaviour as
-shipped is a hang, and it is the same defect four times rather than one.
+loop is what happens when nobody has replaced it.
 
 **Every diagnostic path in the CD-ROM's file system therefore hangs the machine.** Two of
 them are in `A0(A6h)` below, and they are the ones a missing or unreadable disc reaches.
