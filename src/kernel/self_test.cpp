@@ -23,6 +23,7 @@
 #include <psx/stdio.hpp>
 #include <psx/thread.hpp>
 
+#include <psx/cdrom_fs.hpp>
 #include <psx/hardware.inc>
 
 #include <stdint.h>
@@ -104,10 +105,18 @@ int32_t callA0NoArgs(int32_t number) {
   return v0;
 }
 
+// CDF-20a. One sector, because CDF-13 transfers whole sectors however few bytes it then
+// reports. kSystemCnfBytes is tools/makeiso.py's file, and the two have to agree.
+alignas(4) uint8_t g_cdSector[kPsxCdSectorBytes];
+constexpr int32_t kSystemCnfBytes = 23;
+
 // CDC-17: A0(7Ch)'s destination, and a value the drive cannot report -- the status byte's
 // top bit is never set on an idle drive, so a change proves INT3 wrote it.
 constexpr uint8_t kCdStatusUnset = 0xA5;
-uint8_t g_cdStatus;
+// volatile because INT3 writes it from the interrupt path: a wait that only reads it,
+// with no call in the loop to force a reload, is otherwise hoisted into a spin on a
+// register that nothing can change.
+volatile uint8_t g_cdStatus;
 
 int32_t callA0OneArg(int32_t number, int32_t arg) {
   register int32_t v0 __asm__("$2");
@@ -119,6 +128,21 @@ int32_t callA0OneArg(int32_t number, int32_t arg) {
                    : "r"(vector), "r"(function), "r"(a0)
                    : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
+  return v0;
+}
+
+// CDF-20a: a ROM function that is not a published slot. A direct call would emit `jal`,
+// which cannot cross into ROM (SYS-11); the address goes through a register instead, so
+// the compiler emits `jalr` and the crossing is legal. The same shape as
+// psxInvokeDeviceHook, which is how AddDevice already reaches a device's init.
+int32_t callRomFunction(const void* entry) {
+  register int32_t v0 __asm__("$2");
+  register uint32_t target __asm__("$25") = reinterpret_cast<uint32_t>(entry);
+  __asm__ volatile("jalr %1"
+                   : "=r"(v0)
+                   : "r"(target)
+                   : "$3", "$4", "$5", "$6", "$7", "$8", "$9", "$10", "$11", "$12", "$13",
+                     "$14", "$15", "$24", "$31", "memory");
   return v0;
 }
 
@@ -715,7 +739,7 @@ void runSelfTest() {
         (void)callA0NoArgs(0x95);
 
         uint32_t polls = 0;
-        while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(&g_cdStatus)) != 1) {
+        while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(const_cast<uint8_t*>(&g_cdStatus))) != 1) {
           if (++polls > kDeliveryPollLimit) {
             fail();
           }
@@ -724,7 +748,7 @@ void runSelfTest() {
         // byte and taken the driver back to idle.
         g_cdStatus = kCdStatusUnset;
         polls = 0;
-        while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(&g_cdStatus)) != 1) {
+        while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(const_cast<uint8_t*>(&g_cdStatus))) != 1) {
           if (++polls > kDeliveryPollLimit) {
             fail();
           }
@@ -744,15 +768,103 @@ void runSelfTest() {
         }
         // Leave the chain as it was found: CDI-3 makes a second enqueue additive.
         callA0NoArgs(0xA3);
+        // And leave the drive unable to interrupt, which the dequeue alone does not.
+        // A0(95h) unmasked I_STAT bits 2 and 3 and CDI-6's acknowledge lives in the node
+        // just removed, so a later interrupt from the drive would never be acknowledged
+        // -- and an unacknowledged source is taken before every instruction forever,
+        // which SELF-6's trap turns into a `syscall` that cannot retire. Nothing posts,
+        // so it reads as a hang in whatever ran next. Step 17 found it twice.
+        //
+        // A0(95h) unmasks both again, which is why step 17 can still use the drive.
+        *reinterpret_cast<volatile uint32_t*>(PSX_IRQ_BASE + PSX_IRQ_MASK_OFF) &=
+            ~static_cast<uint32_t>(PSX_IRQ_CD | PSX_IRQ_CD_DMA);
       }
       postCode(PSX_POST_SELFTEST_CDROM);
 
-      // CDF-20a's step is deliberately absent, and docs/spec/39-cdrom-file-system.md
-      // records why: A0(54h)'s init loop polls A0(95h), whose own poll is an order of
-      // magnitude shorter than the command it waits for (CDC-4c), and on this emulator
-      // the two nearly phase-lock -- one measured run took about 880 calls to escape and
-      // another had not escaped in eight minutes. A step that cannot bound its own
-      // runtime is not a gate. CARD-7d's rule: record it, do not pretend it passed.
+      // 17. CDF-20a. The whole file system against a real drive and a real disc, with
+      // every wait in the step bounded -- which is why it does not go through A0(54h).
+      //
+      // A0(54h) polls A0(95h) until it answers non-zero, and on this emulator that loop
+      // does not converge in any useful time (docs/emulator-harness.md 5a-ii): each call
+      // re-issues Init, and the drive's INT2 lands about 240000 iterations later while
+      // the poll gives up at 30000, so a call almost never sees its own completion. The
+      // step therefore assembles A0(54h) out of its parts and uses CDC-4c's rule for the
+      // one wait that matters -- the first command the driver ACCEPTS is the first proof
+      // the Init has completed.
+      //
+      // What this proves that tests/test_cdrom_fs.cpp cannot: A0(96h)'s descriptor
+      // reaches FILE-8's dispatch, A0(A5h)'s BCD address is one the drive accepts,
+      // CDF-6's parse runs against an image a standard tool would also accept, and
+      // CDC-7's driver-transferred read lands 0x800 bytes in RAM by DMA.
+      {
+        // A0(96h): nothing in the reference calls this, so the self-test is standing in
+        // for the software that would (CDF-17).
+        callA0NoArgs(0x96);
+
+        // The five events, and the chain nodes step 16 removed. Only psxCdFsOpenEvents
+        // writes the file system's own handle array, and the reference's only route to
+        // it is A0(54h) -- hence the indirect call rather than a slot.
+        callRomFunction(reinterpret_cast<const void*>(&psxCdFsOpenEvents));
+
+        // The driver, the bounded way. A0(95h)'s own answer is discarded for CDC-4c's
+        // reason; what proves the Init landed is A0(7Ch) being accepted at all, since
+        // CDC-2a refuses every command while the token is not idle.
+        (void)callA0NoArgs(0x95);
+        // The marker goes in BEFORE the command is issued, not after: INT3 answers a
+        // GetStat almost at once (CDC-4c), so a marker written after the accepted call
+        // can land on top of the byte it is waiting for and the wait never ends.
+        g_cdStatus = kCdStatusUnset;
+        uint32_t polls = 0;
+        while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(const_cast<uint8_t*>(&g_cdStatus))) != 1) {
+          if (++polls > kDeliveryPollLimit) {
+            fail();
+          }
+        }
+        // Then its own INT3, so the driver is idle before anything else asks for it.
+        polls = 0;
+        while (g_cdStatus == kCdStatusUnset) {
+          if (++polls > kDeliveryPollLimit) {
+            fail();
+          }
+        }
+
+        // A0(54h)'s last act, which open would only repeat if the drive reported an open
+        // shell -- and CDF-4a means a drive that answers normally does not.
+        if (callRomFunction(reinterpret_cast<const void*>(&psxCdLoadVolume)) != 1) {
+          fail();
+        }
+
+        const int32_t fd = psxOpen("cdrom:SYSTEM.CNF;1", 0x0001);
+        if (fd < 0) {
+          fail();
+        }
+        // CDF-13: the transfer is a whole sector and the count is clamped to the file,
+        // so a 23-byte file read with a 0x800-byte request answers 23 -- and the rest of
+        // the sector really did arrive.
+        const int32_t moved = psxRead(fd, g_cdSector, kPsxCdSectorBytes);
+        if (moved != kSystemCnfBytes) {
+          fail();
+        }
+        // CDF-19a: the sector arrived by DMA, which writes RAM and not the cache, so
+        // the check reads it through the uncached alias. A cached read here sees the
+        // zeroes the kernel's own .bss clear left in the line.
+        const volatile uint8_t* got = reinterpret_cast<const volatile uint8_t*>(
+            PSX_KSEG1_BASE | reinterpret_cast<uint32_t>(g_cdSector));
+        if (got[0] != 'B' || got[1] != 'O' || got[2] != 'O' || got[3] != 'T') {
+          fail();
+        }
+        // CDF-12: the DEVICE's close returns 0 without looking at anything; FILE-6a's
+        // close answers the descriptor. So this checks the file layer around it.
+        if (psxClose(fd) != fd) {
+          fail();
+        }
+        psxRemoveDevice("cdrom");
+        // A0(56h) closes the five events and takes the chain nodes back off. It also
+        // enters a critical section it never leaves (CDF-16), which is why nothing but
+        // the pass and the halt follows it.
+        callA0NoArgs(0x56);
+      }
+      postCode(PSX_POST_SELFTEST_CDROM_FS);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

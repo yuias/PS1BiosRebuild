@@ -120,6 +120,14 @@ The reference's final `if (n > 0) goto loop; return status` is reproduced as the
 above: `n` cannot be `<= 0` there, so the arm decides nothing. `CDC-11d`'s precedent — a
 test whose two sides do the same thing becomes a comment, not a branch.
 
+### CDF-4a: A failed status query reads as an open shell
+
+Both failure paths answer `-1`, and `-1 & 0x10` is `0x10`. Every caller tests exactly that
+bit, so **a drive that could not be asked is indistinguishable from a drive whose lid is
+open** — and all four callers respond by reloading the volume. On a driver that is not
+initialised, where `A0(7Ch)` refuses every time, that turns one unanswerable question into a
+full `loadVolume` that then fails for the same reason.
+
 ## CDF-5: `A0(A5h)` — seek, read, and five ways to hang
 
 ```
@@ -679,6 +687,25 @@ them through the `psxRom*` wrapper `SYS-11b` requires, as `card_directory.cpp` d
 | `psxRomAddDevice` | B0 vector crossing — already exists |
 | `psxRomSystemError` | A0 vector crossing |
 
+### CDF-19a: A buffer the drive filled must be read uncached
+
+`A0(7Eh)` delivers a sector by **DMA**, which writes RAM and leaves the cache holding
+whatever was there before. On this CPU nothing invalidates it, so a cached read of the
+buffer can see stale bytes — and the kernel zeroing `.bss` at boot is enough to put those
+lines in the cache.
+
+**The reference has the same requirement and meets it by construction**: every buffer
+address in this subsystem is a `0xA000xxxx` one (`docs/analysis/49` §3), which is kseg1 and
+therefore uncached. Ours are ordinary objects, so the alias is applied explicitly —
+`psxRomUncachedAlias` in the shim, the identity on a host — and `g_sector` is read through
+it everywhere.
+
+It reaches callers too: `psxCdFsRead` passes the caller's `dest` to the driver unchanged,
+exactly as the reference does, so **a caller that reads its own buffer through a cached
+address sees stale data**. The reference does not defend against that either; on a PS1 the
+convention is that such buffers are addressed uncached in the first place. The self-test's
+check reads through the alias for this reason, and it is how the requirement was found.
+
 `SYS-11a`: the shim is ROM-resident and has to be — `cdrom_fs.cpp` calls into it and a `jal`
 cannot cross between ROM and the relocated kernel. `PSX_ROM_UNIT` goes on both.
 
@@ -692,7 +719,7 @@ so the retry counts, the BCD conversion and the three-way wait all run on the ho
 | --- | --- |
 | `tests/test_cdrom_fs` | the volume parse, the path table, the cache, `resolveName`, `matchEntryName`, all eleven entry points, and `CDF-5` against a synthetic ISO image in memory |
 | `tools/checkimage.py` | the ten pinned slots, and that `cdrom_fs.cpp` and its shim are ROM-resident |
-| `tools/runimage.py` | nothing — `CDF-20a` |
+| `tools/runimage.py` | `CDF-20a` |
 
 The host test builds an ISO image as a byte array — a primary volume descriptor, a path
 table and two directories — and hands it to the stub a sector at a time. That makes every
@@ -701,56 +728,55 @@ the stamp, the forty-entry and forty-four-directory truncations, `CDF-6c`'s sum,
 fifteen-character limit, the eight-component depth, the wildcards, and the cursor `open` and
 `nextfile` share.
 
-### CDF-20a: The self-test cannot reach this group, and why
+### CDF-20a: The self-test opens and reads a file on a real disc
 
-The intention was a step in the boot self-test: `psxAddCdRomDevice`, then `psxCdFsInit`,
-then `open("cdrom:SYSTEM.CNF;1")` through the ordinary `FILE-8` path, a `read` and a
-`close`. `tools/makeiso.py` exists for it — it builds the smallest ISO 9660 image this
-group can read, and `tools/runimage.py` mounts it — and the step was written and run.
+Step 17: `psxAddCdRomDevice`, the five events, the driver, `loadVolume`, then
+`open("cdrom:SYSTEM.CNF;1")` through the ordinary `FILE-8` path, one `read` of `0x800`
+bytes and a `close`. `tools/makeiso.py` builds the disc — the smallest ISO 9660 this group
+can read — and `tools/runimage.py` mounts it, so neither the part nor the format is a fake.
 
-**It does not terminate, and the reason is `CDC-4c`.** `psxCdFsInit` polls `A0(95h)` until
-it answers non-zero, which is what the reference does. `A0(95h)`'s own poll is 30000
-iterations and the drive's `INT2` for an `Init` arrives about 240000 later, so each call
-gives up before its command lands — *and re-issues `Init` and clears every pending cause on
-the way in*. The two loops therefore nearly phase-lock: whether the completion is ever seen
-depends on where in the next call's cycle it falls, and that offset barely moves.
+**The step does not go through `A0(54h)`, and that is the whole difficulty.** `psxCdFsInit`
+polls `A0(95h)` until it answers non-zero, and on this emulator that loop does not converge
+in useful time: each call re-issues `Init` and clears every pending cause on the way in,
+while the drive's `INT2` lands about 240000 iterations later and the poll gives up at 30000
+(`CDC-4c`). Measured with the loop in a step, one run escaped after about 880 calls and
+another had not escaped after eight minutes.
 
-Measured on this emulator, with the step in place:
+So the step assembles `A0(54h)` out of its parts and bounds the one wait that matters:
 
-| Run | `A0(95h)` calls before the loop escaped |
-| --- | --- |
-| 1 | about 880 |
-| 2 | still looping after eight minutes |
+| Part | How the step reaches it | What bounds it |
+| --- | --- | --- |
+| the five events, and the chain nodes | `psxCdFsOpenEvents`, called indirectly | nothing to bound |
+| the driver's init | `A0(95h)` once, answer discarded | `CDC-4c`'s rule: the first command the driver **accepts** is the first proof the `Init` completed, and `A0(7Ch)` is polled for that under `kDeliveryPollLimit` |
+| the volume | `psxCdLoadVolume`, called indirectly | its own retry counts |
 
-**A step that cannot bound its own runtime is not a gate**, so there is no step. This is
-recorded rather than worked around: bounding the loop would mean not implementing
-`psxCdFsInit`, and reaching the events another way would mean publishing something the
-reference does not.
+`psxCdFsOpenEvents` is ROM-resident and not a published slot, so the self-test reaches it
+through a register rather than a `jal` — the same indirect call `AddDevice` already makes
+into a device's `init`. Nothing new is published: `A0(54h)` remains the only route the
+reference has.
 
-What that costs, precisely: on a CPU, this group has run `psxAddCdRomDevice` through the A0
-vector and `psxCdFsOpenEvents` end to end — the five `OpenEvent`s, the five `EnableEvent`s
-and the chain enqueue all completed. Everything from `psxCdReadSectors` upward is verified
-by `tests/test_cdrom_fs.cpp` and by nothing else.
+What the step proves that `tests/test_cdrom_fs.cpp` cannot: `A0(96h)`'s descriptor reaches
+`FILE-8`'s dispatch, `A0(A5h)`'s BCD address is one a drive accepts, `CDF-6`'s parse runs
+against an image a standard tool would also accept, `CDC-7`'s driver-transferred read lands
+`0x800` bytes in RAM by DMA, and `CDF-13`'s clamp answers **23** for a 23-byte file whose
+whole sector arrived.
 
-`CARD-7d`'s rule is why this is a paragraph rather than a silent omission: an open question
-left unrecorded stayed open for four groups.
+### CDF-20b: Three things the step found
 
-### CDF-20b: Two findings the attempt produced anyway
+None of them is in this group's own code, and all three are now in the tree:
 
-Both are in the tree even though the step is not:
-
-- **`CDC-17`'s step left an outstanding command.** It proved the driver was alive by
-  issuing `GetStat` until one was accepted, then removed the chain nodes — while that last
-  `GetStat`'s `INT3` was still in flight. With `A0(95h)` having unmasked `I_STAT` bit 2 and
-  `CDI-6`'s acknowledge living in the node just removed, the interrupt is never
-  acknowledged and is then taken before every instruction forever; `SELF-6`'s trap makes
-  the next `syscall` unable to retire. Nothing posts, so it reads as a hang in whatever ran
-  next — which is exactly how it was found. The step now waits for the byte `INT3` writes
-  before it dequeues.
-- **The harness mounts a disc.** `tools/runimage.py` builds one with `tools/makeiso.py` and
-  passes it to the emulator, so `CDC-17` now runs against a drive with media rather than an
-  empty one. The image is generated rather than checked in, so its layout is visible and
-  matches `docs/analysis/49-cdrom-directory.md` field for field.
+- **`CDF-19a`.** The first version read its buffer cached and saw the zeroes `.bss` left.
+- **`CDC-17` left an outstanding command.** It proved the driver alive by issuing `GetStat`
+  until one was accepted, then removed the chain nodes — while that last `GetStat`'s `INT3`
+  was still in flight. It now waits for the byte `INT3` writes, and then **masks `I_STAT`
+  bits 2 and 3**, because the dequeue alone leaves the drive able to raise an interrupt
+  that nothing will acknowledge. An unacknowledged source is taken before every
+  instruction forever, and `SELF-6`'s trap then stops the next `syscall` retiring; nothing
+  posts, so it reads as a hang in whatever ran next. `A0(95h)` unmasks both again, which is
+  why step 17 can still use the drive.
+- **A marker written after the command it waits for.** The wait for `INT3` set its sentinel
+  *after* the accepted `A0(7Ch)`, and `INT3` answers a `GetStat` almost at once — so the
+  sentinel landed on top of the byte and the wait never ended. It goes in before the issue.
 
 ## CDF-21: Requirement summary
 
@@ -761,6 +787,7 @@ Both are in the tree even though the step is not:
 | CDF-2 | The state, including three words written and read by nothing. |
 | CDF-3 | Every diagnostic is `SystemError`, which hangs in the reference and returns here. |
 | CDF-4 | `A0(A6h)`: nine tries to ask, an unbounded wait for the answer. |
+| CDF-4a | Its failure return has the shell-open bit set, so an unanswerable drive reads as an open lid. |
 | CDF-5 | `A0(A5h)`: seek, read, ten outer attempts, five diagnostics. |
 | CDF-5a | The address is a BCD MSF triple, `lba + 150`. |
 | CDF-5b | `99999` bounds the issuing; the waits are unbounded, and `0x10`/`0x40` are never tested. |
@@ -791,5 +818,6 @@ Both are in the tree even though the step is not:
 | CDF-18e | The two dead functions are not implemented. |
 | CDF-19 | The shim holds thirteen vector crossings and two `syscall`s; everything else is portable. |
 | CDF-20 | Host tests drive a synthetic ISO image through every entry point. |
-| CDF-20a | There is no self-test step: `A0(95h)`'s poll and `psxCdFsInit`'s loop nearly phase-lock, so the step cannot bound its runtime. |
-| CDF-20b | Two findings the attempt produced: `CDC-17` left a command outstanding, and the harness now mounts a generated disc. |
+| CDF-19a | A buffer the drive filled by DMA must be read through the uncached alias. |
+| CDF-20a | The self-test opens and reads a file on a real disc, assembling `A0(54h)` out of its parts so every wait is bounded. |
+| CDF-20b | Three defects the step found, none of them in this group: `CDF-19a`, `CDC-17`'s outstanding command, and a sentinel written after its command. |

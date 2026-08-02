@@ -174,4 +174,9 @@ void psxRomCdFsSystemError(int32_t letter, int32_t code) {
                      "$24", "$25", "$31", "memory");
 }
 
+// CDF-19a. kseg1, so the load misses the cache and sees what the DMA actually wrote.
+void* psxRomUncachedAlias(void* address) {
+  return reinterpret_cast<void*>(reinterpret_cast<uint32_t>(address) | PSX_KSEG1_BASE);
+}
+
 }  // extern "C"

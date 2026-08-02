@@ -323,8 +323,19 @@ nearly phase-lock, and whether a completion is ever seen depends on where in the
 cycle it lands — an offset that barely moves. Measured with that loop in a self-test step:
 one run escaped after about **880** calls, another had not escaped after **eight minutes**.
 
-**Do not write a self-test step that calls `A0(54h)` or `A0(71h)`** until something changes
-here. `CDF-20a` records what that costs.
+**Do not write a self-test step that calls `A0(54h)` or `A0(71h)`.** `CDF-20a`'s step
+assembles that function out of its parts instead and bounds the one wait that matters with
+`CDC-4c`'s rule — the first command the driver *accepts* is the first proof the `Init`
+completed. With that, the whole run is about thirty seconds.
+
+### 5a-iii. A sector delivered by DMA is not in the cache
+
+`A0(7Eh)` moves a sector by DMA, which writes RAM and leaves the cache holding whatever was
+there before — and the kernel zeroing `.bss` is enough to put those lines there. **Read any
+buffer the drive filled through the `0xA000xxxx` alias.** The reference never has to think
+about it: every buffer address in its CD file system is a kseg1 one already. `CDF-19a` is
+ours, and it cost a debugging session to find, because a cached read returns plausible
+zeroes rather than failing.
 
 ### 5b. Two peripherals that *are* emulated, contrary to what this project assumed
 

@@ -142,8 +142,9 @@ is the front door for running. This is the working document.
   `chdir` -- over an ISO 9660 volume read the ordinary way: the primary volume descriptor
   at LBA `0x10`, the type-L path table, a forty-entry directory cache and a wildcard
   lookup. Ten A0 slots, three of which publish device entry points raw. `tests/` drives
-  every entry point against an ISO image built in memory, so the format claims are checked
-  against the format.
+  every entry point against an ISO image built in memory, and **the self-test opens and
+  reads a file off a real disc in the emulator** (`CDF-20a`) -- `tools/makeiso.py` builds
+  one and `tools/runimage.py` mounts it.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -156,11 +157,6 @@ is the front door for running. This is the working document.
   rest as events, and nothing configures that hardware. Two are no longer on this list:
   the controller port (`I_STAT` bit 7), which the memory card transport claims and drives,
   and the CD-ROM (bit 2), which its own driver claims for itself.
-- **The `"cdrom"` file system on a CPU.** The group is implemented and host-tested
-  (`docs/spec/39-cdrom-file-system.md`), but no self-test step reaches it: `CDF-20a`
-  measured `psxCdFsInit`'s `A0(95h)` loop nearly phase-locking with `CDC-4c`'s poll, so a
-  step could not bound its own runtime. `psxAddCdRomDevice` and `psxCdFsOpenEvents` have
-  run on a CPU; everything from `psxCdReadSectors` upward is verified by `tests/` alone.
 - **The DUART, and only the DUART.** It is not emulated here, so the serial console's
   register sequence is verified against a fake in `tests/` and by nothing else. Everything
   else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
@@ -311,6 +307,13 @@ They call `ReturnFromException` directly. Later nodes are not consulted and the 
 is not used. For interrupts this is correct because only the acknowledged bit is cleared, so
 the next exception picks up the next source.
 
+### A sector delivered by DMA is not in the cache
+
+`A0(7Eh)` writes RAM and leaves the cache alone, so a buffer the drive filled has to be read
+through the `0xA000xxxx` alias (`CDF-19a`). The reference never has to say so because every
+buffer address in its CD file system is a kseg1 one to begin with. A cached read returns
+plausible zeroes rather than failing, which is what makes it expensive to find.
+
 ### Reference quirks that are reproduced on purpose
 
 Do not "fix" these; the tests assert them.
@@ -350,6 +353,9 @@ Do not "fix" these; the tests assert them.
   position and the file's own size — so a one-byte read is an error, and reading past the
   end is `-1` rather than `0`.
 - A `"cdrom"` `close` is three instructions and returns `0` without looking at anything.
+- `A0(A6h)` answers `-1` when it cannot ask the drive, and `-1 & 0x10` is the shell-open
+  bit -- so **an unanswerable drive is indistinguishable from an open lid**, and all four
+  callers respond by reloading the volume (`CDF-4a`).
 - The CD's `open` writes the loaded volume's checksum over the file control block's `+0x04`
   — the word `FILE-2a` established as the unit number — and its `read` compares the two, so
   changing the disc between them is caught.
@@ -587,9 +593,9 @@ Four layers, none of which is complete:
      wildcard, `A0(A4h)`, `A0(A5h)`, `firstfile`/`nextfile`, `+0x40` as `chdir`, and the
      init's two callers. It **corrects four claims in `48`**, all marked in place.
 
-   **Done**, except for the one thing `CDF-20a` records as impossible for now: a self-test
-   step. `docs/spec/39-cdrom-file-system.md` specifies both halves as one group, and
-   `src/boot/cdrom_fs.cpp` implements them behind ten pinned slots.
+   **Done.** `docs/spec/39-cdrom-file-system.md` specifies both halves as one group,
+   `src/boot/cdrom_fs.cpp` implements them behind ten pinned slots, and the self-test
+   reads `SYSTEM.CNF` off a disc in the emulator.
 
    One thing group 2 left for it that group 3 does **not** answer: **spec `0x100`**, which
    the driver undelivers before every command, and which the file system neither opens nor

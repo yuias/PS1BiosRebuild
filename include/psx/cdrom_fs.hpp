@@ -206,6 +206,13 @@ void psxRomCdFsCloseEvent(int32_t handle);
 int32_t psxRomCdFsTestEvent(int32_t handle);
 void psxRomCdFsSystemError(int32_t letter, int32_t code);
 
+// CDF-19a: the uncached alias of a RAM address. A0(7Eh) delivers a sector by DMA, which
+// writes RAM and not the cache, so anything that reads a buffer the drive filled has to
+// read it uncached. Every buffer address in the reference is already a 0xA000xxxx one
+// (docs/analysis/49 3); ours are ordinary objects, so the alias is applied here. The host
+// substitutes the identity.
+void* psxRomUncachedAlias(void* address);
+
 // CDF-16's two syscalls are group 2's psxRomEnterCriticalSection and
 // psxRomExitCriticalSection, declared in <psx/cdrom_cmd.hpp>. Not duplicated here: a
 // `syscall` is an instruction, so there is one right way to raise it and no reason for

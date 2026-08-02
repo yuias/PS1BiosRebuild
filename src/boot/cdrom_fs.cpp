@@ -22,6 +22,7 @@
 #include <psx/rom_section.hpp>
 #include <psx/string.hpp>
 
+
 PSX_ROM_UNIT
 
 namespace {
@@ -31,7 +32,14 @@ namespace {
 // One buffer, three uses: the volume descriptor, then the path table, then whatever
 // directory loadDirectory last read. Anything wanting the descriptor back has to re-read
 // it, which is the reference's arrangement too.
-uint8_t g_sector[kPsxCdSectorBytes];
+alignas(4) uint8_t g_sector[kPsxCdSectorBytes];
+
+// CDF-19a: A0(7Eh) fills g_sector by DMA, which writes RAM and leaves the cache holding
+// whatever was there before -- and the kernel's own zeroing of .bss is enough to put it
+// there. Every read of the buffer therefore goes through the uncached alias. The
+// reference has the same requirement and meets it by addressing every one of its buffers
+// as 0xA000xxxx in the first place (docs/analysis/49 3).
+uint8_t* sector() { return static_cast<uint8_t*>(psxRomUncachedAlias(g_sector)); }
 
 // CDF-7a: flat, not an array of structs. An entry's name runs from +0x0C and is allowed
 // to spill into the NEXT entry's four-byte hole, which nothing writes and nothing reads;
@@ -169,8 +177,8 @@ int32_t pathParent(const uint8_t* rec) {
 }
 
 void parsePathTable() {
-  const uint8_t* rec = g_sector;
-  const uint8_t* end = g_sector + kPsxCdSectorBytes;
+  const uint8_t* rec = sector();
+  const uint8_t* end = rec + kPsxCdSectorBytes;
   int32_t n = 1;
 
   while (rec < end && rec[0] != 0 && n != kPsxCdPathEntries + 1) {
@@ -223,8 +231,8 @@ int32_t loadDirectory(int32_t number) {
     return -1;
   }
 
-  const uint8_t* rec = g_sector;
-  const uint8_t* end = g_sector + kPsxCdSectorBytes;
+  const uint8_t* rec = sector();
+  const uint8_t* end = rec + kPsxCdSectorBytes;
   int32_t i = 0;
 
   while (rec[0] != 0) {
@@ -490,17 +498,17 @@ int32_t psxCdLoadVolume() {
   }
   // LBA 0x10 and "CD001" are ISO 9660's, at the standard place and with the standard
   // identifier, which is what settles the on-disc format.
-  if (psxMemcmp(&g_sector[1], "CD001", 5) != 0) {
+  if (psxMemcmp(&sector()[1], "CD001", 5) != 0) {
     return 0;
   }
 
-  g_pathTableBytes = leWord(&g_sector[kPsxCdPvdPathTableBytes]);
+  g_pathTableBytes = leWord(&sector()[kPsxCdPvdPathTableBytes]);
   // Unaligned, at descriptor offsets 0x9E-0xA1, so the reference assembles it a byte at
   // a time. Little-endian like every other field -- the byte-wise read is about
   // alignment, not byte order.
-  g_rootLba = leWord(&g_sector[kPsxCdPvdRootExtent]);
-  g_stamp = leWord(&g_sector[kPsxCdPvdVolumeSize]);
-  g_pathTableLba = leWord(&g_sector[kPsxCdPvdPathTableLba]);
+  g_rootLba = leWord(&sector()[kPsxCdPvdRootExtent]);
+  g_stamp = leWord(&sector()[kPsxCdPvdVolumeSize]);
+  g_pathTableLba = leWord(&sector()[kPsxCdPvdPathTableLba]);
 
   // The second read is the type-L PATH TABLE. The root directory is never read here --
   // every directory including the root is reached through the table.
@@ -512,7 +520,7 @@ int32_t psxCdLoadVolume() {
   // sector. "The same disc" therefore means "the same total size and the same first
   // 0x800 bytes of path table".
   for (int32_t i = 0; i < kPsxCdSectorBytes; i += 4) {
-    g_stamp ^= leWord(&g_sector[i]);
+    g_stamp ^= leWord(&sector()[i]);
   }
 
   parsePathTable();

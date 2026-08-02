@@ -195,6 +195,9 @@ void psxRomCdFsSystemError(int32_t letter, int32_t code) {
   g_lastSystemError = code;
 }
 
+// CDF-19a: there is no cache to bypass on a host.
+void* psxRomUncachedAlias(void* address) { return address; }
+
 // CDF-16's two syscalls. cdrom_stub.cpp defines the same pair for group 2's tests; this
 // binary links one stub or the other, never both.
 void psxRomEnterCriticalSection() {}
