@@ -227,6 +227,9 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     0x14: ("psxStopPad", "PAD-1"),
     0x15: ("psxSetupPad", "PAD-1"),
     0x16: ("psxUpdatePad", "PAD-1"),
+    # docs/spec/44-kernel-allocator.md, KMEM-1.
+    0x00: ("psxKernelMalloc", "KMEM-1"),
+    0x01: ("psxKernelFree", "KMEM-1"),
     # docs/spec/29-card-request-queue.md, CARD-1.
     0x4A: ("psxInitCard", "CARD-1"),
     0x4B: ("psxStartCard", "CARD-1"),

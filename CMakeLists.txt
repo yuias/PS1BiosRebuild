@@ -96,6 +96,7 @@ add_executable(bios.elf
     src/lib/file.cpp
     src/lib/console.cpp
     src/lib/console_ring.cpp
+    src/lib/kernel_heap.cpp
     src/lib/card.cpp
     src/lib/port_node.cpp
     src/lib/pad.cpp

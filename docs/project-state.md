@@ -6,11 +6,11 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** between groups. The **program loader** landed
-> (§5 item 5), leaving two: the kernel's own allocator and the Shift-JIS font. The **GPU**
+> **Where the work is right now:** between groups. The **kernel's own allocator** landed
+> (§5 item 6), leaving one real function group in any table: the Shift-JIS font. The **GPU**
 > landed before it, which was the last of §5 item 4 — the SPU and the DMA turned out to have no surface to implement. The tree
 > is clean and all four verification layers pass: `cmake --build build`, `ctest --test-dir
-> build-tests` (27/27) and `tools/runimage.py build/bios.bin`, which reaches POST `0xF7`
+> build-tests` (28/28) and `tools/runimage.py build/bios.bin`, which reaches POST `0xF7`
 > through twenty self-test steps. The tree is clean and all four verification layers pass —
 > `cmake --build build`, `ctest --test-dir build-tests` (25/25) and `tools/runimage.py
 > build/bios.bin`, which now reaches POST `0xF6` through nineteen self-test steps.
@@ -22,8 +22,8 @@ is the front door for running. This is the working document.
 | Table | Implemented | Total |
 | --- | --- | --- |
 | A0 | 100 | 192 |
-| B0 | 64 | 94 |
-| C0 | 21 | 30 |
+| B0 | 66 | 94 |
+| C0 | 22 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
 
@@ -177,6 +177,11 @@ is the front door for running. This is the working document.
   entirely on functions this project already had, so it adds no hardware surface at all.
   `psxExec` is assembly, because it writes `$sp`, `$fp` and `$gp` and calls through a word
   out of memory.
+- **The kernel's own allocator** (`docs/spec/44-kernel-allocator.md`): `B0(00h)`,
+  `B0(01h)` and `C0(08h)` -- a second heap with nothing in common with
+  `docs/spec/06`'s but the word "malloc". Next fit with a rover, lazy forward-only
+  coalescing, and a `free` that is one instruction of work. Fully portable: the first
+  group since the file control block table with no target-only part at all.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -195,9 +200,8 @@ is the front door for running. This is the working document.
   register sequence is verified against a fake in `tests/` and by nothing else. Everything
   else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
   drive, and `CARD-7d` a whole 140-step memory card read against a real card.
-- **The kernel's own allocator and the Shift-JIS font** — `B0(00h)`/`B0(01h)` and
-  `B0(51h)`/`B0(53h)`, the last four real functions in any table. Surveyed
-  (`docs/analysis/57` §4, §5), unread below that.
+- **The Shift-JIS font** -- `B0(51h)`/`B0(53h)`, the last two real functions in any table.
+  Surveyed (`docs/analysis/57` §5), unread below that.
 - **The SPU, and it never will be.** The image has no SPU surface at all: no address in
   `0x1F801C00`-`0x1F801E80` appears anywhere in it (`docs/analysis/55` §1). There is
   nothing to implement, so this is a fact rather than a gap.
@@ -416,6 +420,14 @@ Do not "fix" these; the tests assert them.
 - **`A0(51h)` never uppercases a filename that has no `':'` in it.** The prefix copy stops
   on the character after the one it stored, so with no `':'` to find it swallows the whole
   name -- `"prog.exe"` stays lowercase and only gains `";1"`.
+- **The kernel's own allocator answers `0` from one failure path and `-1` from another**,
+  for the same condition down two branches, so a caller cannot test the result with one
+  comparison. Its `free` sets one bit and defers every other piece of work -- no merging,
+  no rover update, no validation -- and its block tags use bit 0 to mean **free**, the
+  opposite of the obvious reading and of `A0(33h)`'s heap.
+- **`C0(08h)` is never called by anything in the image**, so the kernel heap is never
+  initialised and `B0(00h)` refuses forever. Two heaps in one machine, and the kernel uses
+  neither its own nor the other for anything.
 - **`gets` bounds its line at 125 characters and beeps rather than overflowing** -- the one
   place in the image where a bound is both present and reported. It also **cannot end**:
   `getchar` has no way to report end of input, so only `0x0A` or `0x0D` leaves the loop and
@@ -779,9 +791,14 @@ Four layers, none of which is complete:
    project may call it and `tests/` cannot cover it (`LOAD-8`); and the whole PS-EXE header
    layout is now written down, `d_addr`/`d_size` included — which nothing reads.
 
-6. **The kernel's own allocator** — `B0(00h)`, `B0(01h)`. A second heap, in the relocated
-   kernel, with its own state and a different algorithm from `docs/spec/06`'s
-   (`docs/analysis/57` §4).
+6. ~~**The kernel's own allocator** — `B0(00h)`, `B0(01h)`.~~ Landed, and it is **three
+   slots**: `C0(08h)` is the init `57` §4 missed. `docs/analysis/59-kernel-allocator.md`,
+   `docs/spec/44-kernel-allocator.md`, `src/lib/kernel_heap.cpp`.
+
+   Worth carrying forward: **bit 0 of a block tag means free, not in use**, which reads
+   the allocator's first comparison backwards if taken the obvious way; and **nothing in
+   the image calls any of the three**, so on an unmodified BIOS the kernel heap is never
+   initialised and `B0(00h)` answers `0` forever.
 
 7. **The Shift-JIS font** — `B0(51h)`, `B0(53h)`. Last, and it has a problem the other
    groups did not: **the return value is an address into a bitmap font in the reference

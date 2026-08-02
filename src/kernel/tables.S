@@ -38,7 +38,8 @@ kC0Table:
     .word psxFindFreeThread             /* C0(05h) */
     .word kernelExceptionHandler        /* C0(06h) */
     .word installExceptionVectors       /* C0(07h) */
-    Unimplemented 0x02                  /* C0(08h)-C0(09h) */
+    .word psxSysInitMemory              /* C0(08h) -- KMEM-1 */
+    Unimplemented 0x01                  /* C0(09h) */
     .word psxChangeClearRCnt            /* C0(0Ah) */
     Unimplemented 0x01                  /* C0(0Bh) */
     .word psxInitDefInt                 /* C0(0Ch) */
@@ -76,7 +77,9 @@ kC0Table:
     .align 2
     .globl kB0Table
 kB0Table:
-    Unimplemented 0x02                  /* B0(00h)-B0(01h) */
+    /* docs/spec/44-kernel-allocator.md, KMEM-1. */
+    .word psxKernelMalloc               /* B0(00h) */
+    .word psxKernelFree                 /* B0(01h) */
     .word psxSetRCnt                    /* B0(02h) */
     .word psxGetRCnt                    /* B0(03h) */
     .word psxStartRCnt                  /* B0(04h) */

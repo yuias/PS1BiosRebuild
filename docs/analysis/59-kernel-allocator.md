@@ -119,6 +119,10 @@ B0(00h)(n):
         rover = rover + (tag & ~3) + 4          # step over it
 ```
 
+- **A carve always produces an exact fit.** `carve` takes exactly the request (§5), so the
+  block it leaves is exactly what the scan then asks for. **The very first allocation on a
+  heap always takes the exact-fit path**, and the split path is reachable only from a block
+  that was freed — found later.
 - **Next fit with a rover.** The search starts where the last successful allocation ended —
   both the exact-fit and split paths leave `[0x85FC]` on the block they just handed out —
   so a run of allocations walks forward rather than restarting.
@@ -142,7 +146,9 @@ the next allocation that happens to walk past** — which is why §4's scan has 
 in it at all.
 
 A consequence: freeing a block does not make the rover consider it. If the rover is already
-past it, that space is unreachable until the scan wraps.
+past it, the block is not seen until the scan reaches the sentinel and spends one of its
+two retries resetting — **which happens inside the same allocation call**, so the price is
+a rescan rather than a lost block. That is what `retries = 2` is for.
 
 ### 4b. The two failure paths answer different values
 
