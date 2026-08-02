@@ -2,7 +2,6 @@
 build*/
 out/
 dist/
-licenses/
 
 CMakeLists.txt.user
 CMakeCache.txt
@@ -35,8 +34,9 @@ CMakeUserPresets.json
 # Development
 assets/*
 
-# Third-party dependencies (managed via git submodules in externals/)
-# Build artifacts from externals are ignored via build/ rule
+# Third-party material is vendored, not submoduled: third_party/ holds the source
+# artefacts and licenses/ holds their licence texts. Both are tracked deliberately --
+# see licenses/README.md.
 
 # Byte-compiled tools/, from importing checkimage.py as a module.
 __pycache__/
