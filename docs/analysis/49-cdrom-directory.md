@@ -373,8 +373,14 @@ SystemError('D', 0x0C); return -1
 - **The two waits are unbounded.** `99999` bounds the *issuing* of a command, the way
   `A0(A6h)`'s nine does (`48` §4). What bounds the answer is nothing at all — the poll loops
   leave only on an event.
-- **The read's completion is `0x20`, not `0x10`.** Data-ready is opened and enabled by the
-  init and is tested by nothing in the whole subsystem. Neither is `0x40`.
+- **The read's completion is `0x20`** — `CDC-14`'s "a command has finished", which for a
+  driver-transferred read is delivered by the `INT2` of the `Pause` `CDC-12b` issues once
+  the last sector has landed. The seek's is the same spec, from the `SeekL`'s own `INT2`.
+- **`0x10` and `0x40` are opened, enabled, and tested nowhere in the subsystem.** They are
+  the two the file system cannot need: `0x10` is one DMA finishing (`CDI-5`), which happens
+  once per sector and says nothing about the read, and `0x40` is a sector the driver has
+  *not* moved (`CDC-11d`), which only a caller-transferred read produces. Every read here is
+  driver-transferred, mode `0x80`.
 - **A short read cannot be reported.** The success path returns `count`, the argument, not
   `got`, the driver's answer. `got` is loaded into a callee-saved register and only ever
   used as "was the command accepted"; the only caller that could tell the difference is
@@ -542,8 +548,9 @@ Not settled:
 - **Spec `0x100`.** Group 2 found the driver undelivering it before every command and
   producing it nowhere; the file system opens five events and `0x100` is not among them, so
   group 3 does not explain it either. It is now a question with no group left to ask.
-- **Event specs `0x10` and `0x40`** — data-ready and acknowledge — are opened and enabled by
-  the init and tested by nothing in this subsystem. They exist for software, or for nothing.
+- **Event specs `0x10` and `0x40`** are opened and enabled by the init and tested by nothing
+  in this subsystem (§9). Both belong to paths the file system does not take, so "for
+  software" is the reading; nothing here establishes it.
 - **Device flag bit `0x04`**, set only here.
 - **Device entry point `+0x4C`**, which both devices that populate anything decline.
 - What the word below the directory cache, at `0xA00091DC`, belongs to. `A0(A4h)` returns it

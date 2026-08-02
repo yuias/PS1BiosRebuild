@@ -638,8 +638,9 @@ Each is recorded at its site too.
 - **Device flag bit `0x04`**, set by the `"cdrom"` device and by nothing else, and read by
   nothing.
 - **CD-ROM event specs `0x10` and `0x40`.** The file system opens and enables five events
-  and tests only three of them; data-ready and acknowledge exist for software or for
-  nothing (`docs/analysis/49` §14).
+  and tests only three of them. Both unread ones belong to paths it never takes — a single
+  DMA finishing, and a sector the driver has not moved — so "they exist for software" is a
+  reading and not an established fact (`docs/analysis/49` §9, §14).
 - **The word at `0xA00091DC`**, immediately below the CD's directory cache. `A0(A4h)`
   returns it for every name it cannot find, so it is observable, and nothing in the
   subsystem writes it.
