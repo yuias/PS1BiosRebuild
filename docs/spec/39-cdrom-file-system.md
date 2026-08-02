@@ -600,12 +600,21 @@ of five event descriptors on a table we size ourselves (`EVT-*`) would cost a fi
 no observable gain, and the boot path that does it is not ours to reproduce. **This is a
 deviation and it is `CDF-18c`.**
 
-## CDF-17: `A0(96h)` registers the device, and nothing calls `A0(96h)`
+## CDF-17: `A0(96h)` registers the device, and `C0(12h)` calls it
 
-Four instructions: `psxAddDevice(&kCdRomDevice)`. **No thunk anywhere in the reference loads
-function number `0x96`**, so unlike `"tty"` — which `C0(1Bh)` installs — the `"cdrom"`
-device exists only when software asks for it. Ours matches: `A0(96h)` is published, the
-self-test calls it, and `kernelInit` does not.
+Four instructions: `psxAddDevice(&kCdRomDevice)`.
+
+> **Corrected by `docs/spec/40-gets-and-exit.md` `STD-5`.** This requirement used to say
+> that no thunk anywhere in the reference loads function number `0x96`, and that the
+> device therefore exists only when software asks for it. It is wrong twice over:
+> `C0(12h)` calls `A0(96h)` and `A0(97h)` at the end of the file-system init, through
+> kernel thunks at `0x6AA0` and `0x6AB0`. The grep behind the claim covered the **ROM**,
+> and the kernel has to be disassembled from its own slice at its own VMA
+> (`docs/analysis/50` §5). `CON-1` had it right and said so.
+
+So `"cdrom"` is registered by the boot, like `"tty"`, and `A0(96h)` is published for
+software that wants a second one — which `STD-5a` says it will get, because nothing
+deduplicates.
 
 The record:
 
@@ -810,7 +819,7 @@ None of them is in this group's own code, and all three are now in the tree:
 | CDF-15 | `+0x40` sets the current directory and validates nothing. |
 | CDF-16 | The init, the deinit, and two unbalanced critical sections. |
 | CDF-16a | The reference's boot opens the five events twice and keeps the second set. |
-| CDF-17 | `A0(96h)` registers the device, and nothing in the reference calls `A0(96h)`. |
+| CDF-17 | `A0(96h)` registers the device, and `C0(12h)` calls it -- corrected by `STD-5`. |
 | CDF-18a | Every string copy is bounded and the excess is dropped. |
 | CDF-18b | `A0(A4h)` refuses `-1` instead of reading below the cache. |
 | CDF-18c | The events are opened once. |
