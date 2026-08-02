@@ -185,6 +185,19 @@ that are half-recorded.
 
 It is also the flag `PAD-2e` says `psxStopPad` does not clear.
 
+### PAD-4d: `psxInitCard`'s argument is that same flag — `CARD-6` deferred it here
+
+`psxInitCard(pad)` ends by storing its argument into the pad's enable flag
+(`docs/analysis/54` §6). `CARD-6` kept it as a card-side variable and said the pad group
+would supply its condition; **the variable is the pad's**, and `psxInitCard` writes it
+rather than owning it.
+
+So **`psxInitCard(1)` turns on pad polling** with no buffers recorded, which is `PAD-6c`'s
+null pointer reached from the card's init. `psxInitPad` overrides it in both directions,
+because its bracket assigns rather than or-s.
+
+`psxCardPadFlag` is removed; `psxPadEnabled` replaces it.
+
 ## PAD-5: The two outgoing-buffer slots, and the pair nothing reads
 
 The poll takes an optional per-port **outgoing** buffer — the bytes to send while the pad's
@@ -241,6 +254,36 @@ pollPort(port):
 - **`buf[1]` is the device identifier and its low nibble is the transfer length**, where
   `0` means sixteen half-words — a device asks for the longest transfer by asking for none.
 - The port is left deselected.
+
+### PAD-6d: The payload is half-words, and the two halves of one are not the same
+
+`n` counts half-words and each iteration exchanges **two** bytes, decrementing `n` once.
+The first of the two watches the port's interrupt while it waits for the receiver, and
+**fails the whole exchange if the interrupt arrives before a byte does** — the device
+acknowledged where data was expected. The second has no such guard.
+
+Reproduced as written. The asymmetry is not obviously deliberate, but it decides which
+kinds of desynchronisation are caught, which is an observable result.
+
+### PAD-6e: The outgoing stream is one bit per byte
+
+The byte sent during the payload is not the outgoing buffer's byte. It is
+`(out[1 + i] != 0 && out[0] != 0) ? 1 : 0` — `out[0]` gates the whole stream and every
+later byte contributes only whether it is zero (`docs/analysis/54` §7b). **The values in
+the outgoing buffer are never transmitted.**
+
+`PAD-5` calls it a buffer because the reference's helper treats it as one; what travels is
+a sequence of flags.
+
+### PAD-6f: A failed poll pulses the other connector
+
+The failure tail writes `0xFF` into `buf[0]`, then selects the connector this call was
+**not** using — port `0` failing pulses connector 1, and port `1` failing pulses
+connector 0 — waits, and deselects. Reproduced; it is a write to a hardware register and
+therefore observable, whatever it is for.
+
+The connector-select bit the reference also stores to a kernel word on the way in is read
+by nothing anywhere in the image, and is not reproduced.
 
 ### PAD-6b: Eighty-one iterations for the interrupt, and no bound at all on the status
 
@@ -379,16 +422,22 @@ deliberately outside the mask while its pair is inside.
 The bits are reproduced as the single constant `0x07C7` rather than as named buttons: what
 is established is which bits, not what every one of them is called.
 
-## PAD-9: Target-only in one place, and no new shim
+## PAD-9: Target-only in one call
 
 The decisions — the flags, the buffers, the transfer length, the fold, the thresholds — are
 portable and `tests/` builds them. The SIO registers, `I_STAT` and `I_MASK` are not.
 
-**`CARD-9`'s shim already exports every accessor the pad needs**, because it is the same
-port and the same two interrupt registers. They keep their `psxCard…` names: renaming ten
-symbols across three files would be churn, and a comment at the pad's use of them says why
-a card-named accessor is driving a controller. The naming is a debt this specification
-records rather than pays.
+**`CARD-9`'s shim already exports every register accessor the pad needs**, because it is
+the same port and the same two interrupt registers. They keep their `psxCard…` names:
+renaming ten symbols across three files would be churn, and a comment at the pad's use of
+them says why a card-named accessor is driving a controller. The naming is a debt this
+specification records rather than pays.
+
+What is left is one call. **`bzero` is `A0(28h)` and therefore ROM-resident** (`SYS-10`),
+and `psxInitPad` is kernel-resident, so `SYS-11` applies and the call has to cross through
+the A0 vector rather than jumping at the address. That is one function, and it gets its
+own shim — which is also what the reference does, so a program that has replaced `A0(28h)`
+sees its own routine clear the pad buffers.
 
 `psxKernelPrintf` is `PRN-11a`'s tail jump, already available to kernel-resident code.
 
@@ -400,10 +449,12 @@ records rather than pays.
   `psxSetupPad`'s dispatch including `PAD-7a`'s argument, and every branch of the fold —
   both identifiers, the analog synthesis, and the threshold's two sides.
 - **`checkimage.py`** pins `B0(12h)`-`B0(16h)` (`PAD-1`) and keeps `B0(11h)` on the stub.
-- **The self-test** runs `psxInitPad`, `psxStartPad`, waits for frames to pass and then
-  checks that the buffer stopped being zero — either a device answered, or the poll timed
-  out and wrote `0xFF`. Both prove the pad half of the node ran on a CPU, against the
-  emulator's own controller port, which is the port `CARD-7d` already proved is real.
+- **The self-test** (step 19, POST `0xF5`) runs `psxInitPad` and `psxStartPad`, then spins
+  until the buffer stops being zero — either a device answered, or the poll timed out and
+  wrote `0xFF`. Both prove the pad half of the node ran on a CPU, against the emulator's
+  own controller port, which is the port `CARD-7d` already proved is real. The node, the
+  chain registration and the acknowledge are step 15's and already proven; what is new is
+  the poll.
 
 ## Requirements summary
 
@@ -423,16 +474,20 @@ records rather than pays.
 | PAD-4a | The banner call is reproduced; its text is ours. |
 | PAD-4b | The sizes are recorded and never read; the write bound is `2 + 32`. |
 | PAD-4c | The enable flag brackets the whole function. |
+| PAD-4d | `psxInitCard`'s argument is that flag. `CARD-6` deferred it here. |
 | PAD-5 | The outgoing-buffer slots exist; the pair nothing reads does not. |
 | PAD-6 | Both ports are polled every frame, in order. |
 | PAD-6a | The exchange, and what the two result bytes mean. |
 | PAD-6b | 81 iterations for the interrupt; no bound on the status register. |
 | PAD-6c | The outgoing pointer is tested before use. Deviation. |
+| PAD-6d | The payload moves half-words; the first byte of each has an out-of-sync guard. |
+| PAD-6e | The outgoing stream is one bit per byte; its values are never sent. |
+| PAD-6f | A failed poll pulses the other connector. |
 | PAD-7 | `psxSetupPad` is init + start over its own `0x22`-byte buffers. |
 | PAD-7a | The "unknown type" diagnostic prints the second argument. |
 | PAD-7b | The `0xFF` prefill is dead and is not written. |
 | PAD-8 | `psxUpdatePad` folds both pads into one word. |
 | PAD-8a | A null destination returns rather than writing to address `0`. Deviation. |
 | PAD-8b | The `0x23` device's two analog buttons are digitised at `0x11`. |
-| PAD-9 | `CARD-9`'s shim is reused; the naming debt is recorded. |
+| PAD-9 | `CARD-9`'s shim is reused for the registers; `bzero` crosses through the A0 vector. |
 | PAD-10 | What `tests/`, `checkimage` and the self-test each cover. |

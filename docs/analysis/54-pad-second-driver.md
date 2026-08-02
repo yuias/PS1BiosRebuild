@@ -250,7 +250,73 @@ the pad half in front of an acknowledge that is already conditional on the right
 
 That settles the question `53` §5 opened as "the implementation question this group opens".
 
-## 6. What this leaves
+## 6. `InitCard`'s argument is the pad's enable flag
+
+Read while implementing, and it changes who owns what.
+
+`InitCard` at `0x5DA8` ends with `[0x74B8] = pad` — its own argument, stored in the `jr
+$ra` delay slot. `[0x74B8]` is `53` §1a's gate on the handler's pad half and `53` §4's flag
+that `InitPad` clears on entry and sets on exit.
+
+So **the flag that decides whether the pads are polled has three writers**: `InitPad`'s
+bracket, and `InitCard`'s argument. `docs/spec/29`'s `CARD-6` stored that argument as
+`psxCardPadFlag` and said the pad group would supply its condition; this is the condition,
+and the variable is the pad's rather than the card's.
+
+`InitPad`'s two writes go through two one-instruction helpers at `0x4C54` and `0x4C64`
+(set and clear). Neither is published and neither has another caller.
+
+Consequences:
+
+- **`InitCard(1)` turns on pad polling** without `InitPad` having run, so the handler polls
+  into whatever the two buffer slots hold — zero on a fresh machine, which is `54` §2c's
+  null-pointer write one more time, this time from the *card's* init.
+- **`InitPad` overrides it in both directions**, because its bracket assigns rather than
+  or-s.
+
+## 7. The poll, in full
+
+`53` §3 sketched `readPad` and left the payload loop as "the same dance". Read completely
+while implementing, three things it did not record matter:
+
+### 7a. The payload loop moves a half-word per iteration, and the two halves differ
+
+`n` counts half-words, and each iteration exchanges **two** bytes and decrements `n` once.
+The two exchanges are not the same code:
+
+- The **first** waits for the receiver with a guard: while it waits it also watches the
+  port's interrupt, and **if the interrupt arrives before the receiver is ready** it drains
+  the data register and fails the whole exchange. That is an out-of-sync detector — the
+  device acknowledged where a byte was expected.
+- The **second** waits for the receiver with no such guard, and is where `n` is decremented.
+
+Every wait for the port's interrupt in the loop is `53` §3b's bounded one; every wait on
+the status register is unbounded, in both halves.
+
+### 7b. The outgoing "buffer" sends bits, not bytes
+
+The byte written to the data register is not `out[i]`. It is:
+
+```
+send = (out[1 + i] != 0 && out[0] != 0 && out != null) ? 1 : 0
+```
+
+`out[0]` is loaded once before the exchange starts — that is `53` §3a's dereference — and
+its only effect is to enable or disable the whole stream. Each later byte contributes only
+whether it is zero. **So the outgoing buffer is a sequence of flags and the values in it
+are never transmitted**, which is worth knowing before naming it a buffer.
+
+### 7c. A failed poll pulses the *other* connector
+
+The failure tail sets `buf[0] = 0xFF` and then selects the connector this call was **not**
+using — port `0` failing pulses connector 1 and port `1` failing pulses connector 0 —
+waits, and deselects. Then it returns `0xFFFF`, which nothing reads.
+
+It also writes the connector-select bit to `0x74A0` on the way in (`0x4554`). That word is
+written by `readPad` and by four places in the card's protocol machines, and **read
+nowhere in the image**.
+
+## 8. What this leaves
 
 Settled, and the group is ready to specify: both entry points, the type dispatch, the
 button word's layout, the two recognised devices, the analog synthesis, the four-word
@@ -262,6 +328,10 @@ Not settled:
 - **`0x74E0`/`0x74E4`.** Written by one unpublished helper, read by nothing.
 - **The six-byte hole at `0x7592`.** Written by nothing; probably alignment padding
   between two 34-byte buffers.
+- **`0x74A0`.** Written by the poll and by four places in the card's protocol, read
+  nowhere (§7c).
+- **Why the outgoing stream is one bit per byte** (§7b). The mechanism is certain; what a
+  device does with it is not established here.
 - **`0x7594`-`0x7597` and the rest of `B0(15h)`'s state block past `0x75B9`** are not
   touched by either function.
 - Whether a device identifier other than `0x41` and `0x23` was ever intended to reach
