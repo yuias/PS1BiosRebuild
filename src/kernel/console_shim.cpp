@@ -20,9 +20,9 @@ void psxVectorAddDummyTty() {
   // must stay there (SYS-10); this is kernel code, so no direct jump can encode it.
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0x99;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
                      "$14", "$15", "$24", "$25", "$31", "memory");
 }
@@ -33,9 +33,9 @@ void psxVectorAddDummyTty() {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0xB2;
   register int32_t a0 __asm__("$4") = code;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
                      "$15", "$24", "$25", "$31", "memory");
   __builtin_unreachable();
@@ -45,9 +45,9 @@ void psxVectorAddSerialTty() {
   // SIO-12: the same route for A0(98h), which C0(1Bh)'s other selector installs.
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0x98;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
                      "$14", "$15", "$24", "$25", "$31", "memory");
 }
@@ -57,9 +57,9 @@ void psxVectorAddCdRomDevice() {
   // helper of its own in src/kernel/card_shim.cpp.
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0x96;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
                      "$14", "$15", "$24", "$25", "$31", "memory");
 }
@@ -77,9 +77,9 @@ void psxVectorSystemError3A(int32_t code) {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0x3A;
   register int32_t a0 __asm__("$4") = code;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
                      "$15", "$24", "$25", "$31", "memory");
 }

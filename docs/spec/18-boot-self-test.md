@@ -214,11 +214,51 @@ Step 13 puts `0x3F` in `$t1` and jumps to `0x000000A0`, the mirror of `SELF-7`'s
 It carries one vararg, which is all step 13 needs; more would need a second helper,
 because the vector call lays the arguments out itself.
 
+
+## SELF-9: The A-function library, through the A0 vector
+
+Step 21 calls twenty A0 slots across the six library groups — memory, string, conversion,
+heap, sorting and random — and checks each answer.
+
+**It is not about the logic.** Every one of them is host-tested already. It is about the
+three things `tests/` cannot see:
+
+- the slot holds the function the table says it does,
+- the function is ROM-resident and reachable through the vector at all, and
+- the calling convention survives the round trip.
+
+`SELF-8` proved that shape for one A-function; this widens it to the library. Two of the
+calls carry more than that: `InitHeap` gives the heap a region nothing else in the image
+ever gives it, and `qsort` then allocates its scratch from that heap and calls back into
+**kernel-resident** code through a register — which is `SYS-11`'s crossing in the direction
+a `jal` could not take.
+
+`setjmp`/`longjmp` are **not** here and cannot be. They save and restore the *caller's*
+frame, so reaching them through a helper would save the helper's frame and restore a dead
+one. Proving them needs an assembly shim of its own, and `JMP-6` covers their layout out of
+the built image instead.
+
+### SELF-9a: The vector helpers' argument registers are read-write
+
+Every inline-assembly call through a vector declares the registers the dispatcher and the
+callee destroy — `$t0`, `$t1` and `$a0`-`$a3` — as **`"+r"`**, not `"r"`.
+
+Declaring them read-only tells the compiler a value it put in `$a0` for one call is still
+there afterwards, so it may skip reloading it for the next. That is a wrong-argument bug,
+and it only appears when the register allocator happens to reuse one.
+
+**It appeared here.** Step 21's `memchr` was handed a stale `$a0` after `bzero` had
+clobbered it, and answered about the wrong buffer; adding an unrelated statement between
+the two calls made it go away, which is the signature of the fault rather than a fix for
+it. Every vector call in `src/` had the same shape and all of them were corrected —
+`docs/analysis` records no case where it went wrong in shipped behaviour, but nothing had
+been looking.
+
 ## Requirements summary
 
 | ID | Requirement |
 | --- | --- |
-| SELF-1 | Fifteen ordered steps, one POST code each, `0xF1` pass and `0xEE` fail. |
+| SELF-1 | Twenty-one ordered steps, one POST code each, `0xF8` pass and `0xEE` fail. |
 | SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
 | SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
 | SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |
@@ -226,3 +266,5 @@ because the vector call lays the arguments out itself.
 | SELF-6 | Runs last, immediately before the halt. |
 | SELF-7 | Step 8 calls through the B0 vector with `$t1`, not by name. |
 | SELF-8 | Step 13 does the same through the A0 vector. |
+| SELF-9 | Step 21 reaches twenty A0 slots across the six library groups. |
+| SELF-9a | Every vector helper's argument registers are `"+r"`. A stale `$a0` is what found it. |

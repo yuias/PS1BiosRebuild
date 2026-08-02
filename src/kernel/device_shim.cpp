@@ -20,9 +20,9 @@ void psxDeviceFlushCache() {
   // (DEV-8). $t0 and $t1 are the dispatcher's scratch (SYS-4), so they are the inputs.
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0x44;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
                      "$14", "$15", "$24", "$25", "$31", "memory");
 }

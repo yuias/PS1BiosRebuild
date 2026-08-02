@@ -25,9 +25,9 @@ int32_t psxVectorOpen(const char* name, int32_t mode) {
   register const char* a0 __asm__("$4") = name;
   register int32_t a1 __asm__("$5") = mode;
   register int32_t result __asm__("$2");
-  __asm__ volatile("jalr %1"
-                   : "=r"(result)
-                   : "r"(vector), "r"(number), "r"(a0), "r"(a1)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(result), "+r"(vector), "+r"(number), "+r"(a0), "+r"(a1)
+                   : [vector] "r"(vector)
                    : "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15", "$24",
                      "$25", "$31", "memory");
   return result;
@@ -40,9 +40,9 @@ int32_t psxVectorRead(int32_t fd, void* buffer, int32_t length) {
   register void* a1 __asm__("$5") = buffer;
   register int32_t a2 __asm__("$6") = length;
   register int32_t result __asm__("$2");
-  __asm__ volatile("jalr %1"
-                   : "=r"(result)
-                   : "r"(vector), "r"(number), "r"(a0), "r"(a1), "r"(a2)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(result), "+r"(vector), "+r"(number), "+r"(a0), "+r"(a1), "+r"(a2)
+                   : [vector] "r"(vector)
                    : "$3", "$7", "$10", "$11", "$12", "$13", "$14", "$15", "$24", "$25",
                      "$31", "memory");
   return result;
@@ -53,9 +53,9 @@ int32_t psxVectorClose(int32_t fd) {
   register int32_t number __asm__("$9") = 0x36;
   register int32_t a0 __asm__("$4") = fd;
   register int32_t result __asm__("$2");
-  __asm__ volatile("jalr %1"
-                   : "=r"(result)
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(result), "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
   return result;

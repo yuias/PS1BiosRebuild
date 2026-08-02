@@ -83,9 +83,9 @@ void postCode(uint32_t code) {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0x13;
   register uint32_t* a0 __asm__("$4") = psxIoAbortBuf;
-  __asm__ volatile("jalr %1"
-                   : "=r"(v0)
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(v0), "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
   return v0;

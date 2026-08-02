@@ -65,9 +65,14 @@ int32_t callB0(int32_t number, int32_t arg) {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_B0;
   register int32_t function __asm__("$9") = number;
   register int32_t a0 __asm__("$4") = arg;
-  __asm__ volatile("jalr %1"
-                   : "=r"(v0)
-                   : "r"(vector), "r"(function), "r"(a0)
+  // SELF-9a: the argument registers are "+r" and not "r". The dispatcher destroys $t0 and
+  // $t1 (SYS-4) and the callee is free to destroy $a0-$a3, so declaring them read-only
+  // lets the compiler believe a value it put in $a0 for one call is still there for the
+  // next -- which is a wrong-argument bug that only appears when the register allocator
+  // happens to reuse one.
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(v0), "+r"(vector), "+r"(function), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
   return v0;
@@ -85,9 +90,9 @@ int32_t callA0Printf(const char* fmt, int32_t arg) {
   register int32_t function __asm__("$9") = 0x3F;
   register const char* a0 __asm__("$4") = fmt;
   register int32_t a1 __asm__("$5") = arg;
-  __asm__ volatile("jalr %1"
-                   : "=r"(v0)
-                   : "r"(vector), "r"(function), "r"(a0), "r"(a1)
+  __asm__ volatile("jalr %[vector]"                          /* SELF-9a */
+                   : "=r"(v0), "+r"(vector), "+r"(function), "+r"(a0), "+r"(a1)
+                   : [vector] "r"(vector)
                    : "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15", "$24",
                      "$25", "$31", "memory");
   return v0;
@@ -99,9 +104,9 @@ int32_t callA0NoArgs(int32_t number) {
   register int32_t v0 __asm__("$2");
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t function __asm__("$9") = number;
-  __asm__ volatile("jalr %1"
-                   : "=r"(v0)
-                   : "r"(vector), "r"(function)
+  __asm__ volatile("jalr %[vector]"                          /* SELF-9a */
+                   : "=r"(v0), "+r"(vector), "+r"(function)
+                   : [vector] "r"(vector)
                    : "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
                      "$15", "$24", "$25", "$31", "memory");
   return v0;
@@ -115,12 +120,66 @@ int32_t callA0OneArg(int32_t number, uint32_t arg) {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t function __asm__("$9") = number;
   register uint32_t a0 __asm__("$4") = arg;
-  __asm__ volatile("jalr %1"
-                   : "=r"(v0)
-                   : "r"(vector), "r"(function), "r"(a0)
+  __asm__ volatile("jalr %[vector]"                          /* SELF-9a */
+                   : "=r"(v0), "+r"(vector), "+r"(function), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
   return v0;
+}
+
+// SELF-9: the same shape for two, three and four arguments. Between them these reach
+// every A-function the library groups publish that takes no device and no callback.
+int32_t callA0Two(int32_t number, uint32_t arg0, uint32_t arg1) {
+  register int32_t v0 __asm__("$2");
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t function __asm__("$9") = number;
+  register uint32_t a0 __asm__("$4") = arg0;
+  register uint32_t a1 __asm__("$5") = arg1;
+  __asm__ volatile("jalr %[vector]"                          /* SELF-9a */
+                   : "=r"(v0), "+r"(vector), "+r"(function), "+r"(a0), "+r"(a1)
+                   : [vector] "r"(vector)
+                   : "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15", "$24",
+                     "$25", "$31", "memory");
+  return v0;
+}
+
+int32_t callA0Three(int32_t number, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
+  register int32_t v0 __asm__("$2");
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t function __asm__("$9") = number;
+  register uint32_t a0 __asm__("$4") = arg0;
+  register uint32_t a1 __asm__("$5") = arg1;
+  register uint32_t a2 __asm__("$6") = arg2;
+  __asm__ volatile("jalr %[vector]"                          /* SELF-9a */
+                   : "=r"(v0), "+r"(vector), "+r"(function), "+r"(a0), "+r"(a1), "+r"(a2)
+                   : [vector] "r"(vector)
+                   : "$3", "$7", "$10", "$11", "$12", "$13", "$14", "$15", "$24", "$25",
+                     "$31", "memory");
+  return v0;
+}
+
+int32_t callA0Four(int32_t number, uint32_t arg0, uint32_t arg1, uint32_t arg2,
+                   uint32_t arg3) {
+  register int32_t v0 __asm__("$2");
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t function __asm__("$9") = number;
+  register uint32_t a0 __asm__("$4") = arg0;
+  register uint32_t a1 __asm__("$5") = arg1;
+  register uint32_t a2 __asm__("$6") = arg2;
+  register uint32_t a3 __asm__("$7") = arg3;
+  __asm__ volatile("jalr %[vector]"                          /* SELF-9a */
+                   : "=r"(v0), "+r"(vector), "+r"(function), "+r"(a0), "+r"(a1),
+                     "+r"(a2), "+r"(a3)
+                   : [vector] "r"(vector)
+                   : "$3", "$10", "$11", "$12", "$13", "$14", "$15", "$24", "$25", "$31",
+                     "memory");
+  return v0;
+}
+
+// SELF-9: an address as an A0 argument.
+uint32_t asArg(const void* p) {
+  return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p));
 }
 
 // CDF-20a. One sector, because CDF-13 transfers whole sectors however few bytes it then
@@ -136,19 +195,6 @@ constexpr uint8_t kCdStatusUnset = 0xA5;
 // register that nothing can change.
 volatile uint8_t g_cdStatus;
 
-int32_t callA0OneArg(int32_t number, int32_t arg) {
-  register int32_t v0 __asm__("$2");
-  register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
-  register int32_t function __asm__("$9") = number;
-  register int32_t a0 __asm__("$4") = arg;
-  __asm__ volatile("jalr %1"
-                   : "=r"(v0)
-                   : "r"(vector), "r"(function), "r"(a0)
-                   : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
-                     "$24", "$25", "$31", "memory");
-  return v0;
-}
-
 // CDF-20a: a ROM function that is not a published slot. A direct call would emit `jal`,
 // which cannot cross into ROM (SYS-11); the address goes through a register instead, so
 // the compiler emits `jalr` and the crossing is legal. The same shape as
@@ -156,9 +202,9 @@ int32_t callA0OneArg(int32_t number, int32_t arg) {
 int32_t callRomFunction(const void* entry) {
   register int32_t v0 __asm__("$2");
   register uint32_t target __asm__("$25") = reinterpret_cast<uint32_t>(entry);
-  __asm__ volatile("jalr %1"
-                   : "=r"(v0)
-                   : "r"(target)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(v0), "+r"(target)
+                   : [vector] "r"(target)
                    : "$3", "$4", "$5", "$6", "$7", "$8", "$9", "$10", "$11", "$12", "$13",
                      "$14", "$15", "$24", "$31", "memory");
   return v0;
@@ -202,6 +248,21 @@ PsxDevice g_device;
 // PROTO-11's destination. Nothing ever arrives in it -- there is no card -- but the
 // driver stores the address and a step would write through it.
 uint8_t g_cardSector[kPsxCardSectorBytes];
+
+// SELF-9: the A-function library's scratch. File scope for the same reason g_device is,
+// and the heap needs somewhere to live that this step owns outright -- nothing else in
+// the image calls InitHeap, so there is no heap to disturb.
+uint8_t g_libScratch[64];
+uint8_t g_libHeap[512];
+int32_t g_libSort[5];
+
+// SELF-9: qsort's comparison. It is kernel-resident and qsort is in ROM, so the call is
+// through a register and SYS-11 does not apply -- which is itself worth proving.
+int32_t compareInts(const void* a, const void* b) {
+  const int32_t x = *static_cast<const int32_t*>(a);
+  const int32_t y = *static_cast<const int32_t*>(b);
+  return x - y;
+}
 
 // PAD-10: the pad's two buffers, at the bound PAD-4b says nothing enforces. File scope
 // for the same reason g_device is, and volatile because the frame interrupt is what
@@ -791,7 +852,7 @@ void runSelfTest() {
         (void)callA0NoArgs(0x95);
 
         uint32_t polls = 0;
-        while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(const_cast<uint8_t*>(&g_cdStatus))) != 1) {
+        while (callA0OneArg(0x7C, asArg(const_cast<uint8_t*>(&g_cdStatus))) != 1) {
           if (++polls > kDeliveryPollLimit) {
             fail();
           }
@@ -800,7 +861,7 @@ void runSelfTest() {
         // byte and taken the driver back to idle.
         g_cdStatus = kCdStatusUnset;
         polls = 0;
-        while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(const_cast<uint8_t*>(&g_cdStatus))) != 1) {
+        while (callA0OneArg(0x7C, asArg(const_cast<uint8_t*>(&g_cdStatus))) != 1) {
           if (++polls > kDeliveryPollLimit) {
             fail();
           }
@@ -868,7 +929,7 @@ void runSelfTest() {
         // can land on top of the byte it is waiting for and the wait never ends.
         g_cdStatus = kCdStatusUnset;
         uint32_t polls = 0;
-        while (callA0OneArg(0x7C, reinterpret_cast<int32_t>(const_cast<uint8_t*>(&g_cdStatus))) != 1) {
+        while (callA0OneArg(0x7C, asArg(const_cast<uint8_t*>(&g_cdStatus))) != 1) {
           if (++polls > kDeliveryPollLimit) {
             fail();
           }
@@ -1003,6 +1064,100 @@ void runSelfTest() {
         }
       }
       postCode(PSX_POST_SELFTEST_GPU);
+
+      // 21. SELF-9: the A-function library, reached the way software reaches it.
+      //
+      // Every one of these is host-tested already, so this step is not about the logic.
+      // It is about the three things tests/ cannot see: that the slot holds the function,
+      // that the function is ROM-resident and reachable through the vector, and that the
+      // calling convention survives the round trip. SELF-8 proved the shape for one
+      // A-function; this widens it to the six library groups.
+      {
+        // MEM-1. memset, then memcmp against what memcpy put there.
+        callA0Three(0x2B, asArg(g_libScratch), 'A', 8);
+        if (g_libScratch[0] != 'A' || g_libScratch[7] != 'A') {
+          fail();
+        }
+        callA0Three(0x2A, asArg(g_libScratch + 8), asArg(g_libScratch), 8);
+        if (callA0Three(0x2D, asArg(g_libScratch), asArg(g_libScratch + 8), 8) != 0) {
+          fail();
+        }
+        // MEM-1: bzero, and memchr over what is left.
+        callA0Two(0x28, asArg(g_libScratch), 4);
+        if (g_libScratch[0] != 0 || g_libScratch[4] != 'A') {
+          fail();
+        }
+        if (callA0Three(0x2E, asArg(g_libScratch), 'A', 8) !=
+            static_cast<int32_t>(asArg(g_libScratch + 4))) {
+          fail();
+        }
+
+        // STR-1. strcpy, strcat, strlen, strcmp, strchr.
+        callA0Two(0x19, asArg(g_libScratch), asArg("abc"));
+        callA0Two(0x15, asArg(g_libScratch), asArg("de"));
+        if (callA0OneArg(0x1B, asArg(g_libScratch)) != 5) {
+          fail();
+        }
+        if (callA0Two(0x17, asArg(g_libScratch), asArg("abcde")) != 0) {
+          fail();
+        }
+        if (callA0Two(0x1E, asArg(g_libScratch), 'c') !=
+            static_cast<int32_t>(asArg(g_libScratch + 2))) {
+          fail();
+        }
+
+        // CVT-1. atoi, strtol with a base, abs, and the two case conversions.
+        if (callA0OneArg(0x10, asArg("123")) != 123) {
+          fail();
+        }
+        if (callA0Three(0x0D, asArg("ff"), 0, 16) != 255) {
+          fail();
+        }
+        if (callA0OneArg(0x0E, static_cast<uint32_t>(-5)) != 5) {
+          fail();
+        }
+        if (callA0OneArg(0x25, 'a') != 'A' || callA0OneArg(0x26, 'Z') != 'z') {
+          fail();
+        }
+
+        // HEAP-1. Nothing else in the image calls InitHeap, so this region is the whole
+        // heap and qsort's scratch allocation below depends on it.
+        callA0Two(0x39, asArg(g_libHeap), sizeof(g_libHeap));
+        const int32_t block = callA0OneArg(0x33, 16);
+        if (block == 0) {
+          fail();
+        }
+        callA0OneArg(0x34, static_cast<uint32_t>(block));
+        const int32_t zeroed = callA0Two(0x37, 4, 4);
+        if (zeroed == 0 || *reinterpret_cast<const uint32_t*>(zeroed) != 0) {
+          fail();
+        }
+        callA0OneArg(0x34, static_cast<uint32_t>(zeroed));
+
+        // RAND-1. The same seed twice has to give the same first value.
+        callA0OneArg(0x30, 1);
+        const int32_t first = callA0NoArgs(0x2F);
+        callA0OneArg(0x30, 1);
+        if (callA0NoArgs(0x2F) != first) {
+          fail();
+        }
+
+        // SORT-1. qsort allocates its scratch from the heap InitHeap just built, and
+        // calls back into kernel-resident code through a register.
+        g_libSort[0] = 4;
+        g_libSort[1] = 1;
+        g_libSort[2] = 3;
+        g_libSort[3] = 0;
+        g_libSort[4] = 2;
+        callA0Four(0x31, asArg(g_libSort), 5, sizeof(g_libSort[0]),
+                   asArg(reinterpret_cast<const void*>(&compareInts)));
+        for (int32_t i = 0; i < 5; ++i) {
+          if (g_libSort[i] != i) {
+            fail();
+          }
+        }
+      }
+      postCode(PSX_POST_SELFTEST_LIBRARY);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

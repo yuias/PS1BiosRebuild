@@ -22,9 +22,9 @@ void psxVectorBzero(void* dst, int32_t n) {
   register int32_t a1 __asm__("$5") = n;
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0x28;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0), "r"(a1)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0), "+r"(a1)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
 }

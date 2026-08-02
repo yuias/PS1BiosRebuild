@@ -32,9 +32,9 @@ int32_t psxRomCdAsyncSeek(const uint8_t* msf) {
   register int32_t number __asm__("$9") = 0x78;
   register const uint8_t* a0 __asm__("$4") = msf;
   register int32_t result __asm__("$2");
-  __asm__ volatile("jalr %1"
-                   : "=r"(result)
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(result), "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
   return result;
@@ -47,9 +47,9 @@ int32_t psxRomCdAsyncRead(int32_t count, void* dest, int32_t mode) {
   register void* a1 __asm__("$5") = dest;
   register int32_t a2 __asm__("$6") = mode;
   register int32_t result __asm__("$2");
-  __asm__ volatile("jalr %1"
-                   : "=r"(result)
-                   : "r"(vector), "r"(number), "r"(a0), "r"(a1), "r"(a2)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(result), "+r"(vector), "+r"(number), "+r"(a0), "+r"(a1), "+r"(a2)
+                   : [vector] "r"(vector)
                    : "$3", "$7", "$10", "$11", "$12", "$13", "$14", "$15", "$24", "$25",
                      "$31", "memory");
   return result;
@@ -60,9 +60,9 @@ int32_t psxRomCdAsyncGetStatus(uint8_t* status) {
   register int32_t number __asm__("$9") = 0x7C;
   register uint8_t* a0 __asm__("$4") = status;
   register int32_t result __asm__("$2");
-  __asm__ volatile("jalr %1"
-                   : "=r"(result)
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(result), "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
   return result;
@@ -72,9 +72,9 @@ int32_t psxRomCdInitDriver() {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0x95;
   register int32_t result __asm__("$2");
-  __asm__ volatile("jalr %1"
-                   : "=r"(result)
-                   : "r"(vector), "r"(number)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(result), "+r"(vector), "+r"(number)
+                   : [vector] "r"(vector)
                    : "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
                      "$15", "$24", "$25", "$31", "memory");
   return result;
@@ -85,9 +85,9 @@ int32_t psxRomCdInitDriver() {
 void psxRomCdFsEnqueueIntr() {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0xA2;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
                      "$14", "$15", "$24", "$25", "$31", "memory");
 }
@@ -95,9 +95,9 @@ void psxRomCdFsEnqueueIntr() {
 void psxRomCdFsDequeueIntr() {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
   register int32_t number __asm__("$9") = 0xA3;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
                      "$14", "$15", "$24", "$25", "$31", "memory");
 }
@@ -114,9 +114,9 @@ int32_t psxRomCdFsOpenEvent(int32_t class_, int32_t spec) {
   register int32_t a2 __asm__("$6") = 0x2000;
   register int32_t a3 __asm__("$7") = 0;
   register int32_t result __asm__("$2");
-  __asm__ volatile("jalr %1"
-                   : "=r"(result)
-                   : "r"(vector), "r"(number), "r"(a0), "r"(a1), "r"(a2), "r"(a3)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(result), "+r"(vector), "+r"(number), "+r"(a0), "+r"(a1), "+r"(a2), "+r"(a3)
+                   : [vector] "r"(vector)
                    : "$3", "$10", "$11", "$12", "$13", "$14", "$15", "$24", "$25", "$31",
                      "memory");
   return result;
@@ -126,9 +126,9 @@ void psxRomCdFsEnableEvent(int32_t handle) {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_B0;
   register int32_t number __asm__("$9") = 0x0C;
   register int32_t a0 __asm__("$4") = handle;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
                      "$15", "$24", "$25", "$31", "memory");
 }
@@ -137,9 +137,9 @@ void psxRomCdFsCloseEvent(int32_t handle) {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_B0;
   register int32_t number __asm__("$9") = 0x09;
   register int32_t a0 __asm__("$4") = handle;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
                      "$15", "$24", "$25", "$31", "memory");
 }
@@ -149,9 +149,9 @@ int32_t psxRomCdFsTestEvent(int32_t handle) {
   register int32_t number __asm__("$9") = 0x0B;
   register int32_t a0 __asm__("$4") = handle;
   register int32_t result __asm__("$2");
-  __asm__ volatile("jalr %1"
-                   : "=r"(result)
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(result), "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
   return result;
@@ -167,9 +167,9 @@ void psxRomCdFsSystemError(int32_t letter, int32_t code) {
   register int32_t number __asm__("$9") = 0xA1;
   register int32_t a0 __asm__("$4") = letter;
   register int32_t a1 __asm__("$5") = code;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0), "r"(a1)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0), "+r"(a1)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
 }

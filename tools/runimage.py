@@ -72,7 +72,8 @@ EXPECTED = [
     (0xF4, "exit closed everything and put the console back"),
     (0xF5, "the controller pad polled both ports from the frame interrupt"),
     (0xF6, "the GPU answered a reset, a status read and a sync on a CPU"),
-    (0xF7, "self-test passed"),
+    (0xF7, "the string, memory, conversion, heap, sort and random libraries ran on a CPU"),
+    (0xF8, "self-test passed"),
     (0xFF, "deliberate halt"),
 ]
 

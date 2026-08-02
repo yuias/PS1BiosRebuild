@@ -24,9 +24,9 @@ void psxRomAddDevice(const PsxDevice* device) {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_B0;
   register int32_t number __asm__("$9") = 0x47;
   register const PsxDevice* a0 __asm__("$4") = device;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
                      "$15", "$24", "$25", "$31", "memory");
 }
@@ -51,9 +51,9 @@ void psxRomPutchar(int32_t c) {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_B0;
   register int32_t number __asm__("$9") = 0x3D;
   register int32_t a0 __asm__("$4") = c;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
                      "$15", "$24", "$25", "$31", "memory");
 }

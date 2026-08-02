@@ -80,9 +80,9 @@ void psxRomCdevInput(PsxConsoleRing* ring, int32_t c) {
   register int32_t number __asm__("$9") = 0x15;
   register PsxConsoleRing* a0 __asm__("$4") = ring;
   register int32_t a1 __asm__("$5") = c;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0), "r"(a1)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0), "+r"(a1)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
 }
@@ -90,9 +90,9 @@ void psxRomCdevInput(PsxConsoleRing* ring, int32_t c) {
 void psxRomCdevScan() {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_C0;
   register int32_t number __asm__("$9") = 0x16;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
                      "$14", "$15", "$24", "$25", "$31", "memory");
 }
@@ -102,9 +102,9 @@ int32_t psxRomCircGetc(PsxConsoleRing* ring) {
   register int32_t number __asm__("$9") = 0x17;
   register PsxConsoleRing* a0 __asm__("$4") = ring;
   register int32_t result __asm__("$2");
-  __asm__ volatile("jalr %1"
-                   : "=r"(result)
-                   : "r"(vector), "r"(number), "r"(a0)
+  __asm__ volatile("jalr %[vector]"
+                   : "=r"(result), "+r"(vector), "+r"(number), "+r"(a0)
+                   : [vector] "r"(vector)
                    : "$3", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
   return result;
@@ -115,9 +115,9 @@ void psxRomIoAbort(const char* a, const char* b) {
   register int32_t number __asm__("$9") = 0x19;
   register const char* a0 __asm__("$4") = a;
   register const char* a1 __asm__("$5") = b;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0), "r"(a1)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0), "+r"(a1)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
 }

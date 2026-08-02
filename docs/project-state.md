@@ -6,13 +6,12 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** between groups, and **every real function in every
-> table is now implemented** — the Shift-JIS font was the last (§5 item 7). What is left in
-> the three tables is `docs/analysis/51`'s reserved stubs and the two deferred by choice. The **GPU**
+> **Where the work is right now:** between groups. **Every real function in every table is
+> implemented**, and §5's list is down to what was deferred by choice. The self-test now
+> runs twenty-one steps and reaches POST `0xF8`. The **GPU**
 > landed before it, which was the last of §5 item 4 — the SPU and the DMA turned out to have no surface to implement. The tree
 > is clean and all four verification layers pass: `cmake --build build`, `ctest --test-dir
-> build-tests` (29/29) and `tools/runimage.py build/bios.bin`, which reaches POST `0xF7`
-> through twenty self-test steps. The tree is clean and all four verification layers pass —
+> build-tests` (29/29) and `tools/runimage.py build/bios.bin`. The tree is clean and all four verification layers pass —
 > `cmake --build build`, `ctest --test-dir build-tests` (25/25) and `tools/runimage.py
 > build/bios.bin`, which now reaches POST `0xF6` through nineteen self-test steps.
 
@@ -209,9 +208,6 @@ is the front door for running. This is the working document.
 - **The SPU, and it never will be.** The image has no SPU surface at all: no address in
   `0x1F801C00`-`0x1F801E80` appears anywhere in it (`docs/analysis/55` §1). There is
   nothing to implement, so this is a fact rather than a gap.
-- **Most A-functions are still unexecuted.** `printf` now runs on a CPU (`SELF-8`), but
-  the string, memory and conversion library, the heap and sorting have never been called
-  there — only host-tested.
 
 ---
 
@@ -250,6 +246,7 @@ implementation and tests.
 | `CDF-17`, `STD-5` | **A grep is only as wide as the disassembly under it.** `CDF-17` claimed no thunk anywhere calls `A0(96h)`, from a grep over `tools/romdis.py assets/…` — the **ROM**. The thunk is in the relocated kernel, which has to be disassembled from its own slice at its own VMA, and `C0(12h)` has called `A0(96h)` and `A0(97h)` all along. `CON-1` had said so years of commits earlier. Same family as `DEV-2a` and `PROTO-8`: when writing "nothing calls this", name the disassembly the claim covers. |
 | `CARD-7d`, `CARD-8` | **Adjacency is not ownership, and two half-answers in one document do not check each other.** `docs/analysis/33` recorded `0x74C0` twice — as `_new_card`'s flag, and, four paragraphs later, as "the pad driver's, because a dozen writers sit in the pad's address range". Same word; the second note argued from layout and won, so `CARD-7d` left the port reset's clear out. The dozen writers are the card's own protocol machines. When two notes name one address, reconcile them before either becomes a requirement (`docs/analysis/54` §4). |
 | `ABORT-3` | **A `jr $ra` is not evidence that a function returns.** `ioabort`'s was believed for three groups running, and the call before it turned out to be a `longjmp`. Read what a function calls, not only how it ends — the same failure as `DEV-2a`, one level down. |
+| `SELF-9a` | **An inline-assembly call must declare every register the callee destroys as an output.** Fourteen vector helpers across `src/` passed `$a0`-`$a3` as `"r"` inputs, so the compiler could reuse a register the call had clobbered. It went unnoticed for the whole project because it only bites when the allocator happens to reuse one, and the symptom moves when unrelated code is added nearby. |
 | `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8`, `DLV-7`, `RCNT-10` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
 
 ### Layout
@@ -656,7 +653,7 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, `exit`, both controller ports polled from the frame interrupt, and a GPU reset, status read and sync | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
+| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, `exit`, both controller ports polled from the frame interrupt, and a GPU reset, status read and sync, and twenty A0 library slots | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
 
 ### Known gaps
 
@@ -825,11 +822,21 @@ Four layers, none of which is complete:
    that expands each bucket forward produces a table that is shifted rather than obviously
    broken, and `tools/makefont.py` and `tests/` both check the map is dense to catch it.
 
-8. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
-   calls `printf` through the A0 vector, so the shape exists and the first A-function has
-   run on a CPU. Every other one — the string, memory and conversion library, the heap,
-   sorting — still has not: the host tests cover their logic but not their ROM residency,
-   their calling convention or their table wiring.
+8. ~~**Exercise the rest of the A-functions from the self-test.**~~ Landed as step 21
+   (`SELF-9`): twenty A0 slots across memory, string, conversion, heap, sorting and
+   random, all through the vector. `InitHeap` gives the heap the only region anything ever
+   gives it, and `qsort` then allocates from it and calls back into kernel-resident code
+   through a register.
+
+   **It found a latent bug in every vector call in the tree** (`SELF-9a`). The helpers
+   declared the argument registers `"r"` rather than `"+r"`, so the compiler could believe
+   a value it left in `$a0` survived a call that destroys it. Step 21's `memchr` read the
+   wrong buffer because of it, and an unrelated statement inserted between two calls made
+   the symptom vanish — which is how it was identified rather than papered over. All of
+   them are corrected.
+
+   `setjmp`/`longjmp` cannot join this step: they save the *caller's* frame, so a helper
+   would save the helper's. `JMP-6` covers their layout from the built image instead.
 
 ### Deferred by choice
 

@@ -92,9 +92,9 @@ void psxRomSysEnqIntRP(int32_t chain, PsxExcNode* node) {
   register int32_t number __asm__("$9") = 0x02;
   register int32_t a0 __asm__("$4") = chain;
   register PsxExcNode* a1 __asm__("$5") = node;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0), "r"(a1)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0), "+r"(a1)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
 }
@@ -104,9 +104,9 @@ void psxRomSysDeqIntRP(int32_t chain, PsxExcNode* node) {
   register int32_t number __asm__("$9") = 0x03;
   register int32_t a0 __asm__("$4") = chain;
   register PsxExcNode* a1 __asm__("$5") = node;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number), "r"(a0), "r"(a1)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number), "+r"(a0), "+r"(a1)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$6", "$7", "$10", "$11", "$12", "$13", "$14", "$15",
                      "$24", "$25", "$31", "memory");
 }
@@ -127,9 +127,9 @@ void psxRomExitCriticalSection() {
 void psxRomReturnFromException() {
   register uint32_t vector __asm__("$8") = PSX_VECTOR_B0;
   register int32_t number __asm__("$9") = 0x17;
-  __asm__ volatile("jalr %0"
-                   :
-                   : "r"(vector), "r"(number)
+  __asm__ volatile("jalr %[vector]"
+                   : "+r"(vector), "+r"(number)
+                   : [vector] "r"(vector)
                    : "$2", "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13",
                      "$14", "$15", "$24", "$25", "$31", "memory");
 }
