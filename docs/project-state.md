@@ -631,11 +631,20 @@ Four layers, none of which is complete:
    and the `A0(00h)`-`A0(09h)` aliases hold the shared stub in ROM -- `SYS-7`'s adjuster
    is all there is to them.
 
-3. **The controller pad**, `B0(12h)`-`B0(16h)`. The last real driver with a BIOS surface,
-   and it runs on the port the memory card already drives (`CARD-*`), so the emulator can
-   execute it — unlike anything below. `B0(00h)`/`B0(01h)` (kernel `malloc`/`free`) and
-   `B0(51h)`/`B0(53h)` (Shift-JIS font address helpers) are the only other real functions
-   left in that table; the other thirteen gaps are `docs/analysis/51`'s reserved stubs.
+3. **The controller pad**, `B0(12h)`-`B0(16h)`. **Surveyed**
+   (`docs/analysis/52-pad-survey.md`), not read. The last real driver with a BIOS surface,
+   and it turns out to be the memory card's sibling: the same port (`0x1F801040`), the same
+   chain (`2`), and the same `ChangeClearRCnt(3, 0)` trick to take VBLANK's acknowledge.
+   `52` §5 has the reading order and §4 the one deviation the group has to decide first —
+   `InitPad` prints a banner, and `docs/clean-room-policy.md` says the text cannot be ours
+   to copy.
+
+   The question it opens: **two drivers, one port, one chain, one frame interrupt**, and
+   nothing seen so far arbitrates between them.
+
+   `B0(00h)`/`B0(01h)` (kernel `malloc`/`free`) and `B0(51h)`/`B0(53h)` (Shift-JIS font
+   address helpers) are the only other real functions left in that table; the other
+   thirteen gaps are `docs/analysis/51`'s reserved stubs.
 
 4. **Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU. What is
    missing is the hardware setup that makes an event arrive at all, and **the BIOS has
