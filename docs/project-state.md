@@ -8,9 +8,12 @@ is the front door for running. This is the working document.
 
 > **Where the work is right now:** between groups, with nothing half-done.
 >
-> **Every real function in every table is implemented.** What is left in the three tables
-> is `docs/analysis/51`'s reserved stubs, which are correct as stubs, and the two functions
-> §5 defers by choice. The tree is clean and all four verification layers pass:
+> **Every real function in every table is implemented — except four that the table survey
+> missed** (`docs/analysis/61` §8): `A0(9Ch)` SetConf, `A0(9Dh)` GetConf, `A0(9Fh)` SetMem
+> and `A0(A0h)` warm boot, all part of §5.1's boot-tail group. Beyond those, what is left
+> in the three tables is `docs/analysis/51`'s reserved stubs, which are correct as stubs,
+> and the two functions §5 defers by choice. The tree is clean and all four verification
+> layers pass:
 > `cmake --build build`, `ctest --test-dir build-tests` (29/29) and
 > `tools/runimage.py build/bios.bin`, whose self-test runs twenty-one steps to POST `0xF8`.
 >
@@ -204,11 +207,10 @@ is the front door for running. This is the working document.
 ### Not working
 
 - **The boot tail — the image boots nothing.** `kernelInit` ends in
-  `halt(PSX_POST_HALTED)` where the reference's boot path (`0xBFC06784`, "never
-  returns") goes on to run software: the calls `docs/analysis/04` left
-  uncharacterised, and whatever writes the boot file's name at `0xA000B8B0`
-  (`docs/analysis/58` §7). The CD-ROM file system, the loader and `A0(51h)` all
-  exist, so this is one group of reading and wiring, not a subsystem. §5.1.
+  `halt(PSX_POST_HALTED)` where the reference goes on to read `SYSTEM.CNF` and run
+  the boot file. The whole sequence is now read — `docs/analysis/61-boot-tail.md` —
+  and every prerequisite exists, so what is missing is a spec and one group of
+  wiring, plus the four A0 slots `61` §8 found unimplemented. §5.1.
 - **Drivers for the remaining non-timer sources.** `C0(0Ch)` reports every `I_STAT` bit as
   an event, and three of them now have a driver behind them: the controller port (bit 7),
   which the memory card's transport and the pad's poll both claim; the CD-ROM (bit 2),
@@ -446,9 +448,11 @@ Do not "fix" these; the tests assert them.
   comparison. Its `free` sets one bit and defers every other piece of work -- no merging,
   no rover update, no validation -- and its block tags use bit 0 to mean **free**, the
   opposite of the obvious reading and of `A0(33h)`'s heap.
-- **`C0(08h)` is never called by anything in the image**, so the kernel heap is never
-  initialised and `B0(00h)` refuses forever. Two heaps in one machine, and the kernel uses
-  neither its own nor the other for anything.
+- ~~`C0(08h)` is never called by anything in the image~~ — **wrong, and corrected**
+  (`docs/analysis/61` §10): the ROM boot calls it through a thunk on every boot, twice
+  when a `SYSTEM.CNF` exists, and carves the exception chain, event and TCB tables from
+  the heap with `B0(00h)`. The original grep looked for direct `jal`s and missed calls
+  through the published vectors.
 - **`gets` bounds its line at 125 characters and beeps rather than overflowing** -- the one
   place in the image where a bound is both present and reported. It also **cannot end**:
   `getchar` has no way to report end of input, so only `0x0A` or `0x0D` leaves the loop and
@@ -755,20 +759,20 @@ Nothing here is half-done. Any of them can be started cold.
 
 `kernelInit` ends in `halt(PSX_POST_HALTED)`. The reference's boot path entry
 (`0xBFC06784`, `docs/analysis/04`) never returns because it goes on to run software.
-Every prerequisite has landed — the CD-ROM file system, the program loader, `A0(51h)` —
-so the gap is one ordinary group, and its analysis is already written down as two open
-debts:
+Every prerequisite has landed — the CD-ROM file system, the program loader, `A0(51h)`.
 
-- **`docs/analysis/04` §"What is still unknown"**: `0xBFC0D9A0`, `0xBFC04610`,
-  `0xBFC04678`, `0xBFC0472C` and `0xBFC02B50` — the uncharacterised calls in the ordered
-  init — plus the warm-reset path at `0xBFC06CD4`.
-- **`docs/analysis/58` §7**: who writes `[0xA000B8B0]`, the boot file's name that
-  `A0(51h)` and the boot both read.
-
-Read those, then specify and implement what the reference does between kernel init and
-the boot file running — establish the disc's boot configuration handling from the ROM,
-not from folklore. The shell is out of scope: `docs/clean-room-policy.md` rule 3 forbids
-its artwork, and a disc boot does not pass through it.
+**The analysis is done: `docs/analysis/61-boot-tail.md`.** It closed `04`'s
+uncharacterised calls, `58` §7's `[0xA000B8B0]` writer and `57` §4's heap-sizing
+question, corrected `59`'s "the kernel heap is never initialised" (it is, by ROM, on
+every boot), and found four real A0 functions the survey missed — `A0(9Ch)` SetConf,
+`A0(9Dh)` GetConf, `A0(9Fh)` SetMem, `A0(A0h)` warm boot — all of them this group's
+furniture. What remains is the spec and the implementation: the staged-abort protocol
+over the ioabort buffer, `SYSTEM.CNF` (open, read, the hex-only first-match parser, the
+defaults `TCB=4 EVENT=0x10 STACK=0x801FFF00`), the kernel-table setup from the kernel
+heap, zeroing user RAM, `Load`, the stack patch and `Exec` — plus the four A0 slots.
+The shell is out of scope: `docs/clean-room-policy.md` rule 3 forbids the 416 KiB blob
+at `0xBFC18000`, and the reference calls it as a subroutine the boot survives without —
+skipping POST 7's call is the deviation to specify.
 
 **Acceptance:** `tools/makeiso.py` builds a disc carrying a small PS-EXE, and
 `tools/runimage.py` shows that program running on the image — the first time the project
@@ -871,10 +875,12 @@ Each is recorded at its site too.
 - **`0xBFC00778`**, called only from the GPU display init that nothing reaches
   (`docs/analysis/56` §8), and unread.
 - **`0xBFC0DD00`'s second copy of the `GP0`/`GP1` pointer pair.** Read by nothing found.
-- **Who sizes the kernel heap** `B0(00h)` carves from, and what `[0x7464]` is
-  (`docs/analysis/57` §4).
-- **`B0(3Dh)`**, whose ROM thunk sits with `open`, `close` and `read` and which none of the
-  loader's four functions calls (`docs/analysis/57` §7).
+- ~~**Who sizes the kernel heap** `B0(00h)` carves from, and what `[0x7464]` is.~~
+  Closed twice over: the ROM boot sizes it — `C0(08h)(0xA000E000, 0x2000)` on every
+  boot (`docs/analysis/61` §7) — and `[0x7464]` is the heap's total size
+  (`docs/analysis/59`).
+- ~~**`B0(3Dh)`**, whose ROM thunk sits with `open`, `close` and `read`.~~ Closed: it is
+  ROM `printf`'s character sink (`docs/analysis/61` §10).
 - **The pad's second per-port table** (`0x74E0`/`0x74E4`) and the word at `0x74A0`. Both
   written, neither read (`docs/analysis/54` §3, §7c).
 - **Why the pad's outgoing stream is one bit per byte** (`docs/analysis/54` §7b). The
@@ -909,8 +915,9 @@ Each is recorded at its site too.
   itself is untouched by any of that. (One entry, not the two this list carried.)
 - `ctype` flag bit `0x80`. `putchar` tests it and no table entry sets it, so it is inert
   wherever it is read.
-- `0xBFC02CC0` and `0xBFC03494`, taken to be `memchr` and `strlen` from `printf`'s use of
-  them; neither was disassembled.
+- `0xBFC02CC0`, taken to be `memchr` from `printf`'s use of it; not disassembled.
+  (`0xBFC03494` is closed: it is `A0(1Bh)` `strlen` by the dumped table,
+  `docs/analysis/61`.)
 - Whether `open`'s `mode` bits mean anything beyond "non-zero marks the block in use".
 - `0x6AE0`, `0x6AF0` and `0x2FC8` — the diagnostic path the full-table message and
   `lseek`'s bad-`whence` message both use. Needed before `FD-5a` can be closed.

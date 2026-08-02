@@ -156,12 +156,15 @@ means no interrupt can be latched between the two writes and survive.
 
 ## What is still unknown
 
-- `0xBFC0D9A0`, `0xBFC04610`, `0xBFC04678`, `0xBFC0472C` and `0xBFC02B50` are
-  called by the sequence but not yet characterised. `0xBFC02B50` takes a
-  destination, a ROM pointer and a length of `0xC`, so it is a copy of a 12-byte
-  configuration block.
+- ~~`0xBFC0D9A0`, `0xBFC04610`, `0xBFC04678`, `0xBFC0472C` and `0xBFC02B50` are
+  called by the sequence but not yet characterised.~~ Closed by
+  `docs/analysis/61-boot-tail.md` §2: a `B0(18h)` thunk, the exception chain /
+  event / TCB table allocators, and `A0(2Ah)` `memcpy` of the default boot
+  configuration.
 - `C0(00h)`, `C0(01h)`, `C0(08h)` and `C0(12h)` are invoked here with concrete
   arguments but their semantics are not established. `C0(08h)(0xA000E000, 0x2000)`
-  looks like heap initialisation given the address/size shape.
-- The relocator's second caller, `0xBFC06CD4`, is presumably a warm-reset path
-  that re-relocates the kernel. Not traced.
+  looks like heap initialisation given the address/size shape. (`C0(08h)` and
+  `C0(12h)` have since been read: `docs/analysis/59` and `docs/analysis/50`.)
+- ~~The relocator's second caller, `0xBFC06CD4`, is presumably a warm-reset path
+  that re-relocates the kernel. Not traced.~~ Closed by `61` §8: it is inside
+  `A0(A0h)`, the published warm-boot entry at `0xBFC06CA4`.

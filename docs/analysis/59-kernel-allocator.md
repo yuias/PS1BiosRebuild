@@ -224,14 +224,11 @@ failure values, the carve helper and the fact that its larger candidate is dead.
 
 Not settled:
 
-- **Nothing in the image calls any of the three.** No `jal` in the ROM or the relocated
-  kernel targets `0x113C`, `0x1174` or `0x1408`, so all three exist for software reaching
-  them through the vectors — and **the kernel's own allocator is never used by the
-  kernel**. The claim covers `tools/romdis.py` over the whole ROM at `0xBFC00000` and over
-  the kernel slice at its own VMA (`CDF-17`'s rule).
-
-  So `C0(08h)` is never called either, which means that on an unmodified machine
-  `[0x7460]` and `[0x7468]` are both zero, `B0(00h)`'s first call sees `0 >= 0`, and the
-  allocator answers `0` forever. **It is inert unless software initialises it**, which is
-  the opposite of `A0(33h)`'s heap — that one the boot sets up.
+- ~~**Nothing in the image calls any of the three.**~~ **Wrong, and the paragraph under
+  it fell with it** (`docs/analysis/61-boot-tail.md` §10). The `jal` grep was true and
+  beside the point: the ROM boot calls `C0(08h)` through the `0xBFC0DB40` thunk at three
+  sites and `B0(00h)` through `0xBFC0DAE0` from all three of its table allocators — the
+  exception chain, event and TCB tables are carved from this heap **on every boot**
+  (`61` §7). A grep for direct calls misses calls made through the published vectors:
+  the thunks load a slot number, not an address. `CDF-17`'s lesson, one layer up.
 - **`0x1000` and `0x1018`**, immediately before the carve helper and unpublished.

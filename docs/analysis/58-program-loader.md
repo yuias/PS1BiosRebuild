@@ -263,8 +263,14 @@ return anything to anyone.
 
 Not settled:
 
-- **`B0(3Dh)`**, whose thunk sits with the loader's three and which none of them calls.
-- **Who writes `[0xA000B8B0]`**, the boot file's name. `A0(51h)` and the boot both read it.
-- **The fourth `A0(42h)` caller and the `Exec` wrapper at `0xBFC0D5E8`**, which does
-  something at `0xBFC0D950`/`0xBFC0D960` first.
+- ~~**`B0(3Dh)`**, whose thunk sits with the loader's three and which none of them
+  calls.~~ Closed by `docs/analysis/61-boot-tail.md` §10: it is ROM `printf`'s
+  character sink.
+- ~~**Who writes `[0xA000B8B0]`**, the boot file's name.~~ Closed by `61` §3: the
+  `SYSTEM.CNF` parser's `BOOT` line, or the two default paths that `strcpy`
+  `"cdrom:PSX.EXE;1"` over it.
+- ~~**The fourth `A0(42h)` caller and the `Exec` wrapper at `0xBFC0D5E8`**~~ Closed by
+  `61` §3 and §9: the caller is the boot tail, and the wrapper is `0xBFC0D570` — the
+  `0xBFC0D950`/`0xBFC0D960` work is `SystemError('D', 0x38B)` arms around a CD handshake
+  that no unmodified boot takes, then `EnterCriticalSection` before `Exec`.
 - Whether `mode = 1` means anything to any device. Still nothing tests bit `0x01`.

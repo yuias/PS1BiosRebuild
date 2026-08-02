@@ -213,11 +213,21 @@ Settled: what the seven remaining real functions are, the PS-EXE header's whole 
 that the kernel has a second allocator, and that the font's result is an address into
 artwork.
 
+**Correction (`docs/analysis/61-boot-tail.md` §8): the seven were eleven.** `A0(9Ch)`
+SetConf, `A0(9Dh)` GetConf, `A0(9Fh)` SetMem and `A0(A0h)` warm boot are real functions
+this survey never visited — they are absent from `51`'s self-calling list and from every
+implemented group.
+
 Not settled:
 
-- **`A0(51h)` past its filename split.**
-- **Who sizes the kernel heap** that `B0(00h)` carves from, and what `[0x7464]` is.
-- **`B0(53h)`'s index computation** past its first dispatch.
-- **`B0(3Dh)`**, whose thunk sits with `open`, `close` and `read` at `0xBFC0D880` and which
-  none of the four loader functions calls.
-- Whether anything in the image calls the loader. Not checked.
+- **`A0(51h)` past its filename split.** (Read since: `docs/analysis/58`.)
+- ~~**Who sizes the kernel heap** that `B0(00h)` carves from~~ — closed by `61` §7: the
+  ROM boot, `C0(08h)(0xA000E000, 0x2000)`, on every boot. `[0x7464]` is closed by `59`
+  (the heap's total size).
+- **`B0(53h)`'s index computation** past its first dispatch. (Read since: `60`.)
+- ~~**`B0(3Dh)`**, whose thunk sits with `open`, `close` and `read` at `0xBFC0D880` and
+  which none of the four loader functions calls.~~ Closed by `61` §10: it is ROM
+  `printf`'s character sink.
+- ~~Whether anything in the image calls the loader. Not checked.~~ Closed by `61` §3: the
+  boot tail calls `A0(42h)` and `A0(43h)` on every boot; `A0(41h)` and `A0(51h)` are for
+  software.
