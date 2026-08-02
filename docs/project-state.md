@@ -6,8 +6,9 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** between groups. The **controller pad** landed, so §5's
-> next open item is **item 4**. The tree is clean and all four verification layers pass —
+> **Where the work is right now:** starting §5 item 4, the **GPU**.
+> `docs/analysis/55-gpu-survey.md` is written; nothing below survey depth is read, nothing
+> is specified and nothing is built. The tree is clean and all four verification layers pass —
 > `cmake --build build`, `ctest --test-dir build-tests` (25/25) and `tools/runimage.py
 > build/bios.bin`, which now reaches POST `0xF6` through nineteen self-test steps.
 
@@ -180,6 +181,9 @@ is the front door for running. This is the working document.
   register sequence is verified against a fake in `tests/` and by nothing else. Everything
   else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
   drive, and `CARD-7d` a whole 140-step memory card read against a real card.
+- **The GPU.** `A0(46h)`-`A0(4Eh)` are on the unimplemented stub. Surveyed
+  (`docs/analysis/55-gpu-survey.md`); nothing is read below that depth. The **SPU is not on
+  this list and never will be** -- the image has no SPU surface at all.
 - **Most A-functions are still unexecuted.** `printf` now runs on a CPU (`SELF-8`), but
   the string, memory and conversion library, the heap and sorting have never been called
   there — only host-tested.
@@ -693,10 +697,34 @@ Four layers, none of which is complete:
    `docs/analysis/51`'s reserved stubs and are pinned to the unimplemented stub by
    `checkimage`'s `STUB-1`.
 
-4. **Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU. What is
-   missing is the hardware setup that makes an event arrive at all, and **the BIOS has
-   almost no surface for any of them**, so this is hardware work rather than a group of
-   slots. Neither the controller port nor the CD-ROM is on this list any more.
+4. **The GPU**, `A0(46h)`-`A0(4Eh)` — **the next group, and it is a group of slots.**
+
+   `docs/analysis/55-gpu-survey.md` measured what this item actually contains, and it is
+   not what this list said. A scan of the whole image for hardware addresses — both `lui`
+   forms and the pointer words the code loads them from — settles all three at once:
+
+   - **The SPU has no surface whatsoever.** No address in `0x1F801C00`-`0x1F801E80`
+     appears anywhere in the image, as data or as an offset. There is nothing to write.
+   - **The DMA has no API of its own.** Only channels 2 and 3 are ever touched, each by
+     the driver at the other end: channel 3 is the CD-ROM's and is already implemented,
+     and channel 2 is the GPU's. `DPCR` and `DICR` are read-modify-written by both.
+   - **The GPU has nine published A0 slots**, all of them on our unimplemented stub, all
+     of them reaching hardware through one seven-word pointer table at `0xBFC0DE90`, and
+     **none of them keeping any RAM state** — a first for a driver group here.
+
+   `55` §5 has the reading order: `A0(4Eh)`'s sync first, because six of the nine begin
+   with it and every failure path ends in it.
+
+   Two things it already found that the spec will have to decide:
+
+   - **`A0(4Eh)`'s third timeout is dead code and the wait it guards is unbounded**
+     (`55` §4a). The counter is loaded in a branch delay slot on both paths, so the test
+     is always taken. A GPU that never reports ready hangs the machine and the diagnostic
+     written for that case can never print.
+   - **`A0(4Bh)` prints three unconditional debug lines on every call** (`55` §4b), so
+     every linked-list DMA the BIOS performs writes to the console. Shipped tracing, the
+     same shape as `docs/analysis/51`'s shipped stubs.
+
 5. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
    calls `printf` through the A0 vector, so the shape exists and the first A-function has
    run on a CPU. Every other one — the string, memory and conversion library, the heap,
