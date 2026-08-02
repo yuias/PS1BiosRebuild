@@ -6,11 +6,11 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** mid-group on the **controller pad**, §5 item 3. Two
-> analysis documents are written (`docs/analysis/52-pad-survey.md`,
-> `53-pad-driver.md`), nothing is specified and nothing is built. The tree is clean and
-> all four verification layers pass — `cmake --build build`, `ctest --test-dir
-> build-tests` (24/24) and `tools/runimage.py build/bios.bin`.
+> **Where the work is right now:** mid-group on the **controller pad**, §5 item 3. The
+> analysis is **finished** — `docs/analysis/52-pad-survey.md`, `53-pad-driver.md`,
+> `54-pad-second-driver.md` — and **the spec is the next thing to write**. Nothing is
+> built. The tree is clean and all four verification layers pass — `cmake --build build`,
+> `ctest --test-dir build-tests` (24/24) and `tools/runimage.py build/bios.bin`.
 
 ---
 
@@ -215,6 +215,7 @@ implementation and tests.
 | `FIO-7d`, `DIR-4f` | **Structural symmetry is a hypothesis, not evidence.** `FIO-7d` implemented the asynchronous write's completion as the read's, on the argument that the two paths mirror each other everywhere else. All three of its claims were wrong (`AOP-4`), and `DIR-4f`'s invented event spec for the fifth outcome was wrong too. Mark what is taken on symmetry, and read it before anything is built on it — which is what `FIO-7d` did, and is why this cost one group rather than three. |
 | `CHAIN-2a`, `CARD-7d` | **A deferred open question is a debt, and the group it was deferred to has to pay it.** The card's `StartCard` calls a routine `docs/analysis/32` recorded as "what is this, group 2's" — and group 2 never came back. Nothing configured the controller port, so no transfer could clock a byte, and `DIR-14` recorded the symptom as an emulator limitation for four groups. Underneath it, the chain table's stride disagreed between the C++ and the assembly, which only a caller using a chain other than `0` could ever notice. **Neither was reachable by any layer below the emulator**, and the host stub for the chain table encoded the same mistake as the code. |
 | `CDF-17`, `STD-5` | **A grep is only as wide as the disassembly under it.** `CDF-17` claimed no thunk anywhere calls `A0(96h)`, from a grep over `tools/romdis.py assets/…` — the **ROM**. The thunk is in the relocated kernel, which has to be disassembled from its own slice at its own VMA, and `C0(12h)` has called `A0(96h)` and `A0(97h)` all along. `CON-1` had said so years of commits earlier. Same family as `DEV-2a` and `PROTO-8`: when writing "nothing calls this", name the disassembly the claim covers. |
+| `CARD-7d`, `CARD-8` | **Adjacency is not ownership, and two half-answers in one document do not check each other.** `docs/analysis/33` recorded `0x74C0` twice — as `_new_card`'s flag, and, four paragraphs later, as "the pad driver's, because a dozen writers sit in the pad's address range". Same word; the second note argued from layout and won, so `CARD-7d` left the port reset's clear out. The dozen writers are the card's own protocol machines. When two notes name one address, reconcile them before either becomes a requirement (`docs/analysis/54` §4). |
 | `ABORT-3` | **A `jr $ra` is not evidence that a function returns.** `ioabort`'s was believed for three groups running, and the call before it turned out to be a `longjmp`. Read what a function calls, not only how it ends — the same failure as `DEV-2a`, one level down. |
 | `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8`, `DLV-7`, `RCNT-10` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
 
@@ -642,9 +643,11 @@ Four layers, none of which is complete:
 
 3. **The controller pad**, `B0(12h)`-`B0(16h)` — **mid-group; this is where to pick up.**
 
-   Read so far: `docs/analysis/52-pad-survey.md` (the whole subsystem, at survey depth) and
-   `docs/analysis/53-pad-driver.md` (the chain node, the port reset, the per-frame poll,
-   and `InitPad`/`StartPad`/`StopPad`). Nothing is specified and nothing is built.
+   **The analysis is complete.** `docs/analysis/52-pad-survey.md` (the whole subsystem, at
+   survey depth), `53-pad-driver.md` (the chain node, the port reset, the per-frame poll,
+   and `InitPad`/`StartPad`/`StopPad`) and `54-pad-second-driver.md` (`B0(15h)`, `B0(16h)`,
+   and the three addresses `53` left). **Nothing is specified and nothing is built — the
+   spec is the next thing to write.**
 
    **The finding the rest of the group has to be built around:** there is **one chain
    node**, at `0x74A8`, and both `StartPad` (`B0(13h)`) and `StartCard` (`B0(4Bh)`)
@@ -659,17 +662,23 @@ Four layers, none of which is complete:
    `src/lib/card.cpp`'s node, not a new node**, and that is the first thing to decide when
    writing the spec.
 
-   ### What is left to read
+   ### The second driver, and the debt it uncovered
 
-   `B0(15h)` at `0x609C` and `B0(16h)` at `0x61C4` — a second driver on separate state
-   (`0x7570`, `0x7571`, `0x7598`). `53` §5 has the entry points: `0x74C4` is a hook that
-   `B0(15h)` installs at `0x6198`, and the shared handler calls `B0(16h)` **from the
-   interrupt** every frame when it is set. That inverts the survey's guess that `B0(16h)`
-   was a query, so read it before assuming anything about it.
+   `54` reads `B0(15h)`/`B0(16h)` and closes all three of `53` §5's loose ends:
 
-   Also unread and named in `53` §5: `0x5000` (the card's frame work as the reference
-   organises it, to compare against `psxCardHandler`), `0x74C0`, and which of the two
-   per-port tables `0x74D0`/`0x74E0` is which.
+   - **`B0(15h)` is `InitPad` + `StartPad` + a destination word.** It supplies its own two
+     buffers, and it sizes them at `0x22` = `2 + 32` — the reference's own client observing
+     the bound its `size1`/`size2` arguments do not enforce. Write the buffer-length
+     deviation against that.
+   - **`B0(16h)` is a per-frame reducer, not a query**: it folds both pads into one word,
+     port 1 low and port 2 high, recognising exactly two device identifiers and
+     digitising two analog buttons of the second at a threshold of `0x11`.
+   - **`0x5000` is `psxCardTick` line for line**, so nothing about the card half changes.
+     The whole implementation really is the node body: `pad; acknowledge; card`.
+   - **`0x74C0` is `B0(50h)` `_new_card`'s flag, not the pad's** — and the port reset
+     clears it, which `CARD-7d` does not. **`src/lib/card.cpp`'s `startPort()` is missing
+     one line and this group owes it.** `docs/analysis/33` had both halves of the answer
+     three sections apart and filed them under two owners; see `54` §4.
 
    ### Two things the spec has to decide up front
 
@@ -682,13 +691,22 @@ Four layers, none of which is complete:
      smaller buffer is overrun. `HEAP-0`'s split applies — the overrun is undefined, the
      "sizes are ignored" is not — and `CDF-18a` is the precedent for how to write it.
 
-   ### Smaller things also confirmed by `53`
+   ### Smaller things also confirmed by `53` and `54`
 
    `readPad` bounds its wait for the port's interrupt at 81 iterations and does **not**
    bound its waits on `SIO_STAT`; `buf[0]` is `0`/`0xFF` and is the whole result a caller
    gets; `buf[1]`'s low nibble is the transfer length and `0` there means sixteen
    half-words; and the outgoing-buffer pointer is dereferenced one instruction before it is
-   tested for null (`53` §3a, a `HEAP-0` deviation).
+   tested for null (`53` §3a, a `HEAP-0` deviation) — **and it is always null**, because
+   the only thing that ever sets it is unpublished and only ever called with zeroes
+   (`54` §3).
+
+   `B0(16h)` writes its destination word before testing it and never tests it, so calling
+   it after a bare `InitPad` writes over **address `0`** — `53` §3a's mistake one level
+   worse, and a second `HEAP-0` deviation (`54` §2c). `B0(15h)`'s "unknown type"
+   diagnostic prints its **second** argument, so the type it is refusing is never shown
+   (`54` §1a), and the `0xFF` it prefills both buffers with is erased by the `InitPad` call
+   that follows (`54` §1b).
 
    ### The rest of the B0 table, for when this group ends
 

@@ -199,6 +199,10 @@ Two and three instructions. `0x74C0` is read by nothing in this group; `0x8914` 
 pad driver's, which is out of scope entirely — `ChangeClearPad` is here only because
 `StartCard` calls it.
 
+> **Corrected by `docs/analysis/54-pad-second-driver.md` §4.** `0x74C0`'s readers are group
+> 2's protocol machines, and the port reset below clears it — so the two notes this
+> document makes about `0x74C0` are about the same word and the second one is wrong.
+
 ## `0x43E8` — the controller port's own start
 
 ```sh
@@ -228,6 +232,10 @@ SIO_CTRL = 0
   not microseconds.
 - `[0x74C0]` is written by a dozen functions in the pad driver's range and is not this
   group's. Recorded, not read.
+  > **Wrong, and `docs/spec/29`'s `CARD-7d` followed it.** `54` §4: those dozen functions
+  > are the card's own protocol machines, laid out after the pad's state block, and
+  > `0x74C0` is `_new_card`'s flag from four paragraphs above. Adjacency is not ownership.
+  > The port reset clears the new-card flag and ours does not.
 
 `32`'s open question -- "what `0x43E8` and `0x74BC` are, both touched by `StartCard`" --
 is half closed by this. `0x74BC` is still open.

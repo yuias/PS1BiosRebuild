@@ -224,13 +224,20 @@ the exit syscall left in `$v0`.
 
 ## 5. What this leaves
 
+**All four are answered in `docs/analysis/54-pad-second-driver.md`**, noted here in place.
+
 - **`B0(15h)` and `B0(16h)`.** `0x74C4` is the hook that makes the handler call `B0(16h)`
   every frame, and `B0(15h)` at `0x6198` is what installs it. A separate driver on separate
-  state (`0x7570`, `0x7571`, `0x7598`), and the next thing to read.
+  state (`0x7570`, `0x7571`, `0x7598`), and the next thing to read. — `54` §1, §2.
 - **`0x5000`**, the memory card's per-frame work as the reference organises it. Ours is
   `psxCardHandler`, and whether the two agree once the node is shared is the implementation
-  question this group opens.
-- **`0x74C0`**, cleared by the port reset and by nothing else read here.
+  question this group opens. — `54` §5: it is `psxCardTick` line for line, so the only
+  difference is the node body §1 already describes.
+- **`0x74C0`**, cleared by the port reset and by nothing else read here. — `54` §4: it is
+  **`B0(50h)` `_new_card`'s flag**, not the pad's, and `CARD-7d` should clear it.
 - Which of the two per-port tables `0x74D0`/`0x74E0` is which. `InitPad` zeroes four words
   through one helper and `readPad` reads only `0x74D0 + port*4`; `0x74E0` and `0x74E4` are
-  written by `0x4B70` and read by nothing yet read.
+  written by `0x4B70` and read by nothing yet read. — `54` §3: `0x74D0 + port*4` is the
+  outgoing buffer, `0x74E0 + port*4` is read by nothing, and the helper is unpublished and
+  only ever called with zeroes — so §3a's null dereference is what happens on **every**
+  `readPad` call the reference can make.
