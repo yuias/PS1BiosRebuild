@@ -152,7 +152,10 @@ is the front door for running. This is the working document.
 - **The `"cdrom"` file system.** Groups 1 and 2 are in; group 3 is not, so `A0(96h)` does
   not register a device yet and nothing can read a disc. The driver underneath it is
   complete: a command can be issued, the drive answers, and every one of the five causes
-  does what `docs/analysis/47` found.
+  does what `docs/analysis/47` found. **Group 3 is now analysed in full** —
+  `docs/analysis/48-cdrom-file-system.md` for the device's own entry points and
+  `docs/analysis/49-cdrom-directory.md` for the directory underneath — so what is left is
+  the spec and the implementation.
 - **The DUART, and only the DUART.** It is not emulated here, so the serial console's
   register sequence is verified against a fake in `tests/` and by nothing else. Everything
   else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
@@ -345,6 +348,37 @@ Do not "fix" these; the tests assert them.
 - The CD's `open` writes the loaded volume's checksum over the file control block's `+0x04`
   — the word `FILE-2a` established as the unit number — and its `read` compares the two, so
   changing the disc between them is caught.
+- The CD's `read` transfers **whole sectors** and then reports a byte count **clamped to the
+  file's size**, so it writes past the end of the file into the caller's buffer and says it
+  did not.
+- **`A0(A4h)` tests the lookup's answer against `0` where `open` tests `-1`.** The two
+  disagree about the same return value, so "not found" makes `A0(A4h)` read a word from
+  below the directory cache and report it as a file's first sector.
+- `lookup` tests the directory load's failure against `0`, and the load reports `-1`. An
+  unreadable directory therefore falls through to a scan of the **previous** directory's
+  cache, which still has its entry count.
+- The CD's directory cache is **one sector and forty entries**, and the path table **one
+  sector and forty-four directories**. Every one of those limits truncates silently and the
+  load still answers success.
+- A CD directory entry's name field is twelve bytes with an unused four-byte hole after it,
+  so **fifteen characters fit and nothing checks**. ISO 9660 level 1's longest name is
+  fourteen; a level 2 disc corrupts its own cache.
+- A CD file listing shares its cursor with `open`, exactly as the memory card's does — in
+  code that shares nothing with it. The same mistake, made twice.
+- `firstfile` starts the cursor at `0` and `nextfile` searches from `cursor + 1`, so **entry
+  `0` can never be listed**. On an ISO disc that is the `"."` record.
+- A disc change **permanently breaks the CD's listing**: `nextfile` reports it and then
+  writes the old volume stamp back over the freshly loaded one, so every later call fails
+  the same way.
+- `A0(A5h)` returns the sector count it was **asked** for, not the one the driver reported,
+  so a short read cannot be observed.
+- The CD file system's `init` **exits a critical section it never entered** and its `deinit`
+  **enters one it never exits**. Only deinit-then-init balances.
+- The CD file system keeps its own error code at `0xA000B9B4`. Six writes, no read anywhere
+  in the image — and it is the only failure detail `A0(A4h)`, `firstfile` and `nextfile`
+  produce.
+- The CD's `+0x40` sets the current directory by storing the string and validating nothing;
+  what it returns is whether a disc is readable, not whether the path exists.
 - `printf`'s precision counts the **sign**: `%.5d` of `-42` is `-0042`, five characters,
   where C gives `-00042`.
 - `%hx` of `(short)-1` is `ffffffff` — the `h` modifier sign-extends before the
@@ -531,17 +565,23 @@ Four layers, none of which is complete:
 ## 5. Next steps, in order
 
 1. **The CD-ROM, group 3 — the `"cdrom"` file system.** The driver underneath it is
-   complete (`docs/spec/38-cdrom-commands.md`), and **group 3a is analysed**
-   (`docs/analysis/48-cdrom-file-system.md`): the device's `open`, `close` and `read`,
-   `A0(A6h)`, the init's five events, and the fact that the disc is ordinary ISO 9660 —
-   LBA `0x10`, `"CD001"`.
+   complete (`docs/spec/38-cdrom-commands.md`), and **the whole group is now analysed**:
 
-   What is left to read is **group 3b**, and `48` §8 lists it: `A0(A4h)`/`A0(A5h)`, the
-   `0x18`-byte directory cache at `0xA00091F0`, the lookup, `firstfile`/`nextfile`, the
-   `+0x40` path parser, and `A0(96h)` itself. Then specify and implement both halves.
+   - `docs/analysis/48-cdrom-file-system.md` — the device's `open`, `close` and `read`,
+     `A0(A6h)`, the init's five events, and the fact that the disc is ordinary ISO 9660
+     (LBA `0x10`, `"CD001"`).
+   - `docs/analysis/49-cdrom-directory.md` — the ten published slots and the device record,
+     `loadVolume` in full, the path table and the directory cache, `lookup`'s path walk and
+     wildcard, `A0(A4h)`, `A0(A5h)`, `firstfile`/`nextfile`, `+0x40` as `chdir`, and the
+     init's two callers. It **corrects four claims in `48`**, all marked in place.
 
-   One thing group 2 leaves for it: **spec `0x100`**, which the driver undelivers before
-   every command and produces nowhere.
+   What is left is to **specify both halves as one group and implement them**. It is the
+   largest spec since the memory card: three A0 slots for the drive-facing half, seven more
+   published slots, eleven device entry points and two on-disc formats.
+
+   One thing group 2 left for it that group 3 does **not** answer: **spec `0x100`**, which
+   the driver undelivers before every command, and which the file system neither opens nor
+   tests. There is no group left to ask.
 
 2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
    `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
@@ -592,8 +632,17 @@ Each is recorded at its site too.
   read it back.
 - Device flag bit `0x01`, set on both tty descriptors and on neither of `cdrom`/`bu`.
 - ~~Device entry points `+0x2C` through `+0x44`, and `+0x4C`.~~ Closed: they are the
-  directory API, one `B0` slot each (`DAPI-1`). What `+0x40` and `+0x4C` are *for* is
-  still open — the only device that populates the rest declines both.
+  directory API, one `B0` slot each (`DAPI-1`). ~~What `+0x40` is *for*~~ is closed too:
+  the `"cdrom"` device populates it, and it is **`chdir`** (`docs/analysis/49` §12).
+  `+0x4C` is still open — both devices that populate anything decline it.
+- **Device flag bit `0x04`**, set by the `"cdrom"` device and by nothing else, and read by
+  nothing.
+- **CD-ROM event specs `0x10` and `0x40`.** The file system opens and enables five events
+  and tests only three of them; data-ready and acknowledge exist for software or for
+  nothing (`docs/analysis/49` §14).
+- **The word at `0xA00091DC`**, immediately below the CD's directory cache. `A0(A4h)`
+  returns it for every name it cannot find, so it is observable, and nothing in the
+  subsystem writes it.
 - What `ioctl`'s `0x6601` control-block flag bit is for. `0x6602` is closed: it asks a
   polled driver to service its hardware (`SIO-8a`), which is what keeps one channel
   drained while a reader blocks on another.

@@ -8,6 +8,9 @@ something of its own.
 The directory machinery underneath — `A0(A4h)`, `A0(A5h)`, `firstfile`, `nextfile`, `+0x40`
 and the on-disc entry format — is group 3b and is not read here.
 
+> **`docs/analysis/49-cdrom-directory.md` corrects four claims below**, marked at §3 and
+> §7/§7a. Read 49 alongside this document, not after it.
+
 ```sh
 tools/romdis.py assets/SCPH-7000.bin --range 0xbfc0d930 0xbfc0d960   # A0(9Ah), A0(9Bh), A0(A1h)
 tools/romdis.py assets/SCPH-7000.bin --range 0xbfc071a0 0xbfc07260   # the file system's init
@@ -76,6 +79,10 @@ EnableEvent(each)
 
 Five handles at `0xA000B9B8`-`0xA000B9C8`, which is what `43` found by their addresses.
 Mode `0x2000` is marking rather than callback, so everything below polls `TestEvent`.
+
+**Corrected by `49` §13**: the routine ends with two more instructions — an
+`ExitCriticalSection` it never entered, and `[0xA0009D80] = 0`, which resets the current
+directory. `49` §13 also establishes who calls it, which §8 below lists as open.
 
 ## 4. `A0(A6h)` — wait for the drive to say something
 
@@ -175,6 +182,9 @@ sectors = ceil(length / 0x800)
 ...                                              # A0(A5h), group 3b's
 ```
 
+**Corrected by `49` §10**: the division is exact, not a ceiling — the remainder was already
+refused above, so the two agree and the distinction never shows.
+
 - **Everything is a whole sector.** Length, position and the file's own size are all
   measured against `0x800`, and anything else is `0x16`. `FILE-8`'s block path already
   requires the position to be a multiple of the device's block size; this rejects the
@@ -212,6 +222,14 @@ the directory it has just read**, and it is what `read` compares. So "the same d
 "a directory whose words xor to the same value", which two different discs can satisfy and
 a rewritten one cannot.
 
+**Corrected by `49` §4**, three times over. The second read is the **path table**, not the
+root directory — its LBA is the descriptor's word at offset `0x8C`, and the root directory
+is never read here at all. The byte-at-a-time field is the root record's extent at offsets
+`0x9E`-`0xA1`, and assembling it most significant byte first reconstructs the
+**little**-endian half, not the big-endian one; the shifts are there because the field is
+unaligned. And the checksum is **seeded with the volume space size** rather than started
+from zero. The reading of what the stamp *means* stands; what it covers did not.
+
 ## 8. What this leaves
 
 Settled: `A0(A1h)` and the three other self-calling slots; the init and the five event
@@ -219,7 +237,8 @@ handles; `A0(A6h)`'s two waits and its two hangs; `open`'s name handling and wha
 into a file control block; `close`; `read`'s four refusals and its disc-change check; and
 that the on-disc format is ISO 9660.
 
-Not settled, and all of it group 3b:
+Not settled here, and all of it group 3b — **every item below is closed by
+`docs/analysis/49-cdrom-directory.md`**:
 
 - `A0(A5h)` (`0xBFC07C1C`), which every read above goes through, and `A0(A4h)`.
 - The directory cache at `0xA00091F0` — who fills it, how large it is, and what the rest of
