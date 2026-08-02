@@ -14,8 +14,9 @@ is the front door for running. This is the working document.
 > `cmake --build build`, `ctest --test-dir build-tests` (29/29) and
 > `tools/runimage.py build/bios.bin`, whose self-test runs twenty-one steps to POST `0xF8`.
 >
-> §5 is a fresh list of candidates rather than a queue — the queue it used to hold is
-> finished. `git log --oneline` is the history.
+> **What the image still does not do is the job:** after the self-test, `kernelInit`
+> halts. The reference goes on to boot software off the disc, and every prerequisite for
+> that has landed. §5 is a queue again, and that milestone is its head.
 
 ---
 
@@ -202,6 +203,12 @@ is the front door for running. This is the working document.
 
 ### Not working
 
+- **The boot tail — the image boots nothing.** `kernelInit` ends in
+  `halt(PSX_POST_HALTED)` where the reference's boot path (`0xBFC06784`, "never
+  returns") goes on to run software: the calls `docs/analysis/04` left
+  uncharacterised, and whatever writes the boot file's name at `0xA000B8B0`
+  (`docs/analysis/58` §7). The CD-ROM file system, the loader and `A0(51h)` all
+  exist, so this is one group of reading and wiring, not a subsystem. §5.1.
 - **Drivers for the remaining non-timer sources.** `C0(0Ch)` reports every `I_STAT` bit as
   an event, and three of them now have a driver behind them: the controller port (bit 7),
   which the memory card's transport and the pad's poll both claim; the CD-ROM (bit 2),
@@ -735,23 +742,49 @@ Four layers, none of which is complete:
 
 ## 5. Next steps
 
-**The queue this section used to hold is finished.** Every group it listed landed; the
-history is `git log --oneline` and the residue is in §1's Working list, §3's quirks and
-§2's conventions. What follows is a fresh set of candidates, ordered by how ready each one
-is rather than by importance.
+**This is a queue again, and its head is the project's stated target.** `README.md`'s
+first sentence promises "an image that an emulator accepts in place of a retail BIOS",
+and acceptance for that is a running program, not a passing self-test. The previous
+queue's groups all landed (`git log --oneline` is the history); what refilled this
+section for a while was leaf work — small functions, reading, self-test steps — none of
+it pointing at the target. Ordered by importance now, not by readiness.
 
 Nothing here is half-done. Any of them can be started cold.
 
-### 5.1 `strtok` — the last small function group
+### 5.1 The boot tail — make the image boot software
+
+`kernelInit` ends in `halt(PSX_POST_HALTED)`. The reference's boot path entry
+(`0xBFC06784`, `docs/analysis/04`) never returns because it goes on to run software.
+Every prerequisite has landed — the CD-ROM file system, the program loader, `A0(51h)` —
+so the gap is one ordinary group, and its analysis is already written down as two open
+debts:
+
+- **`docs/analysis/04` §"What is still unknown"**: `0xBFC0D9A0`, `0xBFC04610`,
+  `0xBFC04678`, `0xBFC0472C` and `0xBFC02B50` — the uncharacterised calls in the ordered
+  init — plus the warm-reset path at `0xBFC06CD4`.
+- **`docs/analysis/58` §7**: who writes `[0xA000B8B0]`, the boot file's name that
+  `A0(51h)` and the boot both read.
+
+Read those, then specify and implement what the reference does between kernel init and
+the boot file running — establish the disc's boot configuration handling from the ROM,
+not from folklore. The shell is out of scope: `docs/clean-room-policy.md` rule 3 forbids
+its artwork, and a disc boot does not pass through it.
+
+**Acceptance:** `tools/makeiso.py` builds a disc carrying a small PS-EXE, and
+`tools/runimage.py` shows that program running on the image — the first time the project
+does the job the README promises. Both tools exist; `CDF-20a`'s step already mounts an
+ISO in the harness.
+
+### 5.2 `strtok` — the last small function group
 
 `A0(23h)`, deferred since the string library because the reference **copies its input into
 a fixed kernel buffer** instead of tokenising in place, and neither the buffer's size nor
 its overflow behaviour was established. That is a reading job, not a design one: find the
 buffer, find its bound, and the group is one function.
 
-The most ready of the three, and it closes "Deferred by choice" down to one entry.
+It closes "Deferred by choice" down to one entry.
 
-### 5.2 Verification gaps that are now reachable
+### 5.3 Verification gaps that are now reachable
 
 The four layers are in §4, and three of its gaps have become cheap since the code they
 cover landed:
@@ -771,13 +804,13 @@ cover landed:
 **`SIO-13a` is still blocked** and will stay blocked: the emulator maps the DUART's window
 as plain memory, so the serial console's data paths cannot run anywhere but `tests/`.
 
-### 5.3 `strtod` and `atof` — a group of their own
+### 5.4 `strtod` and `atof` — a group of their own
 
 `A0(32h)` and `A0(0Bh)`. They need software floating point, which is why they were
 deferred and why they are last: the work is a floating-point library rather than a BIOS
 group, and nothing else in the image depends on them.
 
-### 5.4 Reading, without implementing
+### 5.5 Reading, without implementing
 
 The Open questions list below is the backlog. Several are answerable with an hour of
 disassembly and would close entries rather than open them:

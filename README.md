@@ -4,31 +4,27 @@ A reimplementation of the PlayStation (PSX) BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
-Status: **boot path, syscall dispatch, exceptions and interrupts working; 47 of 192 A0,
-13 of 94 B0 and 9 of 30 C0 functions implemented.**
+Status: **every real function in all three tables is implemented — 100 of 192 A0, 68 of
+94 B0 and 22 of 30 C0 slots.** The remainder are the reference's own reserved stubs
+(`docs/analysis/51-published-stubs.md`) and two functions deferred by choice
+(`strtok`, `strtod`/`atof`).
 
-The A0 side covers memory primitives, string functions, character classes, numeric
-conversion, the heap allocator, `rand`, sorting/searching and `setjmp`/`longjmp`. The
-exception handler saves the interrupted thread, dispatches through the four handler
-chains and returns, and nodes can be registered into and removed from those chains.
-Event descriptors can be opened, closed, enabled, disabled and tested, and thread
-control blocks can be allocated and released.
+That covers the boot path, syscall dispatch, exceptions, interrupts, events, threads,
+root counters, the C library, `printf`, the file system and device table, the dummy and
+serial consoles, the memory card (transport, directory, file I/O and the asynchronous
+API), the CD-ROM (interrupts, commands and its ISO 9660 file system), the controller
+pad, the GPU entry points, the program loader, the kernel's own allocator and the
+Shift-JIS font — the last over a freely-licensed font of our own, since the reference's
+glyphs are artwork the clean-room policy forbids reproducing.
 
-The syscall chain handler is registered, so `syscall`, critical sections and thread
-switching all work — `ChangeTh` raises a syscall and the exception path performs the
-switch. An unrecognised exception stops with a POST code rather than looping.
+The image boots in PCSX-Redux: a twenty-one-step boot self-test drives threads,
+syscalls, events, timers, file I/O, a real memory card read, a real CD-ROM command, a
+file read off an ISO 9660 disc, controller polling and the GPU to POST `0xF8`, and
+`tools/runimage.py` gates on it in seconds.
 
-The timer and VBLANK interrupt nodes are registered, so those four sources are
-acknowledged and a machine with a timer running keeps executing instead of wedging on the
-first tick.
-
-`DeliverEvent` is not implemented, so interrupts are *survived* but not yet *reported* —
-nothing can observe a tick. That is the next piece, along with `WaitEvent`. The controller,
-CD-ROM and memory card sources have no nodes at all, and stdio and the drivers are not
-started.
-
-Nothing has been run in an emulator yet: verification so far is static analysis plus
-host-native unit tests.
+What the image does not yet do is the job the first paragraph promises: after the
+self-test the kernel halts rather than booting software off the disc. That is the
+current milestone — see [`docs/project-state.md`](docs/project-state.md) §5.1.
 
 ## Requirements
 
@@ -94,10 +90,10 @@ PCSX-Redux runs it headless — no display, no GPU, and WSL is enough:
 PCSX_REDUX=~/PCSX-Redux-HEAD-x86_64.AppImage python3 tools/runimage.py build/bios.bin
 ```
 
-That boots the image and checks its POST trace, including the boot self-test
-([`docs/spec/18-boot-self-test.md`](docs/spec/18-boot-self-test.md)) that exercises a
-`syscall`, a timer interrupt and an event delivery — none of which the host tests can
-reach. Build with `-DPSX_SELF_TEST=OFF` to leave it out.
+That boots the image and checks its POST trace, including the twenty-one-step boot
+self-test ([`docs/spec/18-boot-self-test.md`](docs/spec/18-boot-self-test.md)) that
+exercises syscalls, interrupts, events, file I/O and real device transfers — none of
+which the host tests can reach. Build with `-DPSX_SELF_TEST=OFF` to leave it out.
 
 ## Building on Windows
 
@@ -193,82 +189,19 @@ objects.
 ## Documentation index
 
 Start with [`docs/project-state.md`](docs/project-state.md) — where the implementation
-stands, how the work is done, what verification covers, and what is next.
+stands, how the work is done, what verification covers and misses, and what is next. It
+is the handover document and is kept current; this README is only the front door.
 
+The rest follows one pattern, one group of functions at a time:
 
-- [`docs/analysis/01-rom-layout.md`](docs/analysis/01-rom-layout.md) - 512 KiB
-  map of the three reference images, per-model differences.
-- [`docs/analysis/02-boot-sequence.md`](docs/analysis/02-boot-sequence.md) -
-  annotated reset path.
-- [`docs/analysis/03-syscall-tables.md`](docs/analysis/03-syscall-tables.md) -
-  the A0/B0/C0 dispatch mechanism, table geometry, and per-model differences.
-- [`docs/analysis/04-rom-init-sequence.md`](docs/analysis/04-rom-init-sequence.md) -
-  the ordered ROM-side init, POST codes, and where ROM switches from calling the
-  kernel by address to calling it through the ABI.
-- [`docs/analysis/05-memory-primitives.md`](docs/analysis/05-memory-primitives.md) -
-  `A0(27h)`-`A0(2Eh)`, including where they deviate from standard C.
-- [`docs/analysis/06-string-functions.md`](docs/analysis/06-string-functions.md) -
-  `A0(15h)`-`A0(24h)`, the signed/unsigned comparison split, and three defects in
-  the reference `strstr`.
-- [`docs/analysis/07-numeric-conversion.md`](docs/analysis/07-numeric-conversion.md) -
-  the shared character classification table, and how far the reference `strtol`
-  departs from C.
-- [`docs/analysis/08-heap-and-random.md`](docs/analysis/08-heap-and-random.md) -
-  the block format, why coalescing lives in `malloc` rather than `free`, and the
-  self-referential A0 slots.
-- [`docs/analysis/09-sort-and-search.md`](docs/analysis/09-sort-and-search.md) -
-  `qsort`'s partition scheme and heap dependency, and why the reference `bsearch`
-  is not a binary search.
-- [`docs/analysis/10-setjmp-longjmp.md`](docs/analysis/10-setjmp-longjmp.md) - the
-  `jmp_buf` layout, and what the reference does not save.
-- [`docs/analysis/11-exception-entry.md`](docs/analysis/11-exception-entry.md) - the
-  register save area, the GTE `EPC` fixup, the handler chains, and why the exit path
-  is a hand-built jump into `ReturnFromException`.
-- [`docs/analysis/12-exception-chains.md`](docs/analysis/12-exception-chains.md) -
-  chain registration, and two paths in `SysDeqIntRP` that look like a wild write but
-  are unreachable.
-- [`docs/analysis/13-event-descriptors.md`](docs/analysis/13-event-descriptors.md) -
-  the descriptor layout, the four status values, and why a freshly opened event does
-  not fire.
-- [`docs/analysis/14-threads.md`](docs/analysis/14-threads.md) - the TCB layout and how
-  it contains the exception save area, and why `ChangeTh` is a `syscall` rather than a
-  call.
-- [`docs/analysis/15-syscall-handler.md`](docs/analysis/15-syscall-handler.md) - the
-  syscall node, the four syscall numbers, and why critical sections manipulate `IEp`
-  rather than `IEc`.
-- [`docs/analysis/16-interrupt-nodes.md`](docs/analysis/16-interrupt-nodes.md) - the timer
-  and VBLANK nodes, and why acknowledging writes the complement of a bit.
-- [`docs/spec/01-boot-sequence.md`](docs/spec/01-boot-sequence.md) - boot
-  requirements, `BOOT-1` through `BOOT-13`.
-- [`docs/spec/02-syscall-layer.md`](docs/spec/02-syscall-layer.md) - syscall
-  requirements, `SYS-1` through `SYS-10`.
-- [`docs/spec/03-memory-primitives.md`](docs/spec/03-memory-primitives.md) -
-  memory primitive requirements, `MEM-1` through `MEM-8`.
-- [`docs/spec/04-string-functions.md`](docs/spec/04-string-functions.md) - string
-  function requirements, `STR-1` through `STR-10`.
-- [`docs/spec/05-numeric-conversion.md`](docs/spec/05-numeric-conversion.md) -
-  classification and conversion requirements, `CVT-1` through `CVT-10`.
-- [`docs/spec/06-heap-and-random.md`](docs/spec/06-heap-and-random.md) - heap and
-  `rand` requirements, `HEAP-0` through `HEAP-10`. `HEAP-0` states which reference
-  defects the project reproduces and which it does not.
-- [`docs/spec/07-sort-and-search.md`](docs/spec/07-sort-and-search.md) - sorting and
-  searching requirements, `SORT-1` through `SORT-7`.
-- [`docs/spec/08-setjmp-longjmp.md`](docs/spec/08-setjmp-longjmp.md) - non-local jump
-  requirements, `JMP-1` through `JMP-6`. First group that cannot be host-tested.
-- [`docs/spec/09-exception-entry.md`](docs/spec/09-exception-entry.md) - exception
-  entry and exit requirements, `EXC-1` through `EXC-9`.
-- [`docs/spec/10-exception-chains.md`](docs/spec/10-exception-chains.md) - chain
-  registration requirements, `CHAIN-1` through `CHAIN-7`.
-- [`docs/spec/11-event-descriptors.md`](docs/spec/11-event-descriptors.md) - event
-  descriptor requirements, `EVT-1` through `EVT-8`.
-- [`docs/spec/12-threads.md`](docs/spec/12-threads.md) - thread control block
-  requirements, `THR-1` through `THR-8`. `THR-6` records a verification gap that needs
-  an emulator.
-- [`docs/spec/13-syscall-handler.md`](docs/spec/13-syscall-handler.md) - syscall handler
-  requirements, `SYSC-1` through `SYSC-12`.
-- [`docs/spec/14-interrupt-nodes.md`](docs/spec/14-interrupt-nodes.md) - interrupt node
-  requirements, `IRQ-1` through `IRQ-8`.
-- [`docs/clean-room-policy.md`](docs/clean-room-policy.md) - what is and is not
+- `docs/analysis/NN-*.md` — observations from the reference images, sixty documents and
+  counting, every claim naming the command that reproduces it.
+- `docs/spec/NN-*.md` — behavioural specifications with numbered requirement IDs
+  (`MEM-1`, `EXC-3`, …), the input to `src/`. Deviations from the reference get their
+  own requirement saying what differs and why.
+- [`docs/emulator-harness.md`](docs/emulator-harness.md) — running an image in
+  PCSX-Redux, headless, and what its POST trace means.
+- [`docs/clean-room-policy.md`](docs/clean-room-policy.md) — what is and is not
   enforced, and why the "clean room" label is not yet accurate.
 
 ## License
