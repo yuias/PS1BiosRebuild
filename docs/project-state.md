@@ -6,6 +6,12 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
+> **Where the work is right now:** mid-group on the **controller pad**, §5 item 3. Two
+> analysis documents are written (`docs/analysis/52-pad-survey.md`,
+> `53-pad-driver.md`), nothing is specified and nothing is built. The tree is clean and
+> all four verification layers pass — `cmake --build build`, `ctest --test-dir
+> build-tests` (24/24) and `tools/runimage.py build/bios.bin`.
+
 ---
 
 ## 1. Where it stands
@@ -163,6 +169,9 @@ is the front door for running. This is the working document.
   rest as events, and nothing configures that hardware. Two are no longer on this list:
   the controller port (`I_STAT` bit 7), which the memory card transport claims and drives,
   and the CD-ROM (bit 2), which its own driver claims for itself.
+- **The controller pad.** `B0(12h)`-`B0(16h)` are on the unimplemented stub. Analysed as
+  far as §5 item 3 records; the port and the chain node it needs are already implemented,
+  because the memory card shares both.
 - **The DUART, and only the DUART.** It is not emulated here, so the serial console's
   register sequence is verified against a fake in `tests/` and by nothing else. Everything
   else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
@@ -631,31 +640,62 @@ Four layers, none of which is complete:
    and the `A0(00h)`-`A0(09h)` aliases hold the shared stub in ROM -- `SYS-7`'s adjuster
    is all there is to them.
 
-3. **The controller pad**, `B0(12h)`-`B0(16h)`. **Surveyed**
-   (`docs/analysis/52-pad-survey.md`), not read. The last real driver with a BIOS surface,
-   and it turns out to be the memory card's sibling: the same port (`0x1F801040`), the same
-   chain (`2`), and the same `ChangeClearRCnt(3, 0)` trick to take VBLANK's acknowledge.
-   `52` §5 has the reading order and §4 the one deviation the group has to decide first —
-   `InitPad` prints a banner, and `docs/clean-room-policy.md` says the text cannot be ours
-   to copy.
+3. **The controller pad**, `B0(12h)`-`B0(16h)` — **mid-group; this is where to pick up.**
 
-   **`docs/analysis/53-pad-driver.md` reads the first two steps** — the node, the port
-   reset, the per-frame poll, `InitPad`/`StartPad`/`StopPad` — and answers the question the
-   survey opened: nothing arbitrates because **there is only one node**. `StartPad` and
-   `StartCard` are the same routine registering the same node at `0x74A8`, whose handler
-   reads both pads, acknowledges VBLANK and then does the card's frame work, each gated by
-   its own flag. `StopCard` and `StopPad` both remove it, so **stopping either subsystem
-   stops the other**.
+   Read so far: `docs/analysis/52-pad-survey.md` (the whole subsystem, at survey depth) and
+   `docs/analysis/53-pad-driver.md` (the chain node, the port reset, the per-frame poll,
+   and `InitPad`/`StartPad`/`StopPad`). Nothing is specified and nothing is built.
 
-   That makes `SCHED-1` incomplete rather than wrong: our card node does everything the
-   reference's does except leave room in front of itself for the pad.
+   **The finding the rest of the group has to be built around:** there is **one chain
+   node**, at `0x74A8`, and both `StartPad` (`B0(13h)`) and `StartCard` (`B0(4Bh)`)
+   register it. Its handler reads both pads, acknowledges VBLANK, then does the memory
+   card's frame work — three halves, each gated by its own flag (`[0x74B8]`, `[0x8914]`,
+   `[0x74BC]`). Both `Stop*` remove it, so stopping either subsystem stops the other.
 
-   Left to read: `B0(15h)`/`B0(16h)`, which are a second driver on separate state and are
-   called *from the handler* rather than by a caller (`53` §5).
+   So `SCHED-1` is **incomplete rather than wrong**: `psxStartCard` already resets the port
+   (`CARD-7d`), already deregisters before registering (`CARD-7`) and already gates its
+   acknowledge on `[0x8914]` (`SCHED-1c`). What it does not do is leave room in front of
+   itself for the pad. **The implementation is therefore a restructure of
+   `src/lib/card.cpp`'s node, not a new node**, and that is the first thing to decide when
+   writing the spec.
+
+   ### What is left to read
+
+   `B0(15h)` at `0x609C` and `B0(16h)` at `0x61C4` — a second driver on separate state
+   (`0x7570`, `0x7571`, `0x7598`). `53` §5 has the entry points: `0x74C4` is a hook that
+   `B0(15h)` installs at `0x6198`, and the shared handler calls `B0(16h)` **from the
+   interrupt** every frame when it is set. That inverts the survey's guess that `B0(16h)`
+   was a query, so read it before assuming anything about it.
+
+   Also unread and named in `53` §5: `0x5000` (the card's frame work as the reference
+   organises it, to compare against `psxCardHandler`), `0x74C0`, and which of the two
+   per-port tables `0x74D0`/`0x74E0` is which.
+
+   ### Two things the spec has to decide up front
+
+   - **The banner.** `InitPad` calls `printf("%s\n", <string>)`. The call is observable
+     behaviour and is reproduced; the string is not ours to copy
+     (`docs/clean-room-policy.md`), so the spec states the substitute explicitly rather
+     than leaving it to the implementation.
+   - **The buffer sizes.** `InitPad` records `size1`/`size2` and **nothing ever reads
+     them**; `readPad` writes as many bytes as the device asks for, up to `2 + 32`. A
+     smaller buffer is overrun. `HEAP-0`'s split applies — the overrun is undefined, the
+     "sizes are ignored" is not — and `CDF-18a` is the precedent for how to write it.
+
+   ### Smaller things also confirmed by `53`
+
+   `readPad` bounds its wait for the port's interrupt at 81 iterations and does **not**
+   bound its waits on `SIO_STAT`; `buf[0]` is `0`/`0xFF` and is the whole result a caller
+   gets; `buf[1]`'s low nibble is the transfer length and `0` there means sixteen
+   half-words; and the outgoing-buffer pointer is dereferenced one instruction before it is
+   tested for null (`53` §3a, a `HEAP-0` deviation).
+
+   ### The rest of the B0 table, for when this group ends
 
    `B0(00h)`/`B0(01h)` (kernel `malloc`/`free`) and `B0(51h)`/`B0(53h)` (Shift-JIS font
-   address helpers) are the only other real functions left in that table; the other
-   thirteen gaps are `docs/analysis/51`'s reserved stubs.
+   address helpers) are the only other real functions left in it; the other thirteen gaps
+   are `docs/analysis/51`'s reserved stubs and are pinned to the unimplemented stub by
+   `checkimage`'s `STUB-1`.
 
 4. **Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU. What is
    missing is the hardware setup that makes an event arrive at all, and **the BIOS has
