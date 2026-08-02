@@ -6,9 +6,10 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** starting §5 item 4, the **GPU**.
-> `docs/analysis/55-gpu-survey.md` is written; nothing below survey depth is read, nothing
-> is specified and nothing is built. The tree is clean and all four verification layers pass —
+> **Where the work is right now:** mid-group on the **GPU**, §5 item 4. Both analysis
+> documents are written (`docs/analysis/55-gpu-survey.md`, `56-gpu-driver.md`) and **all
+> nine entry points are read**. Nothing is specified and nothing is built — the spec is
+> the next thing to write. The tree is clean and all four verification layers pass —
 > `cmake --build build`, `ctest --test-dir build-tests` (25/25) and `tools/runimage.py
 > build/bios.bin`, which now reaches POST `0xF6` through nineteen self-test steps.
 
@@ -712,18 +713,28 @@ Four layers, none of which is complete:
      of them reaching hardware through one seven-word pointer table at `0xBFC0DE90`, and
      **none of them keeping any RAM state** — a first for a driver group here.
 
-   `55` §5 has the reading order: `A0(4Eh)`'s sync first, because six of the nine begin
-   with it and every failure path ends in it.
+   `docs/analysis/56-gpu-driver.md` then read all nine. What the spec has to decide:
 
-   Two things it already found that the spec will have to decide:
-
-   - **`A0(4Eh)`'s third timeout is dead code and the wait it guards is unbounded**
-     (`55` §4a). The counter is loaded in a branch delay slot on both paths, so the test
-     is always taken. A GPU that never reports ready hangs the machine and the diagnostic
-     written for that case can never print.
-   - **`A0(4Bh)` prints three unconditional debug lines on every call** (`55` §4b), so
-     every linked-list DMA the BIOS performs writes to the console. Shipped tracing, the
-     same shape as `docs/analysis/51`'s shipped stubs.
+   - **Neither of the two places that wait for `GPUSTAT` bit `0x04000000` can fail**
+     (`56` §1a, §3a). `A0(4Eh)`'s wait has no counter at all and the timeout report
+     guarding it is unreachable dead code; `A0(46h)`'s has a counter that reports once and
+     then **keeps waiting**. A GPU that never reports ready hangs the machine either way.
+   - **`A0(4Bh)` prints three unconditional debug lines on every call** (`56` §6), so every
+     linked-list DMA the BIOS performs writes to the console. Two of the register writes
+     sit in those `printf`s' branch delay slots. Shipped tracing, the same family as
+     `docs/analysis/51`'s shipped stubs.
+   - **`A0(4Bh)` zeroes the whole `DICR`** (`56` §6a), which is one register for all seven
+     DMA channels — so a linked-list transfer disables the CD-ROM's DMA interrupt too.
+   - **`A0(47h)`'s block count truncates** (`56` §4a), so a DMA rectangle whose word count
+     is not a multiple of sixteen moves less than it was asked to and reports nothing.
+     `A0(46h)`, doing the same job by CPU, moves all of them.
+   - **Only two of the nine have a return value** (`A0(4Dh)` and `A0(4Eh)`). The other
+     seven leave `$v0` holding whatever the last thing to touch it left — `A0(47h)` returns
+     `GP0`'s own address, `A0(49h)` returns the sync's result. `CHR-5a`'s question, seven
+     times over.
+   - **The image's own display init is unreachable** (`56` §8): `0xBFC00460` is a complete
+     GPU setup built out of `A0(48h)`/`A0(49h)`, and nothing in the 512 KB reaches it. It
+     is still the reference's own statement of a sane setup, and the only one there is.
 
 5. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
    calls `printf` through the A0 vector, so the shape exists and the first A-function has
