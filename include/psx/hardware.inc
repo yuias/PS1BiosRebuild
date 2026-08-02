@@ -184,15 +184,16 @@
 #define PSX_POST_SELFTEST_CARD_DIR 0xF1
 #define PSX_POST_SELFTEST_CDROM 0xF2
 #define PSX_POST_SELFTEST_CDROM_FS 0xF3
+#define PSX_POST_SELFTEST_EXIT 0xF4
 /*
  * The step block is 0xE0..0xEF with 0xEE excluded. PASSED moved to 0xEF when step 13
  * landed and to 0xF0 when step 14 did, because 0xEE is FAILED and SELF-1 requires a pass
  * never to be mistakable for one -- a new step takes the next free step code, not 0xEE.
  * It moved again to 0xF2 when step 15, DIR-14's, landed, to 0xF3 for CDC-17's, and to
- * 0xF4 for CDF-20a's.
+ * 0xF4 for CDF-20a's, and to 0xF5 for STD-8a's.
  */
 #define PSX_POST_SELFTEST_FAILED 0xEE
-#define PSX_POST_SELFTEST_PASSED 0xF4
+#define PSX_POST_SELFTEST_PASSED 0xF5
 
 /* Distinct high codes so a stall is immediately distinguishable from progress. */
 /* ABORT-4: an I/O abort unwound to the boot. Distinct from a fault and from a halt. */

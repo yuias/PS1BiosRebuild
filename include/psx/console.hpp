@@ -83,4 +83,26 @@ PsxTargetAddr psxDeviceOpAddr(int32_t (*op)());
 // src/kernel/console_shim.cpp.
 void psxVectorAddDummyTty();
 
+// STD-5: A0(96h), which C0(12h) calls at the end of the init. A0(97h) already has a
+// helper of its own in <psx/card_dir.hpp>.
+void psxVectorAddCdRomDevice();
+
+// STD-5: A0(97h). Declared here as well as in <psx/card_dir.hpp> so that installing a
+// console does not have to include the memory card's header to reach it.
+void psxVectorAddMemCardDevice();
+
+// STD-4: C0(1Ah) with 0. Not a vector crossing; a helper so that installing a console
+// does not link the whole memory card in with it.
+void psxVectorResetCardFindMode();
+
+// STD-7a: A0(3Ah), which psxExit hands off to. It does not come back in the reference --
+// its table entry is the thunk that calls A0(3Ah) -- and does here, because HEAP-9 keeps
+// the slot on the unimplemented stub.
+void psxVectorSystemError3A(int32_t code);
+
+// B0(38h), and A0(06h) through SYS-7's adjuster. Closes all sixteen descriptors BY
+// NUMBER -- free blocks included -- reinstalls the console with the selector C0(12h)
+// stored, and hands off to A0(3Ah) (STD-3).
+void psxExit(int32_t code);
+
 }  // extern "C"

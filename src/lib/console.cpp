@@ -86,9 +86,40 @@ void psxInitFileSystem(int32_t console) {
   for (uint32_t i = 0; i < count; ++i) {
     words[i] = 0;
   }
+  // STD-4: two words the reference clears here and CON-6 did not. Both belong to other
+  // groups, and C0(12h) is the only thing that resets either.
+  //
+  // The find mode goes through a helper rather than calling psxSetCardFindMode. Not
+  // SYS-11 -- both are kernel C-functions and a direct call would link -- but CHAIN-7's
+  // reason one level up: it would put the whole memory card, and through it the event and
+  // chain tables, into the link closure of every test that installs a console.
+  psxVectorResetCardFindMode();
+  psxResetListingBlock();
   psxInitConsole(console);
-  // CON-1: the reference adds the CD-ROM and memory card devices here. Both are out of
-  // scope -- they are drivers, not installers.
+  // STD-5: the reference registers both devices here, which corrects CDF-17. CON-1
+  // omitted them because neither driver existed; both do now.
+  //
+  // STD-5a: neither call removes first, so a second C0(12h) adds a second pair. Four
+  // calls fill a ten-slot table. Reproduced -- it is DEV-4's consequence, not a new
+  // decision.
+  psxVectorAddCdRomDevice();
+  psxVectorAddMemCardDevice();
+}
+
+// STD-3: B0(38h), and A0(06h) through SYS-7's adjuster.
+void psxExit(int32_t code) {
+  // By NUMBER, not by walking the table, so free blocks are closed too -- psxClose
+  // answers EBADF for those and nothing here reads a result.
+  for (int32_t fd = 0; fd < kPsxFileCount; ++fd) {
+    psxClose(fd);
+  }
+  // Reinstalled rather than removed, which resets putchar's column and the flow-control
+  // switch on the way (C0(1Bh)).
+  psxInitConsole(g_console);
+  // STD-7a: A0(3Ah)'s table entry is the thunk that calls A0(3Ah), so the reference hangs
+  // here. HEAP-9 keeps that slot on the stub, which returns -- so this returns, and so
+  // does psxExit.
+  psxVectorSystemError3A(code);
 }
 
 }  // extern "C"

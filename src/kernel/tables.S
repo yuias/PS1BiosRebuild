@@ -105,13 +105,14 @@ kB0Table:
     .word psxWrite                      /* B0(35h) */
     .word psxClose                      /* B0(36h) */
     .word psxIoctl                      /* B0(37h) */
-    Unimplemented 0x01                  /* B0(38h) */
+    .word psxExit                       /* B0(38h) */
     .word psxIsatty                     /* B0(39h) */
     .word psxGetc                       /* B0(3Ah) */
     .word psxPutc                       /* B0(3Bh) */
     .word psxGetchar                    /* B0(3Ch) */
     .word psxPutchar                    /* B0(3Dh) */
-    Unimplemented 0x01                  /* B0(3Eh) gets: deferred, see CHR-8 */
+    /* STD-2b: CHR-8 is closed. */
+    .word psxGets                       /* B0(3Eh) */
     .word psxPuts                       /* B0(3Fh) */
     .word psxFileOp40                   /* B0(40h) */
     .word psxFormatDevice               /* B0(41h) */

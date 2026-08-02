@@ -37,6 +37,19 @@ int32_t psxPutchar(int32_t c);
 // B0(3Fh). CHR-7: no trailing newline, and "<NULL>" for a null pointer.
 void psxPuts(const char* s);
 
+// B0(3Eh), and A0(3Dh) through SYS-7's adjuster. A line editor, not a read: it loops on
+// getchar, echoes through putchar, and handles six control characters (STD-2).
+//
+// Three things catch callers out:
+//
+//   * `buf` must be at least 126 BYTES. STD-2 bounds the line at 125 characters and puts
+//     the terminator on the byte after -- gets takes no size, so the reference chose one.
+//   * It NEVER returns null, and it cannot end on end of input: CHR-6's getchar has no
+//     way to report one, so only 0x0A or 0x0D leaves the loop.
+//   * Everything it refuses -- a full line, or a character the class table calls
+//     unprintable -- is answered with a 0x07 rather than dropped silently.
+const char* psxGets(char* buf);
+
 // CHR-2: the column putchar tracks. Exported so C0(1Bh) can clear it with the console
 // and so tests can observe it.
 int32_t psxTerminalColumn();

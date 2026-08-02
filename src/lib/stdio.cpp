@@ -9,6 +9,7 @@
 
 #include <psx/stdio.hpp>
 
+
 #include <psx/file.hpp>
 
 namespace {
@@ -97,6 +98,78 @@ void psxPuts(const char* s) {
   // do get CHR-3's treatment.
   for (; *s != '\0'; ++s) {
     psxPutchar(*s);
+  }
+}
+
+// STD-2: the line editor. Every wait is a getchar and every echo a putchar, so CHR-2's
+// column, tab expansion and CRLF all apply to what this prints.
+const char* psxGets(char* buf) {
+  // STD-2: 125 characters, and the terminator lands on buf[0x7D]. gets takes no size, so
+  // this bound is the reference's own and the caller has to know it.
+  char* const limit = buf + 0x7D;
+  char* p = buf;
+
+  for (;;) {
+    int32_t c = psxGetchar();
+
+    // Backspace and delete are one key. Nothing to erase is not an error and not a beep.
+    if (c == 0x08 || c == 0x7F) {
+      if (p > buf) {
+        --p;
+        psxPutchar(0x08);
+        psxPutchar(' ');
+        psxPutchar(0x08);
+      }
+      continue;
+    }
+
+    if (c == 0x0A || c == 0x0D) {
+      // putchar's newline emits '\r' first (CHR-2), which is what puts the cursor back
+      // for whatever prints next.
+      psxPutchar(0x0A);
+      *p = '\0';
+      return buf;
+    }
+
+    // Ctrl-V takes the next character verbatim, class test and all. It is the only way to
+    // put a control character into the buffer.
+    if (c == 0x16) {
+      c = psxGetchar();
+      if (p < limit) {
+        *p++ = static_cast<char>(c);
+        psxPutchar(c);
+      } else {
+        psxPutchar(0x07);
+      }
+      continue;
+    }
+
+    // Before the class test, and it has to be: a tab's own class is kCtypeSpace alone,
+    // which the mask below rejects. As a space it passes on the punct bit (STD-2a).
+    if (c == 0x09) {
+      c = ' ';
+    }
+
+    // STD-2a: the reference tests the class table against 0x97 -- upper | lower | digit |
+    // punct, and 0x80, which no table entry sets. Done locally rather than through
+    // psx::ctypeFlags, for FILE-4a's reason and with its guarantee: ctypeFlags is an
+    // A-function and this is kernel code, so SYS-11 forbids the direct call, and over the
+    // only range that can arrive here the two are exactly equivalent.
+    //
+    // Exactly, not approximately. CHR-6's getchar masks to seven bits, so c is 0x00-0x7F,
+    // and over that range the four bits are set for 0x20-0x7E and for nothing else -- the
+    // space included, on the punct bit its entry carries alongside space.
+    if (c < 0x20 || c > 0x7E) {
+      psxPutchar(0x07);
+      continue;
+    }
+
+    if (p < limit) {
+      *p++ = static_cast<char>(c);
+      psxPutchar(c);
+    } else {
+      psxPutchar(0x07);
+    }
   }
 }
 

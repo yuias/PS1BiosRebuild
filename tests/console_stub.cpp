@@ -56,9 +56,20 @@ const void* testDeviceEntry(PsxTargetAddr address) {
   return address == 0 ? nullptr : g_ops[address - 1];
 }
 
+uint32_t g_addCdRomCalls;
+uint32_t g_addMemCardCalls;
+uint32_t g_resetFindModeCalls;
+uint32_t g_systemError3ACalls;
+int32_t g_lastExitCode;
+
 void resetTestConsole() {
   g_opAddrCount = 0;
   g_addDummyTtyCalls = 0;
+  g_addCdRomCalls = 0;
+  g_addMemCardCalls = 0;
+  g_resetFindModeCalls = 0;
+  g_systemError3ACalls = 0;
+  g_lastExitCode = 0;
   g_ioAborts = 0;
   g_ioAbortArmed = false;
   // The text registry is device_stub.cpp's; resetTestDevices() owns clearing it.
@@ -104,6 +115,21 @@ void psxRomAddDevice(const PsxDevice* device) { psxAddDevice(device); }
 void psxVectorAddDummyTty() {
   ++g_addDummyTtyCalls;
   psxAddDummyTtyDevice();
+}
+
+// STD-5: counted, not performed. See console_stub.hpp for why these two differ from the
+// tty above.
+void psxVectorAddCdRomDevice() { ++g_addCdRomCalls; }
+
+void psxVectorAddMemCardDevice() { ++g_addMemCardCalls; }
+
+// STD-4: counted for the same reason -- performing it would link the card in.
+void psxVectorResetCardFindMode() { ++g_resetFindModeCalls; }
+
+// STD-7a: the reference's A0(3Ah) does not come back and ours does, so this returns too.
+void psxVectorSystemError3A(int32_t code) {
+  ++g_systemError3ACalls;
+  g_lastExitCode = code;
 }
 
 // FD-2b, DEV-2a: four stores to absolute low-memory addresses on the target. Nothing to

@@ -74,7 +74,12 @@ const void* testBufferPointer(PsxTargetAddr address) {
   return static_cast<const char*>(g_buffers[index - 1]) + (address % kBufferStride);
 }
 
+const char* g_readScript;
+uint32_t g_readIndex;
+
 void resetTestFileOps() {
+  g_readScript = nullptr;
+  g_readIndex = 0;
   for (auto& op : g_ops) {
     op = RecordedOp{};
   }
@@ -121,6 +126,16 @@ int32_t psxInvokeDeviceOpen(PsxTargetAddr op, PsxFileControlBlock* file,
 int32_t psxInvokeDeviceTransfer(PsxTargetAddr op, PsxFileControlBlock* file, int32_t dir) {
   if (dir == 2) {
     captureWrite(file, testBufferPointer(file->buffer), file->length);
+  }
+  // STD-2: a scripted read delivers one byte per call into the caller's own buffer, which
+  // is what lets a test drive psxGets. Through the TRANSFER path, not the read one: the
+  // dummy console does not set kPsxDeviceBlock, so FILE-8 dispatches its reads here.
+  if (dir == 1 && g_readScript != nullptr && g_readScript[g_readIndex] != '\0') {
+    void* const target = const_cast<void*>(testBufferPointer(file->buffer));
+    if (target != nullptr) {
+      *static_cast<char*>(target) = g_readScript[g_readIndex];
+      ++g_readIndex;
+    }
   }
   return record(op, file, dir, 0, nullptr);
 }

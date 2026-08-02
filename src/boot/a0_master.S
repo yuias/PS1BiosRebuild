@@ -156,8 +156,8 @@ kA0Master:
     .word psxCdDmaIrqHandler            /* A0(93h) */
     .word psxCdGetLastError             /* A0(94h) */
     .word psxCdInitDriver               /* A0(95h) */
-    /* CDF-17: nothing in the reference calls this, so the device exists only when
-     * software asks for it. kernelInit does not either. */
+    /* STD-5: C0(12h) calls this and A0(97h) at the end of the file-system init, so the
+     * boot registers "cdrom" the way it registers "tty". */
     .word psxAddCdRomDevice             /* A0(96h) */
     .word psxAddMemCardDevice           /* A0(97h) */
     .word psxAddConsoleDevice           /* A0(98h) */

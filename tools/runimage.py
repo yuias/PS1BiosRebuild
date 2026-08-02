@@ -69,7 +69,8 @@ EXPECTED = [
     (0xF1, "open(\"bu00:\") read the card's directory and did not find the name"),
     (0xF2, "the CD-ROM answered an Init on a CPU -- the project's first real device"),
     (0xF3, "a file was opened and read off an ISO 9660 disc"),
-    (0xF4, "self-test passed"),
+    (0xF4, "exit closed everything and put the console back"),
+    (0xF5, "self-test passed"),
     (0xFF, "deliberate halt"),
 ]
 

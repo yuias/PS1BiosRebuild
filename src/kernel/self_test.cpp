@@ -146,6 +146,21 @@ int32_t callRomFunction(const void* entry) {
   return v0;
 }
 
+// STD-5a: how many slots are taken. Removing the duplicates C0(12h) leaves would be the
+// obvious tidy-up and is not safe: psxRemoveDevice runs the device's deinit, and the CD
+// file system's closes five event handles it has not opened -- which frees event
+// descriptor 0 five times (CDF-16). So the self-test counts them instead and lives within
+// the ten.
+int32_t countDevices() {
+  int32_t used = 0;
+  for (uint32_t i = 0; i < kPsxDeviceCount; ++i) {
+    if (psxDeviceTable()[i].name != 0) {
+      ++used;
+    }
+  }
+  return used;
+}
+
 // Plausible values for a thread we never switch to -- OpenTh only stores them.
 constexpr PsxTargetAddr kDummyPc = 0x80010000;
 constexpr PsxTargetAddr kDummySp = 0x801FFF00;
@@ -501,13 +516,28 @@ void runSelfTest() {
           psxFileTable()[1].flags != kPsxStdoutMode) {
         fail();
       }
+      // STD-5a: "idempotent" is about DESCRIPTORS. Each call also registers "cdrom" and
+      // "bu" without removing either first, so the device table grows by two every time.
+      // The boot's own call left three; this is the second, so five.
+      if (countDevices() != 5) {
+        fail();
+      }
       // CON-4a: an unrecognised selector leaves no console and no standard descriptors.
       psxInitFileSystem(0x7F);
       if (psxFileTable()[0].flags != 0 || psxOpen("tty00:", 1) != -1) {
         fail();
       }
-      // Put the machine back the way the boot left it.
+      // CON-4a took the console away and STD-5a still added its two, so the count went
+      // up while the descriptors went away.
+      if (countDevices() != 6) {
+        fail();
+      }
+      // Put the machine back the way the boot left it -- except the device table, which
+      // no call puts back. A fourth C0(12h) would be the last one a ten-slot table fits.
       psxInitFileSystem(kPsxConsoleDummy);
+      if (countDevices() != 9) {
+        fail();
+      }
       postCode(PSX_POST_SELFTEST_CONSOLE);
 
       // 12. CHR-3. The column is the only state in the character group, and it is what
@@ -697,7 +727,7 @@ void runSelfTest() {
       // psxCardDeviceOpen through the descriptor, DIR-6 reads the card's header and
       // directory over the transport, and the name is not found.
       {
-        psxVectorAddMemCardDevice();
+        // STD-5b: registered by C0(12h) at boot, so finding it here is itself a check.
         psxStartCard();
         const int32_t fd = psxOpen("bu00:SELFTEST", 0x0001);
         // Mode 0x0001 has no create bit (DIR-9), so a name that is not on the card is a
@@ -706,7 +736,6 @@ void runSelfTest() {
           fail();
         }
         psxStopCard();
-        psxRemoveDevice("bu");
       }
       postCode(PSX_POST_SELFTEST_CARD_DIR);
 
@@ -799,7 +828,8 @@ void runSelfTest() {
       {
         // A0(96h): nothing in the reference calls this, so the self-test is standing in
         // for the software that would (CDF-17).
-        callA0NoArgs(0x96);
+        // STD-5b: "cdrom" is already registered -- C0(12h) does it, which is CDF-17's
+        // correction. The step opening a file through it is what proves that.
 
         // The five events, and the chain nodes step 16 removed. Only psxCdFsOpenEvents
         // writes the file system's own handle array, and the reference's only route to
@@ -858,13 +888,38 @@ void runSelfTest() {
         if (psxClose(fd) != fd) {
           fail();
         }
-        psxRemoveDevice("cdrom");
         // A0(56h) closes the five events and takes the chain nodes back off. It also
         // enters a critical section it never leaves (CDF-16), which is why nothing but
         // the pass and the halt follows it.
         callA0NoArgs(0x56);
       }
       postCode(PSX_POST_SELFTEST_CDROM_FS);
+
+      // 18. STD-8a. exit, which in the reference does not come back: it ends in A0(3Ah),
+      // whose table entry is the thunk that calls A0(3Ah) (HEAP-9). Ours keeps that slot
+      // on the unimplemented stub, so the call returns and so does psxExit -- which is
+      // what makes this a step at all.
+      //
+      // gets is NOT here and cannot be: the dummy console's read reports zero bytes, so
+      // CHR-6's getchar answers the same value forever and STD-2's loop never sees a
+      // newline. It is host-tested against a scripted read instead (STD-8).
+      {
+        const int32_t spare = psxOpen("tty00:", 3);
+        if (spare < 2) {
+          fail();
+        }
+        psxExit(0x2A);
+        // STD-3: sixteen closes by number, then C0(1Bh) again -- so the spare is gone and
+        // the two standard descriptors are back.
+        if (psxFileTable()[spare].flags != 0) {
+          fail();
+        }
+        if (psxFileTable()[0].flags != kPsxStdinMode ||
+            psxFileTable()[1].flags != kPsxStdoutMode) {
+          fail();
+        }
+      }
+      postCode(PSX_POST_SELFTEST_EXIT);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

@@ -109,6 +109,10 @@ PsxFileControlBlock* psxFileTable();
 // name, so a device whose name ends in one can never be opened.
 const char* psxResolveFileName(const char* name, PsxDevice** device, int32_t* unit);
 
+// STD-4: release the control block firstfile allocates once and never frees (DAPI-3).
+// C0(12h) is the only caller, and the only thing in the image that gives it back.
+void psxResetListingBlock();
+
 // DAPI-5: what a listing fills in. Caller-supplied, so the layout is an interface -- but
 // only these four fields are ever written, and nothing anywhere reads the struct back.
 // How much bigger it is than this is the caller's business (DAPI-14).

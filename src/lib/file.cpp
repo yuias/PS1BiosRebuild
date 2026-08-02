@@ -388,6 +388,10 @@ PsxFileControlBlock* g_listing;
 
 }  // namespace
 
+// STD-4: C0(12h) releases it, and nothing else in the image ever does. The pointer stays
+// private -- what a caller can do is give it back, not look at it.
+void psxResetListingBlock() { g_listing = nullptr; }
+
 int32_t psxDeleteFile(const char* name) { return dirOp(name, &PsxDevice::erase); }
 
 int32_t psxUndeleteFile(const char* name) { return dirOp(name, &PsxDevice::undelete); }

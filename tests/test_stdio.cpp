@@ -191,6 +191,111 @@ void testInitConsoleClearsTheColumn() {
   expectEq(psxTerminalColumn(), 0, "CHR-2: and cleared with the console");
 }
 
+// -- STD-2: gets ------------------------------------------------------------------
+
+// The line the caller types. Every psxGetchar takes one character; a script that runs out
+// answers 0 forever, which is what makes an unterminated line a hang rather than an end.
+void typeLine(const char* script) {
+  reset();
+  g_readScript = script;
+  g_readIndex = 0;
+}
+
+void testGetsReturnsItsOwnBufferOnANewline() {
+  char buf[126];
+  typeLine("hi\n");
+  expect(psxGets(buf) == buf, "STD-2: gets answers the buffer it was given");
+  expectText(buf, "hi", "STD-2: terminated where the newline was");
+  // The echo is putchar's, so the terminating 0x0A is a CRLF.
+  expectText(output(), "hi\r\n", "STD-2: and every character was echoed");
+}
+
+void testCarriageReturnEndsALineToo() {
+  char buf[126];
+  typeLine("ok\r");
+  psxGets(buf);
+  expectText(buf, "ok", "STD-2: 0x0D ends a line as 0x0A does");
+}
+
+void testBackspaceAndDeleteAreOneKey() {
+  char buf[126];
+  typeLine("abc\bx\n");
+  psxGets(buf);
+  expectText(buf, "abx", "STD-2: backspace erases one character");
+  expectText(output(), "abc\b \bx\r\n", "STD-2: and erases it on screen too");
+
+  typeLine("abc\x7f" "x\n");
+  psxGets(buf);
+  expectText(buf, "abx", "STD-2: delete does the same thing");
+}
+
+void testBackspaceOnAnEmptyLineDoesNothing() {
+  char buf[126];
+  typeLine("\b\bhi\n");
+  psxGets(buf);
+  expectText(buf, "hi", "STD-2: nothing to erase is not an error");
+  expectText(output(), "hi\r\n", "STD-2: and prints nothing -- not even a beep");
+}
+
+void testATabIsStoredAsASpace() {
+  char buf[126];
+  typeLine("a\tb\n");
+  psxGets(buf);
+  // STD-2: the conversion happens BEFORE the class test, and has to -- a tab's own class
+  // is kCtypeSpace alone, which the mask rejects.
+  expectText(buf, "a b", "STD-2: a tab becomes a space");
+  // And the echo is a space, so CHR-3's eight-column expansion never runs.
+  expectText(output(), "a b\r\n", "STD-2: echoed as a space, not expanded");
+}
+
+void testUnprintableCharactersBeep() {
+  char buf[126];
+  typeLine("a\x01\x1f" "b\n");
+  psxGets(buf);
+  expectText(buf, "ab", "STD-2: control characters do not reach the buffer");
+  expectText(output(), "a\a\ab\r\n", "STD-2: each one answers with a 0x07");
+}
+
+void testCtrlVTakesTheNextCharacterVerbatim() {
+  char buf[126];
+  typeLine("a\x16\x01" "b\n");
+  psxGets(buf);
+  // STD-2: the only way to put a control character in, and the class test is skipped.
+  expectEq(static_cast<unsigned char>(buf[1]), 0x01, "STD-2: Ctrl-V stores it raw");
+  expectText(buf, std::string("a\x01" "b"), "STD-2: and the line carries on");
+}
+
+void testTheLineIsBoundedAtOneHundredAndTwentyFive() {
+  char buf[126];
+  std::string script(200, 'x');
+  script += '\n';
+  typeLine(script.c_str());
+  psxGets(buf);
+  expectEq(static_cast<long>(std::strlen(buf)), 0x7D,
+           "STD-2: 125 characters, and the terminator is the 126th byte");
+  expectEq(static_cast<long>(buf[0x7D]), 0, "STD-2: which is where it lands");
+
+  // STD-2: the 75 refused characters each answered with a beep rather than overflowing.
+  const std::string echoed = output();
+  long beeps = 0;
+  for (const char c : echoed) {
+    if (c == 0x07) {
+      ++beeps;
+    }
+  }
+  expectEq(beeps, 200 - 0x7D, "STD-2: and every refusal beeped");
+}
+
+void testCtrlVIsBoundedToo() {
+  char buf[126];
+  std::string script(0x7D, 'x');
+  script += "\x16y\n";
+  typeLine(script.c_str());
+  psxGets(buf);
+  expectEq(static_cast<long>(std::strlen(buf)), 0x7D,
+           "STD-2: Ctrl-V respects the same bound");
+}
+
 }  // namespace
 
 int main() {
@@ -205,6 +310,15 @@ int main() {
   testGetcharNeverReportsFailure();
   testPuts();
   testInitConsoleClearsTheColumn();
+  testGetsReturnsItsOwnBufferOnANewline();
+  testCarriageReturnEndsALineToo();
+  testBackspaceAndDeleteAreOneKey();
+  testBackspaceOnAnEmptyLineDoesNothing();
+  testATabIsStoredAsASpace();
+  testUnprintableCharactersBeep();
+  testCtrlVTakesTheNextCharacterVerbatim();
+  testTheLineIsBoundedAtOneHundredAndTwentyFive();
+  testCtrlVIsBoundedToo();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

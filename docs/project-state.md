@@ -12,8 +12,8 @@ is the front door for running. This is the working document.
 
 | Table | Implemented | Total |
 | --- | --- | --- |
-| A0 | 76 | 192 |
-| B0 | 57 | 94 |
+| A0 | 87 | 192 |
+| B0 | 59 | 94 |
 | C0 | 21 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
@@ -59,8 +59,8 @@ is the front door for running. This is the working document.
   descriptor `0` and `stdout` on `1`, and `open("tty00:")` succeeds.
 - **Character I/O** (`docs/spec/24-character-io.md`): `getc`, `putc`, `getchar`,
   `putchar` and `puts`, published under six A0 slots as well. `putchar` is a terminal --
-  it expands tabs to an eight-column stop, sends CRLF and tracks a column. `gets` is
-  deferred (`CHR-8`).
+  it expands tabs to an eight-column stop, sends CRLF and tracks a column. `gets` landed
+  later, with `docs/spec/40-gets-and-exit.md`.
 - **`printf`** (`docs/spec/25-printf.md`): the full conversion set, flags, width,
   precision and the length modifiers, over `putchar`. With it, the three diagnostics
   `DEV-1`, `FD-5a` and `FILE-12` deferred are now emitted, and `B0(49h)`
@@ -145,6 +145,12 @@ is the front door for running. This is the working document.
   every entry point against an ISO image built in memory, and **the self-test opens and
   reads a file off a real disc in the emulator** (`CDF-20a`) -- `tools/makeiso.py` builds
   one and `tools/runimage.py` mounts it.
+- **`gets`, `exit`, and the init's two devices**
+  (`docs/spec/40-gets-and-exit.md`): the rest of stdio. `B0(3Eh)` is a line editor with
+  six control characters, a 125-character bound and a beep for everything it refuses --
+  `CHR-8`'s deferral, closed. `B0(38h)` closes all sixteen descriptors by number,
+  reinstalls the console and hands off to `A0(3Ah)`. And `C0(12h)` now registers `"cdrom"`
+  and `"bu"`, which is what the reference does and what `CDF-17` denied.
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -199,6 +205,7 @@ implementation and tests.
 | `DIR-4a`, `FILE-2a` | The same again, twice more, and both were load-bearing. `PROTO-8` called five A0 slots "read by nothing" having read only the driver that calls them; they are the card file system's completion flags. `FILE-2a` called `open`'s third argument a leftover register; it is `mode`, and the memory card reads a block count out of it. **"Nothing reads it" is a claim about code that does not exist yet.** |
 | `FIO-7d`, `DIR-4f` | **Structural symmetry is a hypothesis, not evidence.** `FIO-7d` implemented the asynchronous write's completion as the read's, on the argument that the two paths mirror each other everywhere else. All three of its claims were wrong (`AOP-4`), and `DIR-4f`'s invented event spec for the fifth outcome was wrong too. Mark what is taken on symmetry, and read it before anything is built on it — which is what `FIO-7d` did, and is why this cost one group rather than three. |
 | `CHAIN-2a`, `CARD-7d` | **A deferred open question is a debt, and the group it was deferred to has to pay it.** The card's `StartCard` calls a routine `docs/analysis/32` recorded as "what is this, group 2's" — and group 2 never came back. Nothing configured the controller port, so no transfer could clock a byte, and `DIR-14` recorded the symptom as an emulator limitation for four groups. Underneath it, the chain table's stride disagreed between the C++ and the assembly, which only a caller using a chain other than `0` could ever notice. **Neither was reachable by any layer below the emulator**, and the host stub for the chain table encoded the same mistake as the code. |
+| `CDF-17`, `STD-5` | **A grep is only as wide as the disassembly under it.** `CDF-17` claimed no thunk anywhere calls `A0(96h)`, from a grep over `tools/romdis.py assets/…` — the **ROM**. The thunk is in the relocated kernel, which has to be disassembled from its own slice at its own VMA, and `C0(12h)` has called `A0(96h)` and `A0(97h)` all along. `CON-1` had said so years of commits earlier. Same family as `DEV-2a` and `PROTO-8`: when writing "nothing calls this", name the disassembly the claim covers. |
 | `ABORT-3` | **A `jr $ra` is not evidence that a function returns.** `ioabort`'s was believed for three groups running, and the call before it turned out to be a `longjmp`. Read what a function calls, not only how it ends — the same failure as `DEV-2a`, one level down. |
 | `CHAIN-7`, `EVT-8`, `THR-8`, `SYSC-12`, `IRQ-8`, `DLV-7`, `RCNT-10` | Split the target-only part (a low-memory address read, a hardware register, an `rfe`) into its own translation unit so the logic stays portable and `tests/` substitutes a stub. Keeps test hooks out of the logic. |
 
@@ -353,6 +360,18 @@ Do not "fix" these; the tests assert them.
   position and the file's own size — so a one-byte read is an error, and reading past the
   end is `-1` rather than `0`.
 - A `"cdrom"` `close` is three instructions and returns `0` without looking at anything.
+- **`gets` bounds its line at 125 characters and beeps rather than overflowing** -- the one
+  place in the image where a bound is both present and reported. It also **cannot end**:
+  `getchar` has no way to report end of input, so only `0x0A` or `0x0D` leaves the loop and
+  it never returns null.
+- `gets` stores a **tab as a space** and `Ctrl-V` takes the next character verbatim, which
+  is the only way to get a control character into the buffer.
+- **`exit` ends in `A0(3Ah)`**, which is one of the four self-calling slots, so the
+  reference's `exit` hangs. It closes all sixteen descriptors **by number**, free blocks
+  included.
+- **`C0(12h)` is idempotent for descriptors and not for devices.** It registers `"cdrom"`
+  and `"bu"` without removing them first, so each call adds two more entries and a fourth
+  call fills the ten-slot table.
 - `A0(A6h)` answers `-1` when it cannot ask the drive, and `-1 & 0x10` is the shell-open
   bit -- so **an unanswerable drive is indistinguishable from an open lid**, and all four
   callers respond by reloading the volume (`CDF-4a`).
@@ -520,7 +539,7 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, and a whole CD-ROM command against a real drive | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
+| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, and `exit` | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
 
 ### Known gaps
 
@@ -601,9 +620,10 @@ Four layers, none of which is complete:
    the driver undelivers before every command, and which the file system neither opens nor
    tests. There is no group left to ask.
 
-2. **`gets` and the rest of stdio.** `B0(3Eh)` is an interactive line editor deferred by
-   `CHR-8`; `sprintf`/`sscanf` and the `A0(00h)`-`A0(09h)` file aliases' own behaviour
-   are unread. Smaller than anything above it.
+2. ~~**`gets` and the rest of stdio.**~~ Landed (`docs/analysis/50-gets-exit-and-the-init.md`,
+   `docs/spec/40-gets-and-exit.md`). There is no `sprintf` and no `sscanf` in the image,
+   and the `A0(00h)`-`A0(09h)` aliases hold the shared stub in ROM -- `SYS-7`'s adjuster
+   is all there is to them.
 
 3. **Drivers for the sources `C0(0Ch)` still only reports** — DMA, GPU, SPU. What is
    missing is the hardware setup that makes an event arrive at all. Neither the controller
@@ -665,9 +685,11 @@ Each is recorded at its site too.
 - What `ioctl`'s `0x6601` control-block flag bit is for. `0x6602` is closed: it asks a
   polled driver to service its hardware (`SIO-8a`), which is what keeps one channel
   drained while a reader blocks on another.
-- The kernel variable at `0x8644`. `0x8910` is `putchar`'s column (`CHR-2`), `0x890C` is
-  the flow-control kill switch (`RING-7`), and `0x7480` is closed — it is the control
-  block `firstfile` allocates once and never releases (`DAPI-3`).
+- ~~The kernel variable at `0x8644`.~~ Closed: it is the memory card's find mode
+  (`DIR-10`), which `C0(1Ah)` sets, `C0(1Dh)` reads and `C0(12h)` clears (`STD-4`).
+  `0x8910` is `putchar`'s column (`CHR-2`), `0x890C` is the flow-control kill switch
+  (`RING-7`), and `0x7480` is the control block `firstfile` allocates once and never
+  releases (`DAPI-3`) — `C0(12h)` is the only thing that gives it back.
 - Device flag bit `0x01` — set on both tty descriptors, clear on `cdrom` and `bu`.
   "Character device" is the obvious guess and stays one; nothing reads it.
 - ~~`A0(A1h)`, the system error the reference's boot ends in.~~ Closed
@@ -688,7 +710,9 @@ Each is recorded at its site too.
 - Whether `open`'s `mode` bits mean anything beyond "non-zero marks the block in use".
 - `0x6AE0`, `0x6AF0` and `0x2FC8` — the diagnostic path the full-table message and
   `lseek`'s bad-`whence` message both use. Needed before `FD-5a` can be closed.
-- The word at `0x8908`, immediately after the file table, which `B0(38h)` loads.
+- ~~The word at `0x8908`, immediately after the file table, which `B0(38h)` loads.~~
+  Closed: it is the console selector `C0(12h)` stores, and `B0(38h)` is the reader it was
+  stored for (`CON-6b`, `STD-3`). Being right after the table is a coincidence of layout.
 - What `SetRCnt`'s three `mode` argument bits mean. The mapping onto the counter's mode
   register is exact and tested (`RCNT-4a`); what the resulting hardware bits do is not
   established here.

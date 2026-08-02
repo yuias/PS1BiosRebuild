@@ -199,6 +199,53 @@ void testConsoleBehaviour() {
   expectEq(psxFileTable()[1].length, 5, "CON-2b: the length was stored");
 }
 
+// -- STD-4, STD-5: what else the init does ----------------------------------------
+
+void testInitFileSystemRegistersBothDriversAndClearsTwoWords() {
+  reset();
+  psxInitFileSystem(kPsxConsoleDummy);
+  // STD-5: the reference's C0(12h) ends with A0(96h) and A0(97h). CON-1 omitted them
+  // because neither driver existed; both do now, and CDF-17 was wrong to say nothing
+  // calls A0(96h).
+  expectEq(g_addCdRomCalls, 1u, "STD-5: the CD-ROM device is registered");
+  expectEq(g_addMemCardCalls, 1u, "STD-5: and the memory card");
+  // STD-4: the card's find mode goes back to 0 and firstfile's block is released.
+  expectEq(g_resetFindModeCalls, 1u, "STD-4: the card's find mode is reset");
+
+  // STD-5a: idempotent for descriptors, not for devices. Each call registers two more.
+  psxInitFileSystem(kPsxConsoleDummy);
+  expectEq(g_addCdRomCalls, 2u, "STD-5a: a second call registers a second cdrom");
+  expectEq(g_addMemCardCalls, 2u, "STD-5a: and a second bu");
+
+  // CON-4a's rejected selector still registers them -- the AddDevice calls are after
+  // psxInitConsole, and it is psxInitConsole that gives up early.
+  psxInitFileSystem(0x7F);
+  expectEq(g_addCdRomCalls, 3u, "STD-5a: even a selector CON-4a rejects");
+}
+
+// -- STD-3: exit ------------------------------------------------------------------
+
+void testExitClosesEverythingAndReinstallsTheConsole() {
+  reset();
+  psxInitFileSystem(kPsxConsoleDummy);
+  // Something open that is not one of the two standard descriptors.
+  const int32_t fd = psxOpen("tty00:", 3);
+  expect(fd >= 2, "a third descriptor opens");
+
+  resetTestConsole();
+  psxExit(0x2A);
+
+  // STD-3: sixteen closes by NUMBER, so free blocks are closed too and every block ends
+  // up free -- then C0(1Bh) reopens stdin and stdout.
+  expectEq(psxFileTable()[fd].flags, 0u, "STD-3: the extra descriptor is gone");
+  expectEq(psxFileTable()[0].flags, kPsxStdinMode, "STD-3: stdin comes back");
+  expectEq(psxFileTable()[1].flags, kPsxStdoutMode, "STD-3: and stdout");
+  // STD-7a: the reference does not come back from A0(3Ah); ours does, so the call is
+  // observable and psxExit returns.
+  expectEq(g_systemError3ACalls, 1u, "STD-7a: A0(3Ah) is reached");
+  expectEq(g_lastExitCode, 0x2A, "STD-3: with the caller's code");
+}
+
 }  // namespace
 
 int main() {
@@ -210,6 +257,8 @@ int main() {
   testInitFileSystemClearsTheTable();
   testInitFileSystemStoresTheSelector();
   testConsoleBehaviour();
+  testInitFileSystemRegistersBothDriversAndClearsTwoWords();
+  testExitClosesEverythingAndReinstallsTheConsole();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

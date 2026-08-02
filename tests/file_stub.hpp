@@ -61,4 +61,10 @@ extern char g_writtenBytes[kMaxWrittenBytes];
 extern uint32_t g_writtenCount;
 extern int32_t g_lastWriteFd;
 
+// STD-2: bytes a READ dispatch delivers, one per call, so a test can type a line at
+// psxGets. Null by default, in which case a read fills nothing and getchar keeps
+// answering 0 -- which is CHR-5's own test and has to keep working.
+extern const char* g_readScript;
+extern uint32_t g_readIndex;
+
 void resetTestFileOps();
