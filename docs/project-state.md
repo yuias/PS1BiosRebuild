@@ -6,11 +6,12 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** between groups. The **kernel's own allocator** landed
-> (§5 item 6), leaving one real function group in any table: the Shift-JIS font. The **GPU**
+> **Where the work is right now:** between groups, and **every real function in every
+> table is now implemented** — the Shift-JIS font was the last (§5 item 7). What is left in
+> the three tables is `docs/analysis/51`'s reserved stubs and the two deferred by choice. The **GPU**
 > landed before it, which was the last of §5 item 4 — the SPU and the DMA turned out to have no surface to implement. The tree
 > is clean and all four verification layers pass: `cmake --build build`, `ctest --test-dir
-> build-tests` (28/28) and `tools/runimage.py build/bios.bin`, which reaches POST `0xF7`
+> build-tests` (29/29) and `tools/runimage.py build/bios.bin`, which reaches POST `0xF7`
 > through twenty self-test steps. The tree is clean and all four verification layers pass —
 > `cmake --build build`, `ctest --test-dir build-tests` (25/25) and `tools/runimage.py
 > build/bios.bin`, which now reaches POST `0xF6` through nineteen self-test steps.
@@ -22,7 +23,7 @@ is the front door for running. This is the working document.
 | Table | Implemented | Total |
 | --- | --- | --- |
 | A0 | 100 | 192 |
-| B0 | 66 | 94 |
+| B0 | 68 | 94 |
 | C0 | 22 | 30 |
 
 `tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
@@ -182,6 +183,11 @@ is the front door for running. This is the working document.
   `docs/spec/06`'s but the word "malloc". Next fit with a rover, lazy forward-only
   coalescing, and a `free` that is one instruction of work. Fully portable: the first
   group since the file control block table with no target-only part at all.
+- **The Shift-JIS font** (`docs/spec/45-shift-jis-font.md`): `B0(51h)` and `B0(53h)`, a
+  Shift-JIS code to the address of its glyph. **The reference's glyphs are 104 KB of
+  bitmap artwork, which `docs/clean-room-policy.md` rule 3 forbids reproducing**, so the
+  interface is reproduced over a font of our own: `tools/makefont.py` builds the two
+  blocks at build time from a vendored, freely-licensed BDF (`licenses/README.md`).
 - **Event delivery**: the state machine is complete. `DeliverEvent` broadcasts to every
   matching enabled descriptor, either marking it or calling its callback; `WaitEvent`
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
@@ -200,8 +206,6 @@ is the front door for running. This is the working document.
   register sequence is verified against a fake in `tests/` and by nothing else. Everything
   else has come off this list: `CDC-17` runs a whole CD-ROM command against the emulator's
   drive, and `CARD-7d` a whole 140-step memory card read against a real card.
-- **The Shift-JIS font** -- `B0(51h)`/`B0(53h)`, the last two real functions in any table.
-  Surveyed (`docs/analysis/57` §5), unread below that.
 - **The SPU, and it never will be.** The image has no SPU surface at all: no address in
   `0x1F801C00`-`0x1F801E80` appears anywhere in it (`docs/analysis/55` §1). There is
   nothing to implement, so this is a fact rather than a gap.
@@ -420,6 +424,11 @@ Do not "fix" these; the tests assert them.
 - **`A0(51h)` never uppercases a filename that has no `':'` in it.** The prefix copy stops
   on the character after the one it stored, so with no `':'` to find it swallows the whole
   name -- `"prog.exe"` stays lowercase and only gains `";1"`.
+- **`B0(53h)`'s bucket trees do not cover every trail byte**, and the gaps read an
+  uninitialised stack byte as the bucket number -- in seven places. `B0(51h)` does not stop
+  it, because it range-checks the sixteen-bit code and never looks at the trail byte.
+- **The BIOS ships 104 KB of font, a fifth of the ROM, and never draws with it.** Nothing
+  in the image calls either font function; the shell does.
 - **The kernel's own allocator answers `0` from one failure path and `-1` from another**,
   for the same condition down two branches, so a caller cannot test the result with one
   comparison. Its `free` sets one bit and defers every other piece of work -- no merging,
@@ -800,11 +809,21 @@ Four layers, none of which is complete:
    the image calls any of the three**, so on an unmodified BIOS the kernel heap is never
    initialised and `B0(00h)` answers `0` forever.
 
-7. **The Shift-JIS font** — `B0(51h)`, `B0(53h)`. Last, and it has a problem the other
-   groups did not: **the return value is an address into a bitmap font in the reference
-   ROM**, which `docs/clean-room-policy.md` rule 3 forbids reproducing (`57` §5a). A
-   banner's text is not read by its caller; a glyph address is the whole result. The
-   decision has to be made in the spec and it is not obviously "substitute our own".
+7. ~~**The Shift-JIS font** — `B0(51h)`, `B0(53h)`.~~ Landed.
+   `docs/analysis/60-shift-jis-font.md`, `docs/spec/45-shift-jis-font.md`,
+   `src/lib/font.cpp`, `tools/makefont.py`.
+
+   **The clean-room problem was real and is solved by generating a font rather than
+   copying one.** The reference's glyphs are artwork; ours are built at build time from
+   `third_party/fonts/milkjf_k16.bdf`, whose licence chain — milkjf by permission of its
+   author, its kanji from Shinonome — is recorded in `licenses/README.md` with both texts.
+   `FONT-3a` states the one modification: sixteen rows squeezed into fifteen, losslessly
+   for 82% of glyphs and by at most six pixels for the rest.
+
+   The other thing worth carrying forward is `FONT-2a`: **the kanji anchors sit above the
+   codes they serve**, so the offset is negative for 31 of every 94 kanji. A reimplementation
+   that expands each bucket forward produces a table that is shifted rather than obviously
+   broken, and `tools/makefont.py` and `tests/` both check the map is dense to catch it.
 
 8. **Exercise the rest of the A-functions from the self-test.** Step 13 (`SELF-8`) now
    calls `printf` through the A0 vector, so the shape exists and the first A-function has

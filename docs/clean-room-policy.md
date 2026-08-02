@@ -42,6 +42,13 @@ Anyone intending to rely on the clean-room property should split the roles first
    notices, board IDs, logos and the startup animation are not reproduced. Our
    identification block and version banner carry our own text. Placement is
    matched only where a tool reads a fixed offset.
+
+   The largest single case is the **Shift-JIS font**: 104 KB of bitmap glyphs, a
+   fifth of the reference image, which `B0(51h)` returns the address of. The
+   interface is reproduced and the glyphs are not — `tools/makefont.py` builds
+   an equivalent table from freely-licensed material at build time. That is the
+   project's only third-party dependency; `licenses/README.md` records its
+   provenance and reproduces both licences that apply to it.
 4. **Specifications state behaviour and rationale, not code.** `docs/spec/`
    describes what must happen and why the hardware requires it.
    `docs/analysis/` holds the observations that produced those requirements and

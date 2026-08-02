@@ -31,6 +31,22 @@ set(PSX_ROM_SIZE 524288)
 set(PSX_ROM_BASE 0xBFC00000)
 set(PSX_LINK_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/src/link/bios.ld")
 
+# FONT-3: the Shift-JIS glyphs are generated, not committed. tools/makefont.py reads a
+# vendored, freely-licensed BDF and emits the two blocks in FONT-2's index order; the
+# reference's own glyphs are artwork and docs/clean-room-policy.md rule 3 forbids copying
+# them. licenses/README.md records the provenance.
+set(PSX_FONT_BIN "${CMAKE_CURRENT_BINARY_DIR}/font.bin")
+add_custom_command(
+    OUTPUT "${PSX_FONT_BIN}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/makefont.py"
+            --quiet
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/milkjf_k16.bdf"
+            "${PSX_FONT_BIN}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/makefont.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/milkjf_k16.bdf"
+    COMMENT "Generating the Shift-JIS glyph blocks")
+add_custom_target(psx_font DEPENDS "${PSX_FONT_BIN}")
+
 add_executable(bios.elf
     src/boot/reset.S
     src/boot/rom_version.S
@@ -46,6 +62,7 @@ add_executable(bios.elf
     src/boot/serial_rom_shim.cpp
     src/boot/card_directory.cpp
     src/boot/card_dir_rom_shim.cpp
+    src/boot/font_data.S
     src/boot/loader.cpp
     src/boot/loader_rom_shim.cpp
     src/boot/exec.S
@@ -75,6 +92,7 @@ add_executable(bios.elf
     src/kernel/console_shim.cpp
     src/kernel/card_shim.cpp
     src/kernel/pad_shim.cpp
+    src/kernel/font_shim.cpp
     src/kernel/printf_thunk.S
     src/kernel/kernel_init.cpp
     src/kernel/self_test.cpp
@@ -96,6 +114,7 @@ add_executable(bios.elf
     src/lib/file.cpp
     src/lib/console.cpp
     src/lib/console_ring.cpp
+    src/lib/font.cpp
     src/lib/kernel_heap.cpp
     src/lib/card.cpp
     src/lib/port_node.cpp
@@ -108,6 +127,14 @@ target_include_directories(bios.elf PRIVATE include)
 # Selects the ROM-placement attribute in <psx/rom_section.hpp>. tests/ leaves it
 # undefined so the same sources build natively.
 target_compile_definitions(bios.elf PRIVATE PSX_TARGET=1)
+
+# src/boot/font_data.S includes the generated blocks with .incbin, which searches the
+# assembler's include path -- so the build directory goes on it rather than the path being
+# baked into the source.
+add_dependencies(bios.elf psx_font)
+target_include_directories(bios.elf PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+set_source_files_properties(src/boot/font_data.S PROPERTIES
+    OBJECT_DEPENDS "${PSX_FONT_BIN}")
 if(PSX_SELF_TEST)
   target_compile_definitions(bios.elf PRIVATE PSX_SELF_TEST=1)
 endif()

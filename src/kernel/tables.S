@@ -139,7 +139,10 @@ kB0Table:
     .word psxCardWrite                  /* B0(4Eh) */
     .word psxCardRead                   /* B0(4Fh) */
     .word psxNewCard                    /* B0(50h) */
-    Unimplemented 0x03                  /* B0(51h)-B0(53h) */
+    /* docs/spec/45-shift-jis-font.md, FONT-1. B0(52h) is a reserved stub. */
+    .word psxSjisGlyphAddress           /* B0(51h) */
+    Unimplemented 0x01                  /* B0(52h) */
+    .word psxSjisGlyphIndex             /* B0(53h) */
     .word psxGetErrno                   /* B0(54h) */
     .word psxGetError                   /* B0(55h) */
     .word getC0TableAddr                /* B0(56h) */

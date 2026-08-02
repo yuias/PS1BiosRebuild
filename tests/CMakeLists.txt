@@ -47,6 +47,7 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/file.cpp"
     "${PSX_ROOT}/src/lib/console.cpp"
     "${PSX_ROOT}/src/lib/console_ring.cpp"
+    "${PSX_ROOT}/src/lib/font.cpp"
     "${PSX_ROOT}/src/lib/kernel_heap.cpp"
     "${PSX_ROOT}/src/lib/card.cpp"
     "${PSX_ROOT}/src/lib/port_node.cpp"
@@ -142,6 +143,11 @@ target_compile_options(test_card PRIVATE -Wall -Wextra)
 
 # PAD-9: pad_stub.cpp supplies psxKernelPrintf so PAD-7a's argument can be read back, so
 # this one links the io stubs individually rather than taking printf_stub.cpp with them.
+# FONT-5: one accessor is all the fake part is -- the map is arithmetic.
+add_executable(test_font test_font.cpp font_stub.cpp)
+target_link_libraries(test_font PRIVATE psx_lib)
+target_compile_options(test_font PRIVATE -Wall -Wextra)
+
 # KMEM-8: no hardware at all, so there is no stub -- the heap is an array in the test.
 add_executable(test_kernel_heap test_kernel_heap.cpp)
 target_link_libraries(test_kernel_heap PRIVATE psx_lib)
@@ -236,6 +242,7 @@ add_test(NAME pad COMMAND test_pad)
 add_test(NAME gpu COMMAND test_gpu)
 add_test(NAME loader COMMAND test_loader)
 add_test(NAME kernel_heap COMMAND test_kernel_heap)
+add_test(NAME font COMMAND test_font)
 add_test(NAME card_dir COMMAND test_card_dir)
 add_test(NAME cdrom COMMAND test_cdrom)
 add_test(NAME cdrom_cmd COMMAND test_cdrom_cmd)

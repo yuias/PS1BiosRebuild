@@ -227,6 +227,9 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
     0x14: ("psxStopPad", "PAD-1"),
     0x15: ("psxSetupPad", "PAD-1"),
     0x16: ("psxUpdatePad", "PAD-1"),
+    # docs/spec/45-shift-jis-font.md, FONT-1.
+    0x51: ("psxSjisGlyphAddress", "FONT-1"),
+    0x53: ("psxSjisGlyphIndex", "FONT-1"),
     # docs/spec/44-kernel-allocator.md, KMEM-1.
     0x00: ("psxKernelMalloc", "KMEM-1"),
     0x01: ("psxKernelFree", "KMEM-1"),
@@ -404,6 +407,10 @@ class Rom:
         off = cpu_addr - ROM_BASE
         return struct.unpack("<I", self.data[off:off + 4])[0]
 
+    def romBytes(self, cpu_addr: int, count: int) -> bytes:
+        off = cpu_addr - ROM_BASE
+        return self.data[off:off + count]
+
     def kernelWord(self, ram_addr: int) -> int:
         off = self.kernel_rom + (ram_addr - KERNEL_BASE)
         return struct.unpack("<I", self.data[off:off + 4])[0]
@@ -537,6 +544,24 @@ def checkTables(rom: Rom) -> None:
                   f"at {want:#010x}")
             check(rom.isKernelAddr(want), requirement,
                   f"{name} at {want:#010x} is not in the relocated kernel")
+
+    # FONT-6: the generated glyph blocks are present, ROM-resident and the right size.
+    # A build whose font failed to regenerate would otherwise link an old or truncated
+    # table and nothing else would notice.
+    fontBlocks = (
+        ("kPsxFontNonKanjiBlock", 524 * 30),
+        ("kPsxFontKanjiBlock", 2965 * 30),
+    )
+    for name, size in fontBlocks:
+        addr = rom.symbols.get(name)
+        if addr is None:
+            check(False, "FONT-6", f"{name} is missing")
+            continue
+        check(rom.isRomAddr(addr), "FONT-6", f"{name} at {addr:#010x} is not ROM-resident")
+        # A block of the right size cannot be all zero: the map is dense, so every cell
+        # holds a glyph, and a run of 30 zero bytes at the end would mean a short file.
+        tail = rom.romBytes(addr + size - 30, 30)
+        check(any(tail), "FONT-6", f"{name}'s last glyph is blank -- the table is short")
 
     # The pinned slots hold the right function, and A-functions are ROM-resident.
     stub = rom.symbols.get("syscallUnimplemented")
