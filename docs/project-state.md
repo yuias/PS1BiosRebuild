@@ -639,8 +639,19 @@ Four layers, none of which is complete:
    `InitPad` prints a banner, and `docs/clean-room-policy.md` says the text cannot be ours
    to copy.
 
-   The question it opens: **two drivers, one port, one chain, one frame interrupt**, and
-   nothing seen so far arbitrates between them.
+   **`docs/analysis/53-pad-driver.md` reads the first two steps** — the node, the port
+   reset, the per-frame poll, `InitPad`/`StartPad`/`StopPad` — and answers the question the
+   survey opened: nothing arbitrates because **there is only one node**. `StartPad` and
+   `StartCard` are the same routine registering the same node at `0x74A8`, whose handler
+   reads both pads, acknowledges VBLANK and then does the card's frame work, each gated by
+   its own flag. `StopCard` and `StopPad` both remove it, so **stopping either subsystem
+   stops the other**.
+
+   That makes `SCHED-1` incomplete rather than wrong: our card node does everything the
+   reference's does except leave room in front of itself for the pad.
+
+   Left to read: `B0(15h)`/`B0(16h)`, which are a second driver on separate state and are
+   called *from the handler* rather than by a caller (`53` §5).
 
    `B0(00h)`/`B0(01h)` (kernel `malloc`/`free`) and `B0(51h)`/`B0(53h)` (Shift-JIS font
    address helpers) are the only other real functions left in that table; the other
