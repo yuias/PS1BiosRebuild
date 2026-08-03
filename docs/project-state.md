@@ -7,10 +7,12 @@ how the work is done, what the verification does and does not cover, and what is
 is the front door for running. This is the working document.
 
 > **Where the work is right now:** between groups, with nothing half-done — and **the
-> image does its job: it boots software off a disc.** The boot tail
-> (`docs/spec/46-boot-tail.md`) reads `SYSTEM.CNF`, sizes the kernel's tables from it,
-> zeroes user RAM, loads the boot file and runs it; `tools/runimage.py`'s trace now ends
-> at POST `0xAA`, written by a program the image loaded off an ISO.
+> image does its job: it boots software off a disc, a commercial title included.** The
+> boot tail (`docs/spec/46-boot-tail.md`) reads `SYSTEM.CNF`, sizes the kernel's tables
+> from it, zeroes user RAM, loads the boot file and runs it; `tools/runimage.py`'s trace
+> ends at POST `0xAA`, written by a program the image loaded off an ISO, and Tales of
+> Phantasia (SLPS-01770) boots to its own library init on a `-DPSX_SELF_TEST=OFF` build
+> (§5.1).
 >
 > **Every real function in every table is implemented**, the four the table survey had
 > missed included (`docs/analysis/61` §8). What is left in the three tables is
@@ -370,10 +372,13 @@ section syscalls use mask `0x404` = `IEp | Im[2]`.
 ### The boot's interrupts come from a defect
 
 Nothing in the boot deliberately enables interrupts before the disc is read. What does
-it is `CdInit`'s unpaired `ExitCriticalSection` — the "exits a critical section it never
-entered" quirk (CDF-13) — which both the reference's tail and ours lean on (TAIL-5).
-Skip that call and the first CD transfer of the boot waits forever for an interrupt
-that cannot be taken; that is how it was found.
+it is the CD init's unpaired `ExitCriticalSection` — the "exits a critical section it
+never entered" quirk (CDF-13, in `psxCdFsOpenEvents`) — which both the reference's tail
+and ours lean on (TAIL-5). Skip that call and the first CD transfer of the boot waits
+forever for an interrupt that cannot be taken; that is how it was found. And `A0(54h)`
+itself cannot be called whole on this emulator — its retry loop re-issues `Init` and
+never sees a cold drive's completion — so the tail assembles it from parts, the
+self-test's step 17 shape (TAIL-5, `docs/emulator-harness.md` §5a-ii).
 
 ### `I_STAT = ~bit` to acknowledge
 
@@ -753,6 +758,13 @@ Four layers, none of which is complete:
   pinned, and their table wiring is the same `SELF-9`-shaped gap as `KMEM-8`'s. The
   cold tail's failure arm is negative-tested: a `SYSTEM.CNF` naming a missing boot file
   ends the trace at `0x0F`, which `runimage.py` names.
+- **The self-test build is not the shipping configuration, and the two differ.**
+  `runimage.py` gates the `PSX_SELF_TEST` build, whose self-test leaves the drive
+  initialised — which hid TAIL-5's cold-drive wedge until a real disc forced a
+  `-DPSX_SELF_TEST=OFF` build (§5.1). A no-self-test boot against the harness ISO is
+  worth a periodic manual run until the harness grows a second gate; and the self-test's
+  CD step pins the harness disc's `SYSTEM.CNF` byte-for-byte, so a real disc **requires**
+  the OFF build.
 - **The kernel allocator and the Shift-JIS font** (`KMEM-8`, `FONT-6`). Both are pure
   computation with no hardware, so `tests/` covers their logic completely; what is not
   covered is their table wiring and their reachability through the vectors, which is the
@@ -774,14 +786,24 @@ first sentence promises. What follows is what remains, ordered by value.
 
 Nothing here is half-done. Any of them can be started cold.
 
-### 5.1 Boot a real thing
+### 5.1 Boot a real thing — done, and it found two bugs on the way
 
-The acceptance program is six instructions. The obvious next confidence step is
-something not built by this tree: a homebrew PS-EXE (an SDK example, a PSn00bSDK
-sample) on a disc image, or a commercial title's boot sequence watched as far as it
-gets. That is a testing task, not a group — no analysis, no spec, just
-`tools/makeiso.py` growing a way to carry an arbitrary EXE, and honest notes about
-what breaks. What breaks becomes the queue.
+**A commercial title boots.** Tales of Phantasia (SLPS-01770, CUE+BIN) on a
+`-DPSX_SELF_TEST=OFF` build: its `SYSTEM.CNF` parsed (`EVENT = 16` hex — twenty-two
+descriptors, so the configurable tables earned their keep on the first real input),
+its 490 KB executable loaded off the disc, and its own libraries came up — `ResetGraph`
+and `CD_init` printed through our `putchar`, the pads polled, the memory card read.
+Headless, so how far the game gets past library init is unestablished; watching it
+with a display is the natural follow-up.
+
+Two things only a real run could teach, both fixed and both in TAIL-5's revision:
+the `"cdrom"` device's init hook is a stub, so nothing before the tail arms the drive
+at all — and `A0(54h)` called whole never converges on a cold drive in this emulator,
+so the tail assembles it from parts (the self-test's step 17 shape). **Every earlier
+acceptance run had silently inherited a drive the self-test had already initialised**
+— the `PSX_SELF_TEST=OFF` configuration had never been booted, and it is the
+configuration a real disc needs, because the self-test's CD step asserts the harness
+disc's `SYSTEM.CNF` byte-for-byte. §4's blind-spot list gains that entry.
 
 ### 5.2 `strtok` — the last small function group
 

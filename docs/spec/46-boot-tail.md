@@ -22,7 +22,7 @@ psxBootTail(warm):
     post(7)
     # the shell would run here          TAIL-2
     post(8)
-    # A0(54h) would run here            TAIL-5
+    cdInit()                           # TAIL-5: A0(54h), assembled from its parts
     # the PIO shell hook would run here TAIL-3
     printf(<our bootstrap banner>)
     arm -> stop                        # 0x386
@@ -80,17 +80,34 @@ ever surfaces them.
 `kernelInit`'s existing single arm (ABORT-4, halt `0xFD`) covers everything before the
 tail and is unchanged; the tail's first re-arm supersedes it from POST 7 on.
 
-## TAIL-5: The CdInit call is load-bearing, twice over
+## TAIL-5: The CdInit call is load-bearing, twice over — and assembled from parts
 
-The reference calls `A0(54h)` after POST 8 (`61` §3), and ours does too — a direct call,
-as the reference's `jal` is. A first draft of this spec skipped it as redundant with
-`C0(12h)`'s device init, and the image hung opening `SYSTEM.CNF`: **`psxCdFsInit`'s
-unpaired `ExitCriticalSection` (CDF-13's quirk) is what guarantees interrupts are
-enabled before the first CD transfer of the boot.** The boot arrives here with whatever
-interrupt state the code before it left — in ours, the self-test's — and nothing else
-in the tail turns interrupts on before the drive needs them. The reference's boot leans
-on the same accident, which is presumably why the "init exits a critical section it
-never entered" defect could never have been noticed from behaviour.
+The reference calls `A0(54h)` after POST 8 (`61` §3). Two drafts of this requirement
+were wrong, and both failures were on a CPU:
+
+1. **It cannot be skipped as redundant with `C0(12h)`.** The `"cdrom"` device's init
+   hook is a stub (CDF-16); nothing before the tail arms the drive. And
+   `psxCdFsOpenEvents`' unpaired `ExitCriticalSection` (CDF-13's quirk) is what
+   guarantees interrupts are enabled before the boot's first CD transfer — the boot
+   arrives here with whatever interrupt state the code before it left, and nothing
+   else in the tail turns interrupts on before the drive needs them. The reference's
+   boot leans on the same accident, which is presumably why the "exits a critical
+   section it never entered" defect could never have been noticed from behaviour.
+2. **It cannot be a direct `A0(54h)` call either, on this emulator.** `psxCdFsInit`
+   retries `A0(95h)` until it answers non-zero, each retry re-issues `Init`, and from
+   a cold drive the completion never lands inside any attempt's poll window
+   (`docs/emulator-harness.md` §5a-ii; found when the first `PSX_SELF_TEST=OFF` build
+   wedged at POST 8 — every earlier run had inherited a drive the self-test's step 16
+   had already initialised).
+
+So the tail assembles `A0(54h)` out of its parts, exactly as the self-test's step 17
+does: `psxCdFsOpenEvents` (events, chain nodes, and the interrupt-enabling `ExitCS`),
+one discarded `psxCdInitDriver`, CDC-4c's completion rule — the first command the
+driver **accepts** proves the `Init` landed — that command's own INT3, and
+`psxCdLoadVolume`, whose result is not examined: a drive with no readable disc fails
+here, the CNF open then fails, and the default boot file's load turns that into POST
+`0x0F`. Both waits are bounded by step 17's limit and end in `bootStop()`. On the
+console both shapes converge; the drive ends in the same state.
 
 ## TAIL-6: Reading `SYSTEM.CNF`
 
