@@ -805,6 +805,29 @@ acceptance run had silently inherited a drive the self-test had already initiali
 configuration a real disc needs, because the self-test's CD step asserts the harness
 disc's `SYSTEM.CNF` byte-for-byte. §4's blind-spot list gains that entry.
 
+### 5.1a The kernel patch surface — analysed and specified, not yet implemented
+
+**Ace Combat 2 (SLPS-00830) crashes the shipping build at its pad init, and the cause
+is a class, not a bug.** Its libraries write machine code into kernel RAM at fixed
+offsets from the addresses our own tables publish — `B0(5Bh)` and `C0(06h)` — and call
+other offsets directly. On the reference those offsets land on code *designed to be
+overwritten*; on ours they land in `psxInitPad`'s prologue and the live exception
+entry. `docs/analysis/62-kernel-pad-patches.md` has the whole mechanism measured
+(including the part the reference itself plays: it patches its own exception handler
+at `E + 0x70` on the `B0(15h)` path), and `docs/spec/47-kernel-patch-surface.md` turns
+it into `PATCH-1..10`.
+
+The implementation is a real group and is **not started**: re-slot
+`exception_entry.S` to the byte-fixed layout (`PATCH-2/3`), add the hook install and
+the `X` routine (`PATCH-4/5`), rebuild the poll/transfer interior as a fixed-layout
+assembly region anchored to `psxChangeClearPad` (`PATCH-6..9`), and grow `checkimage`
+and the emulator gate (`PATCH-10`). One question is deliberately left open in the spec
+and must be measured on retail before the deliver exit ships: whether `X`'s fast path
+really resumes without touching `SR`/`rfe` (`PATCH-5`).
+
+Until this lands, titles on the `Ver 3.0` outdated pad driver (Namco's habit) will
+fault the same way; titles that patch nothing (Tales of Phantasia) are unaffected.
+
 ### 5.2 `strtok` — the last small function group
 
 `A0(23h)`, deferred since the string library because the reference **copies its input into
