@@ -10,6 +10,7 @@
 #include <psx/boot_tail.hpp>
 
 #include <psx/cdrom.hpp>
+#include <psx/cdrom_cmd.hpp>
 #include <psx/cdrom_fs.hpp>
 #include <psx/console_ring.hpp>
 #include <psx/event.hpp>
@@ -58,6 +59,12 @@ char g_cnfBuffer[kPsxCnfBufferBytes + 1];
 // TAIL-11: the boot's own header, separate from A0(51h)'s (the reference keeps them
 // apart too).
 PsxExecHeader g_header;
+
+// TAIL-5: the init wait's bound and sentinel, the self-test's own (step 17). The
+// limit is minutes of emulated time -- a drive that has not answered by then is not
+// going to, and POST 0x0F beats a silent hang.
+constexpr uint32_t kCdInitPollLimit = 1u << 20;
+constexpr uint8_t kCdInitStatusMarker = 0xA5;
 
 void writeWord(uint32_t address, uint32_t value) {
   *reinterpret_cast<volatile uint32_t*>(PSX_KSEG1_BASE + address) = value;
@@ -307,10 +314,39 @@ void psxSetMem(uint32_t megabytes) {
   postCode(PSX_POST_TAIL_ENTERED);
   // TAIL-2: the reference copies the shell out of ROM and calls it here.
   postCode(PSX_POST_TAIL_NO_SHELL);
-  // TAIL-5: load-bearing beyond the drive reset -- psxCdFsInit's unpaired
-  // ExitCriticalSection (CDF-13) is what turns interrupts on before the boot's
-  // first CD transfer. TAIL-3: the two PIO probes are not performed at all.
-  psxCdFsInit();
+  // TAIL-5: the reference calls A0(54h) here, and it is load-bearing twice over --
+  // the drive init, and psxCdFsOpenEvents' unpaired ExitCriticalSection (CDF-13),
+  // which is what turns interrupts on before the boot's first CD transfer. But
+  // A0(54h)'s completion poll re-issues Init on every retry, and from a cold drive
+  // on this emulator that never converges (docs/emulator-harness.md §5a-ii). So the
+  // tail assembles A0(54h) out of its parts, exactly as the self-test's step 17
+  // does: the events and nodes, one discarded Init, and CDC-4c's rule -- the first
+  // command the driver ACCEPTS is the first proof the Init completed. On the
+  // console both shapes converge; the drive ends in the same state.
+  //
+  // TAIL-3: the two PIO probes are not performed at all.
+  psxCdFsOpenEvents();
+  (void)psxCdInitDriver();
+  {
+    volatile uint8_t status = kCdInitStatusMarker;
+    uint32_t polls = 0;
+    while (psxCdAsyncGetStatus(const_cast<uint8_t*>(&status)) != 1) {
+      if (++polls > kCdInitPollLimit) {
+        bootStop();
+      }
+    }
+    // Its INT3 too, so the driver is idle before the CNF open asks for it.
+    polls = 0;
+    while (status == kCdInitStatusMarker) {
+      if (++polls > kCdInitPollLimit) {
+        bootStop();
+      }
+    }
+  }
+  // A0(54h)'s last act. The result is not examined: a drive with no readable disc
+  // fails here, the CNF open then fails, and the default boot file's load turns
+  // that into the reference's own ending -- POST 0x0F.
+  (void)psxCdLoadVolume();
   psxPrintf(kBanner);
   if (psxSetjmp(psxIoAbortBuf) != 0) {  // 0x386
     bootStop();
