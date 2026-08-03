@@ -17,13 +17,16 @@ pad, the GPU entry points, the program loader, the kernel's own allocator and th
 Shift-JIS font — the last over a freely-licensed font of our own, since the reference's
 glyphs are artwork the clean-room policy forbids reproducing.
 
-**The image does the job the first paragraph promises: it boots software.** The boot
-reads `SYSTEM.CNF` off the disc, sizes the kernel's tables from it, loads the boot
-file and runs it (`docs/spec/46-boot-tail.md`) — and `tools/runimage.py` proves it in
-seconds: a twenty-one-step boot self-test drives threads, syscalls, events, timers,
-file I/O, a real memory card read, a real CD-ROM command, a file read off an ISO 9660
-disc, controller polling and the GPU to POST `0xF8`, and the boot then loads a PS-EXE
-off a generated disc image and runs it to that program's own POST code.
+**The image does the job the first paragraph promises: it boots software — a
+commercial title included.** The boot reads `SYSTEM.CNF` off the disc, sizes the
+kernel's tables from it, loads the boot file and runs it
+(`docs/spec/46-boot-tail.md`). `tools/runimage.py` proves it in seconds: a
+twenty-one-step boot self-test drives threads, syscalls, events, timers, file I/O, a
+real memory card read, a real CD-ROM command, a file read off an ISO 9660 disc,
+controller polling and the GPU to POST `0xF8`, and the boot then loads a PS-EXE off a
+generated disc image and runs it to that program's own POST code. Tales of Phantasia
+(SLPS-01770) boots through the same path to its own library init — see "Booting a
+disc" below for the configuration that needs.
 
 ## Requirements
 
@@ -92,7 +95,34 @@ PCSX_REDUX=~/PCSX-Redux-HEAD-x86_64.AppImage python3 tools/runimage.py build/bio
 That boots the image and checks its POST trace, including the twenty-one-step boot
 self-test ([`docs/spec/18-boot-self-test.md`](docs/spec/18-boot-self-test.md)) that
 exercises syscalls, interrupts, events, file I/O and real device transfers — none of
-which the host tests can reach. Build with `-DPSX_SELF_TEST=OFF` to leave it out.
+which the host tests can reach.
+
+## Booting a disc
+
+The default build is the **gated** configuration: its self-test runs before the boot
+and asserts the harness disc's content — the `SYSTEM.CNF` on `tools/makeiso.py`'s ISO,
+byte for byte — so it fails (POST `0xEE`) against any other disc by design. To boot a
+real disc image, build the **shipping** configuration into its own directory:
+
+```sh
+cmake -B build-nost -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mipsel-psx.cmake \
+      -DPSX_SELF_TEST=OFF
+cmake --build build-nost
+```
+
+and hand it to the emulator with the disc (CUE+BIN or ISO, PCSX-Redux takes either):
+
+```sh
+pcsx-redux -cli -logfile boot.log -interpreter \
+    -iso game.cue -bios build-nost/bios.bin -run
+```
+
+`-logfile` is where to watch: the boot's own diagnostics (`tail:`, `cnf:`) and the
+game's early library prints all arrive through the kernel's `putchar`. Drop `-cli` on
+a machine with a display to see the game itself. Keep both directories — `build` is
+what `runimage.py` gates, and the two configurations genuinely differ (the self-test
+leaves the CD drive initialised, which once hid a cold-boot bug;
+`docs/project-state.md` §4 has the record).
 
 ## Building on Windows
 
