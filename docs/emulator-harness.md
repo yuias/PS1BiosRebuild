@@ -11,8 +11,8 @@ blind to (§4).
 
 ## 1. Verdict: WSL is enough
 
-**PCSX-Redux runs headless under WSL with no display server involved.** Verified on this
-machine by unsetting `DISPLAY` and `WAYLAND_DISPLAY` and running anyway.
+**PCSX-Redux runs headless under WSL with no display server involved.** Verified by
+unsetting `DISPLAY` and `WAYLAND_DISPLAY` and running anyway.
 
 `-cli` (equivalently `-no-ui`) selects the emulator's text UI instead of the ImGui one, so
 no OpenGL context is created and WSLg, `/dev/dri` and GPU passthrough are all irrelevant.
@@ -23,24 +23,18 @@ A native Windows session is **not** required. It is worth having only if you wan
 graphical debugger — the memory/disassembly/breakpoint windows — which is a real
 convenience for a stubborn bug but is not on the critical path.
 
-### Why the README's advice is out of date here
+### When the README's advice does not apply
 
 `README.md` suggests building under WSL and reaching the image from Windows at
-`\\wsl.localhost\<distro>\...`. On this machine that indirection is unnecessary: the
-working tree lives on a Windows drive, mounted into WSL, and both sides see the same
-bytes.
+`\\wsl.localhost\<distro>\...`. That indirection is only needed when the working tree
+lives inside the WSL file system. If it instead lives on a Windows drive that WSL mounts
+under `/mnt/<letter>/`, both views are the same bytes and no UNC path is involved: a
+Windows-side emulator loads `<drive>:\...\build\bios.bin` directly from a WSL build, with
+no copying.
 
-| View | Path |
-| --- | --- |
-| WSL | `/mnt/x/PS1BiosRebuild` |
-| WSL (second mount of the same inode) | `/home/user/projects/PS1BiosRebuild` |
-| Windows | `X:\PS1BiosRebuild` |
-
-Confirmed with `stat -c '%d %i'` on both WSL paths (same device, same inode) and
-`cmd.exe /c dir X:\PS1BiosRebuild\build\bios.bin` from inside WSL.
-
-So a Windows-side emulator can load `X:\PS1BiosRebuild\build\bios.bin` directly from a WSL
-build, with no copying and no UNC path.
+Confirm the two views really are one file with `stat -c '%d %i'` on the WSL path — same
+device, same inode as any other mount of it — and `cmd.exe /c dir <drive>:\...\bios.bin`
+from inside WSL.
 
 ---
 
@@ -65,8 +59,8 @@ written down — not in a shell profile, not in a document, not in this reposito
 install -m 755 PCSX-Redux-HEAD-x86_64.AppImage ~/.local/bin/pcsx-redux
 ```
 
-`~/.local/bin` is on `$PATH` on this machine. Anywhere else on `$PATH` works as long as
-the file is named `pcsx-redux`.
+`~/.local/bin` is on `$PATH` in most default shell profiles. Anywhere else on `$PATH`
+works as long as the file is named `pcsx-redux`.
 
 The emulator is deliberately **not** a build dependency and **not** in the repository —
 it is 84 MB and the harness must work without it. If it goes missing, `runimage.py` says
@@ -96,7 +90,7 @@ toolchain, since the image is built under WSL. Optional extras:
   emulator's own debugger. The upstream project ships `mips.ps1`
   (<https://bit.ly/mips-ps1>), which installs a MIPS toolchain including `gdb`:
   `mips install 16.1.0`. Under WSL the equivalent is the `gdb-multiarch` package — note
-  this WSL has **no** `gdb` at all today, only `lldb-22`.
+  that a distribution image may ship **no** `gdb` at all, only `lldb`.
 - **The full LLVM/CMake/Ninja set**, only if you also want to *build* on Windows.
   `README.md` §"Building on Windows" already covers that, and it remains optional.
 
@@ -107,7 +101,7 @@ toolchain, since the image is built under WSL. Optional extras:
 ```sh
 PCSX-Redux-HEAD-x86_64.AppImage \
     -cli -stdout -interpreter \
-    -bios /mnt/x/PS1BiosRebuild/build/bios.bin \
+    -bios build/bios.bin \
     -run < /dev/null
 ```
 
