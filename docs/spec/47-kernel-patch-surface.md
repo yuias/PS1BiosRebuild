@@ -20,7 +20,7 @@ overwritten*.
 | --- | --- | --- |
 | `E + 0x00..0x37` | overwritten with a fixed 14-word prologue | be that prologue already (`PATCH-2`) |
 | `E + 0x70..0x7B` | read back as `lui/addiu/jalr`, later zeroed | kernel installs it; run correctly patched or zeroed (`PATCH-4`) |
-| `X + 0x28..0x37` | replaced by a jump into game code | replaceable check block (`PATCH-5`) |
+| `X + 0x28..0x3B` | replaced by a jump into game code | replaceable check block (`PATCH-5`) |
 | `B + 0x594..0x5BF` | eleven words NOPed | removable block (`PATCH-6`) |
 | `B + 0x884`, `B + 0x894` | called directly | arm/disarm leaves (`PATCH-7`) |
 | `B + 0x9C8..0x9DB` | five-word detour; first word re-executed remotely | detourable site (`PATCH-8`) |
@@ -103,10 +103,12 @@ fast. Layout obligations (offsets from `X`):
 - `+ 0x00..0x27`: the guards — armed flag, then `I_STAT` bit 7 — each exiting via a
   plain `jr $ra` path on failure. **`$3` must hold `0x1F800000` from `+ 0x08` on**: the
   game's replacement block enters at `+ 0x28` assuming it.
-- `+ 0x28..0x37`: the `I_MASK` bit 7 guard, five words, self-contained: the game
+- `+ 0x28..0x3B`: the `I_MASK` bit 7 guard, five words, self-contained: the game
   overwrites all five with a jump to its own code, which either returns through `$ra`
-  (idle) or jumps back to `+ 0x3C` (deliver). Nothing after `+ 0x3C` may depend on
-  values computed inside this block.
+  (idle) or jumps back to `+ 0x3C` (deliver). The fifth word is the guard's branch
+  delay slot and must be a NOP — the retail diff shows only four words changing
+  because it already is one. Nothing after `+ 0x3C` may depend on values computed
+  inside this block.
 - `+ 0x3C`: the deliver path — receive the type-6 exchange into the `B0(15h)` buffers,
   acknowledge the source, and leave through the deliver exit: restore `$at/$v0/$v1/$ra`
   from the TCB and jump to the saved EPC, never returning to the handler. Clobbering
