@@ -66,6 +66,8 @@ add_executable(bios.elf
     src/boot/loader.cpp
     src/boot/loader_rom_shim.cpp
     src/boot/exec.S
+    src/boot/boot_tail.cpp
+    src/boot/warm_boot.S
     src/boot/gpu.cpp
     src/boot/gpu_rom_shim.cpp
     src/boot/cdrom_irq.cpp
@@ -120,6 +122,7 @@ add_executable(bios.elf
     src/lib/port_node.cpp
     src/lib/pad.cpp
     src/lib/stdio.cpp
+    src/lib/system_cnf.cpp
     src/lib/setjmp.S)
 
 target_include_directories(bios.elf PRIVATE include)

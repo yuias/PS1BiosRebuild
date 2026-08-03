@@ -123,6 +123,17 @@ SECTIONS
     } > ram
 
     /*
+     * TAIL-15a: the boot configuration, which a warm boot reuses. After __bss_end so
+     * stage 5's zeroing never touches it; uninitialised at power-on, and every cold
+     * boot writes it before anything reads it.
+     */
+    .persist (NOLOAD) : ALIGN(4)
+    {
+        *(.persist)
+        __persist_end = .;
+    } > ram
+
+    /*
      * Version banner. The retail v4.x ROMs keep their version string at a fixed
      * offset near the end of the image and several tools look for it there, so we
      * mirror the placement.
@@ -164,3 +175,7 @@ ASSERT(ADDR(.romversion) + SIZEOF(.romversion) <= 0xBFC80000,
        "version banner overruns the end of the ROM")
 ASSERT(LOADADDR(.kernel) + SIZEOF(.kernel) <= 0xBFC7FF32,
        "kernel image collides with the version banner")
+
+/* TAIL-9: the kernel heap lives at 0xE000-0xFFFF; growing into it must not be silent. */
+ASSERT(__persist_end <= 0xE000,
+       "kernel BSS/persist reaches the kernel heap at 0xE000")

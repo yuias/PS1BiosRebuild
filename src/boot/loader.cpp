@@ -46,10 +46,6 @@ uint32_t g_execStackOffset;
 inline constexpr int32_t kNameBytes = 128;
 char g_name[kNameBytes];
 
-// LOAD-6e: nothing analysed writes the reference's, so ours is empty and the fallback
-// reports rather than loading something arbitrary.
-const char kBootFileName[] = "";
-
 // LOAD-3: a whole sector to get sixty bytes, and the signature is never looked at.
 int32_t readHeader(int32_t fd, PsxExecHeader* exec) {
   if (psxVectorRead(fd, g_headerSector, kPsxExecSectorBytes) < kPsxExecSectorBytes) {
@@ -158,7 +154,8 @@ void psxLoadExecNormaliseName(const char* filename, char* out) {
   psxStrcat(out, kVersionSuffix);
 }
 
-const char* psxBootFileName() { return kBootFileName; }
+// psxBootFileName moved to src/boot/boot_tail.cpp: TAIL-16 closed LOAD-6e's empty
+// placeholder once docs/analysis/61 §3 found the reference's writer.
 
 // -- LOAD-6: LoadExec ------------------------------------------------------------------------
 

@@ -293,6 +293,16 @@ romBootInit:
     /* ---- Stage 5: zero BSS, then relocate the kernel --------------------- */
 
     /*
+     * TAIL-15: A0(A0h) re-enters here with $s0 = 1; the cold path arrives with the
+     * $s0 = 0 the register clear left. The flag rides a saved register through the
+     * stage-6 installers (compiled C, so they preserve it) and becomes kernelInit's
+     * argument. The .persist section sits outside __bss_start..__bss_end, so the
+     * zeroing below does not touch the configuration a warm boot is reusing.
+     */
+    .globl warmBootStage5
+warmBootStage5:
+
+    /*
      * The kernel is linked for kuseg, so its uncached alias is the kseg1 base
      * added to the address rather than a bit set in it.
      */
@@ -370,5 +380,5 @@ romBootInit:
     li      $t5, PSX_KSEG1_BASE
     or      $t0, $t0, $t5
     jr      $t0
-    nop
+    move    $a0, $s0            /* TAIL-15: 0 cold, 1 warm; kernelEntry passes it on */
     .size romBootInit, . - romBootInit

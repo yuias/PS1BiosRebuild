@@ -53,6 +53,7 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/port_node.cpp"
     "${PSX_ROOT}/src/lib/pad.cpp"
     "${PSX_ROOT}/src/lib/stdio.cpp"
+    "${PSX_ROOT}/src/lib/system_cnf.cpp"
     "${PSX_ROOT}/src/boot/card_directory.cpp"
     "${PSX_ROOT}/src/boot/loader.cpp"
     "${PSX_ROOT}/src/boot/gpu.cpp"
@@ -159,6 +160,12 @@ add_executable(test_loader test_loader.cpp loader_stub.cpp)
 target_link_libraries(test_loader PRIVATE psx_lib)
 target_compile_options(test_loader PRIVATE -Wall -Wextra)
 
+# -- test_system_cnf covers the boot tail's parser (TAIL-7): hex-only values,
+# first-match-wins, prefix matching, the BOOT split and the argument bound.
+add_executable(test_system_cnf test_system_cnf.cpp)
+target_link_libraries(test_system_cnf PRIVATE psx_lib)
+target_compile_options(test_system_cnf PRIVATE -Wall -Wextra)
+
 # GPU-1a: the fake part is nine accessors and a recording printf, which is the whole of
 # the group's hardware surface -- there is no state to stub.
 add_executable(test_gpu test_gpu.cpp gpu_stub.cpp)
@@ -241,6 +248,7 @@ add_test(NAME card COMMAND test_card)
 add_test(NAME pad COMMAND test_pad)
 add_test(NAME gpu COMMAND test_gpu)
 add_test(NAME loader COMMAND test_loader)
+add_test(NAME system_cnf COMMAND test_system_cnf)
 add_test(NAME kernel_heap COMMAND test_kernel_heap)
 add_test(NAME font COMMAND test_font)
 add_test(NAME card_dir COMMAND test_card_dir)

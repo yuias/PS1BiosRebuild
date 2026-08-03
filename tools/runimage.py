@@ -74,13 +74,20 @@ EXPECTED = [
     (0xF6, "the GPU answered a reset, a status read and a sync on a CPU"),
     (0xF7, "the string, memory, conversion, heap, sort and random libraries ran on a CPU"),
     (0xF8, "self-test passed"),
-    (0xFF, "deliberate halt"),
+    # The boot tail (docs/spec/46-boot-tail.md). Its codes are the reference's own.
+    (0x07, "boot tail entered"),
+    (0x08, "the shell's slot passed (TAIL-2: ours does not run one)"),
+    (0x09, "reading the disc's configuration"),
+    # tools/makeiso.py's acceptance program: SYSTEM.CNF was parsed, the kernel tables
+    # rebuilt from it, PSX.EXE loaded off the disc, and Exec reached its entry point.
+    (0xAA, "the boot file is running -- the image boots software"),
 ]
 
 # Codes that mean the run failed in a way worth naming rather than just diffing.
 FATAL = {
     0xEE: "self-test failed -- see the code before it for the step",
     0xFE: "unhandled exception",
+    0x0F: "a boot stage failed (TAIL-4) -- see the code before it for the stage",
 }
 
 TRACE = re.compile(r"BIOS Trace1: (0x[0-9a-fA-F]+)")

@@ -115,4 +115,8 @@ int32_t psxPrintf(const char*, ...) {
   return 0;
 }
 
+// TAIL-16: the real one returns the boot tail's persist buffer, which is not built
+// here. Empty keeps LOAD-6c's fallback inert, as it was before the tail existed.
+const char* psxBootFileName() { return ""; }
+
 }  // extern "C"

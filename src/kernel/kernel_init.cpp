@@ -8,6 +8,7 @@
 
 #include <psx/console.hpp>
 
+#include <psx/boot_tail.hpp>
 #include <psx/console_ring.hpp>
 #include <psx/hardware.inc>
 
@@ -93,7 +94,7 @@ void postCode(uint32_t code) {
 
 }  // namespace
 
-[[noreturn]] void kernelInit() {
+[[noreturn]] void kernelInit(uint32_t warm) {
   postCode(PSX_POST_KERNEL_ENTERED);
 
   // Threads first: the process control block at 0x108 lives with the TCB table, and the
@@ -157,16 +158,33 @@ void postCode(uint32_t code) {
   psxInitFileSystem(kPsxConsoleDummy);
 
 #if defined(PSX_SELF_TEST)
-  // SELF-6: last, so a failure cannot disturb anything above it. Exercises the syscall
-  // round trip, a timer interrupt and an event delivery -- none of which tests/ can
-  // reach. See docs/spec/18-boot-self-test.md.
-  runSelfTest();
+  // SELF-6: last before the tail, so a failure cannot disturb anything above it.
+  // Exercises the syscall round trip, a timer interrupt and an event delivery -- none
+  // of which tests/ can reach. See docs/spec/18-boot-self-test.md.
+  //
+  // TAIL-15: not on the warm path. The reference has no self-test at all, and
+  // re-running ours would re-drive every device on every warm boot.
+  if (warm == 0) {
+    runSelfTest();
+  }
 #endif
 
-  // Nothing further is implemented yet. See docs/spec/02-syscall-layer.md.
-  halt(PSX_POST_HALTED);
+  // TAIL-1: the boot tail -- SYSTEM.CNF, the kernel table setup, the boot file. It
+  // never returns. ROM-resident, so the call is a register jump (SYS-11b): a jal from
+  // the kernel cannot reach ROM, and the linker would wrap it silently.
+  {
+    register uint32_t vector __asm__("$8") =
+        reinterpret_cast<uint32_t>(&psxBootTail);
+    register uint32_t a0 __asm__("$4") = warm;
+    __asm__ volatile("jalr %[vector]"
+                     : "+r"(vector), "+r"(a0)
+                     : [vector] "r"(vector)
+                     : "$2", "$3", "$5", "$6", "$7", "$9", "$10", "$11", "$12", "$13",
+                       "$14", "$15", "$24", "$25", "$31", "memory");
+  }
+  __builtin_unreachable();
 }
 
 }  // namespace psx
 
-extern "C" [[noreturn]] void kernelInit() { psx::kernelInit(); }
+extern "C" [[noreturn]] void kernelInit(uint32_t warm) { psx::kernelInit(warm); }

@@ -30,7 +30,16 @@
  * thread's registers (so it follows the process control block).
  */
 #define PSX_EXC_CHAIN_TABLE_PTR 0x00000100
+#define PSX_EXC_CHAIN_TABLE_BYTES_PTR 0x00000104
 #define PSX_EXC_PCB_PTR 0x00000108
+#define PSX_EXC_PCB_BYTES_PTR 0x0000010C
+
+/*
+ * TAIL-14, TAIL-7: two words the boot publishes for the loaded program -- the RAM
+ * size in megabytes A0(9Fh) stores, and the BOOT line's argument string.
+ */
+#define PSX_RAM_MEGABYTES_ADDR 0x00000060
+#define PSX_BOOT_ARGUMENT_ADDR 0x00000180
 
 /* Four priority chains, one pointer plus one reserved word each. */
 #define PSX_EXC_CHAIN_COUNT 4
@@ -162,6 +171,20 @@
 #define PSX_POST_VECTORS_READY 0x06
 
 /*
+ * The boot tail's codes are the reference's own (docs/analysis/61 §3): 7 before the
+ * shell would run, 8 after, 9 before the disc's configuration is read. TAIL-1.
+ */
+#define PSX_POST_TAIL_ENTERED 0x07
+#define PSX_POST_TAIL_NO_SHELL 0x08
+#define PSX_POST_TAIL_CONFIG 0x09
+
+/*
+ * TAIL-4: every boot-stage failure. The reference writes 0x0F and hangs in a
+ * self-calling slot; the stage numbers it computes are never observable.
+ */
+#define PSX_POST_BOOT_ERROR 0x0F
+
+/*
  * The boot self-test's own block -- docs/spec/18-boot-self-test.md, SELF-1. Each step
  * depends on the ones before it, so the last code seen names the first thing that broke.
  */
@@ -203,7 +226,6 @@
 #define PSX_POST_IO_ABORT 0xFD
 
 #define PSX_POST_UNHANDLED_EXCEPTION 0xFE
-#define PSX_POST_HALTED 0xFF
 
 /* ---- Syscall layer ------------------------------------------------------- */
 

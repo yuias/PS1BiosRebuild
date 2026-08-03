@@ -14,6 +14,7 @@ with the root in it, one directory and one file:
     LBA 0x12  type-L path table
     LBA 0x13  the root directory
     LBA 0x14  SYSTEM.CNF's data
+    LBA 0x15  PSX.EXE: header sector, then one sector of program
 
 Usage:
 
@@ -31,11 +32,50 @@ TERMINATOR_LBA = 0x11
 PATH_TABLE_LBA = 0x12
 ROOT_LBA = 0x13
 FILE_LBA = 0x14
-SECTORS = 0x15
+EXE_LBA = 0x15
+SECTORS = 0x17
 
 # The self-test reads this back and checks its first four bytes, so the content is part
-# of the contract between this file and src/kernel/self_test.cpp.
-SYSTEM_CNF = b"BOOT=cdrom:\\PSX.EXE;1\r\n"
+# of the contract between this file and src/kernel/self_test.cpp -- and the boot tail
+# parses it for real (TAIL-6/TAIL-7), so this is shaped like a mastered disc's file:
+# all four keys, because the parser zeroes the config words first and a file without
+# TCB/EVENT lines therefore configures zero TCBs and zero events (the reference's
+# parser does the same; shipped discs always carry all four lines).
+SYSTEM_CNF = (b"BOOT=cdrom:\\PSX.EXE;1\r\n"
+              b"TCB = 4\r\n"
+              b"EVENT = 10\r\n"
+              b"STACK = 801FFF00\r\n")
+
+# TAIL-17's acceptance program: write POST 0xAA to 0x1F802041 and spin. Hand-encoded
+# mipsel words so the harness needs no cross-assembler.
+BOOT_POST_CODE = 0xAA
+EXE_ENTRY = 0x80010000
+EXE_TEXT = bytes()
+for word in (
+        0x3C081F80,   # lui   $t0, 0x1F80
+        0x35082041,   # ori   $t0, $t0, 0x2041
+        0x24090000 | BOOT_POST_CODE,  # addiu $t1, $zero, 0xAA
+        0xA1090000,   # sb    $t1, 0($t0)
+        0x1000FFFF,   # beq   $zero, $zero, .   (branch to self)
+        0x00000000,   # nop                     (its delay slot)
+):
+    EXE_TEXT += word.to_bytes(4, "little")
+
+
+def psxExe() -> bytes:
+    """A PS-EXE: one header sector, one text sector.
+
+    The loader reads the header from file offset 0x10 (LOAD-3) and never looks at a
+    signature; the CD's read works in whole sectors, so t_size is one sector.
+    """
+    image = bytearray(2 * SECTOR)
+    header = bytearray(0x3C)
+    header[0x00:0x04] = le32(EXE_ENTRY)       # pc0
+    header[0x08:0x0C] = le32(EXE_ENTRY)       # t_addr
+    header[0x0C:0x10] = le32(SECTOR)          # t_size
+    image[0x10:0x10 + len(header)] = header
+    image[SECTOR:SECTOR + len(EXE_TEXT)] = EXE_TEXT
+    return bytes(image)
 
 
 def le32(value: int) -> bytes:
@@ -108,10 +148,13 @@ def build() -> bytes:
 
     root = dirRecord(ROOT_LBA, SECTOR, b"\x00", True)
 
+    exe = psxExe()
+
     directory = bytearray()
     directory += dirRecord(ROOT_LBA, SECTOR, b"\x00", True)   # "."
     directory += dirRecord(ROOT_LBA, SECTOR, b"\x01", True)   # ".."
     directory += dirRecord(FILE_LBA, len(SYSTEM_CNF), b"SYSTEM.CNF;1", False)
+    directory += dirRecord(EXE_LBA, len(exe), b"PSX.EXE;1", False)
     if len(directory) > SECTOR:
         sys.exit("makeiso: the root directory does not fit in one sector")
 
@@ -129,6 +172,7 @@ def build() -> bytes:
     image[PATH_TABLE_LBA * SECTOR:PATH_TABLE_LBA * SECTOR + len(pathTable)] = pathTable
     image[ROOT_LBA * SECTOR:ROOT_LBA * SECTOR + len(directory)] = directory
     image[FILE_LBA * SECTOR:FILE_LBA * SECTOR + len(SYSTEM_CNF)] = SYSTEM_CNF
+    image[EXE_LBA * SECTOR:EXE_LBA * SECTOR + len(exe)] = exe
     return bytes(image)
 
 

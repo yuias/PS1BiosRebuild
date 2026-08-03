@@ -185,7 +185,7 @@ uint32_t asArg(const void* p) {
 // CDF-20a. One sector, because CDF-13 transfers whole sectors however few bytes it then
 // reports. kSystemCnfBytes is tools/makeiso.py's file, and the two have to agree.
 alignas(4) uint8_t g_cdSector[kPsxCdSectorBytes];
-constexpr int32_t kSystemCnfBytes = 23;
+constexpr int32_t kSystemCnfBytes = 62;
 
 // CDC-17: A0(7Ch)'s destination, and a value the drive cannot report -- the status byte's
 // top bit is never set on an idle drive, so a change proves INT3 wrote it.

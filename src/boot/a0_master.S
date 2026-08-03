@@ -178,9 +178,14 @@ kA0Master:
     .word psxAddMemCardDevice           /* A0(97h) */
     .word psxAddConsoleDevice           /* A0(98h) */
     .word psxAddDummyTtyDevice          /* A0(99h) */
-    Unimplemented 0x04                  /* A0(9Ah)-A0(9Dh) */
+    Unimplemented 0x02                  /* A0(9Ah)-A0(9Bh): self-calling slots, 51 */
+    /* TAIL-13: the boot configuration, and the setup rerun SetConf triggers. */
+    .word psxSetConf                    /* A0(9Ch) */
+    .word psxGetConf                    /* A0(9Dh) */
     .word psxSetCdIrqAutoAck            /* A0(9Eh) */
-    Unimplemented 0x03                  /* A0(9Fh)-A0(A1h) */
+    .word psxSetMem                     /* A0(9Fh), TAIL-14 */
+    .word psxWarmBoot                   /* A0(A0h), TAIL-15 */
+    Unimplemented 0x01                  /* A0(A1h): self-calling, 51 */
     /* CDI-3: both nodes at once, and neither call deregisters first. */
     .word psxEnqueueCdIntr              /* A0(A2h) */
     .word psxDequeueCdIntr              /* A0(A3h) */

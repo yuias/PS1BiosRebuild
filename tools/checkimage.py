@@ -59,6 +59,12 @@ JMPBUF_BYTES = 0x30
 # produces an image that works until something calls it, so the mapping is worth
 # asserting rather than eyeballing.
 PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
+    # docs/spec/46-boot-tail.md, TAIL-13 through TAIL-15: the boot configuration and
+    # the warm boot, the four slots docs/analysis/61 §8 found the table survey missed.
+    0x9C: ("psxSetConf", "TAIL-13"),
+    0x9D: ("psxGetConf", "TAIL-13"),
+    0x9F: ("psxSetMem", "TAIL-14"),
+    0xA0: ("psxWarmBoot", "TAIL-15"),
     # docs/spec/43-program-loader.md, LOAD-1.
     0x41: ("psxLoadHeader", "LOAD-1"),
     0x42: ("psxLoad", "LOAD-1"),
