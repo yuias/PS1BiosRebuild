@@ -25,8 +25,11 @@ twenty-one-step boot self-test drives threads, syscalls, events, timers, file I/
 real memory card read, a real CD-ROM command, a file read off an ISO 9660 disc,
 controller polling and the GPU to POST `0xF8`, and the boot then loads a PS-EXE off a
 generated disc image and runs it to that program's own POST code. Tales of Phantasia
-(SLPS-01770) boots through the same path to its own library init — see "Booting a
-disc" below for the configuration that needs.
+(SLPS-01770) boots through the same path to its own library init, and Ace Combat 2
+(SLPS-00830) — whose libraries patch the kernel in RAM at run time, the hard
+compatibility case (`docs/spec/47-kernel-patch-surface.md`) — boots through its pad
+init to steady state; `tools/runtitle.py` gates both. See "Booting a disc" below for
+the configuration that needs.
 
 ## Requirements
 
