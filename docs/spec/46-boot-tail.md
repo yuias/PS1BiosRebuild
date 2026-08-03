@@ -80,13 +80,17 @@ ever surfaces them.
 `kernelInit`'s existing single arm (ABORT-4, halt `0xFD`) covers everything before the
 tail and is unchanged; the tail's first re-arm supersedes it from POST 7 on.
 
-## TAIL-5: No CdInit call — deviation
+## TAIL-5: The CdInit call is load-bearing, twice over
 
-The reference calls `A0(54h)` after POST 8 (`61` §3). Ours does not: our `C0(12h)`
-registers the `"cdrom"` device and its init hook already runs `psxCdFsInit` (CON-1,
-CDF-16), and the self-test has driven the drive since. A second init would repeat the
-drive reset for nothing observable. The warm path gets the same coverage the cold path
-does, because `kernelInit` re-runs `C0(12h)` before the tail either way.
+The reference calls `A0(54h)` after POST 8 (`61` §3), and ours does too — a direct call,
+as the reference's `jal` is. A first draft of this spec skipped it as redundant with
+`C0(12h)`'s device init, and the image hung opening `SYSTEM.CNF`: **`psxCdFsInit`'s
+unpaired `ExitCriticalSection` (CDF-13's quirk) is what guarantees interrupts are
+enabled before the first CD transfer of the boot.** The boot arrives here with whatever
+interrupt state the code before it left — in ours, the self-test's — and nothing else
+in the tail turns interrupts on before the drive needs them. The reference's boot leans
+on the same accident, which is presumably why the "init exits a critical section it
+never entered" defect could never have been noticed from behaviour.
 
 ## TAIL-6: Reading `SYSTEM.CNF`
 
@@ -140,11 +144,18 @@ reproduces `61` §6 exactly:
   `TCB = 10` is sixteen TCBs.
 - The first match wins; the pass stores, prints `<key, value>` (TAIL-11's wording rule)
   and returns.
-- `"BOOT"`: the token up to the first `0x08`-flagged character is NUL-terminated and
-  copied to `name` with `strcpy`; the remainder of the line is copied to **`[0x180]`**
-  with `strncpy(0x180, rest, 0x80)`; both are printed. Only the first `BOOT` line acts.
+- `"BOOT"`: the token up to the first `0x08`-flagged character becomes `name`; the rest
+  of the line goes to **`[0x180]`** with `strncpy`'s semantics and bound `0x80` — so a
+  trailing `'\r'` stays in the argument, a line of `0x80`-plus leaves it unterminated,
+  and a shorter one is NUL-padded. Both are printed. Only the first `BOOT` line acts.
   The argument travels to the program **only** as that low-memory string — `Exec` still
   gets `(header, 1, 0)`.
+- **One deviation inside the split** (HEAP-0's rule): on a line whose token reaches the
+  line end without a space — an LF-only file's `BOOT=name` — the reference's token scan
+  runs past the line into whatever follows, unbounded, until some space-flagged byte
+  turns up to take a NUL. Ours stops the token at the line end and leaves the argument
+  empty: the reference's effect is an unbounded scan and a stray store, which is the
+  class of defect this project does not reproduce.
 
 `0x180` is an ABI address the same way `0x140`/`0x150` are: it is where a shipped
 program looks for its boot argument. Recorded in project-state §3's table by this group.
