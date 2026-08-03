@@ -109,16 +109,21 @@ fast. Layout obligations (offsets from `X`):
   delay slot and must be a NOP — the retail diff shows only four words changing
   because it already is one. Nothing after `+ 0x3C` may depend on values computed
   inside this block.
-- `+ 0x3C`: the deliver path — receive the type-6 exchange into the `B0(15h)` buffers,
-  acknowledge the source, and leave through the deliver exit: restore `$at/$v0/$v1/$ra`
-  from the TCB and jump to the saved EPC, never returning to the handler. Clobbering
-  `$k0` is legal only on this path. Registers available are `$at/$v0/$v1/$ra/$k0/$k1`
-  only.
+- `+ 0x3C`: the deliver path — acknowledge the source and return through `$ra`, the
+  same way the idle path does, so the chains and the ordinary exception exit run.
+  This is a deliberate deviation from the reference, which receives the type-6
+  exchange here and leaves through a TCB-restore fast exit: our outdated driver's
+  data flows through the frame poll (`PAD-8`), so there is no per-interrupt receive
+  engine to run, and returning normally keeps the `SR`/`rfe` bookkeeping correct by
+  construction. The game-visible contract — the `+ 0x3C` resume offset and a sane
+  continuation for a hook that jumps there — is unchanged. Registers available are
+  `$at/$v0/$v1/$ra/$k0/$k1` only, and this path may not clobber `$k0` since it
+  returns to the handler.
 
-**Open measurement, to close before this ships** (`docs/analysis/62` §4): the retail
-deliver exit restores no `SR` and executes no `rfe`. Whether the reference compensates
-inside the deliver body, or genuinely resumes with the exception level still pushed,
-must be traced on retail before our exit copies either behaviour.
+**Noted, no longer gating** (`docs/analysis/62` §4): the retail deliver exit restores
+no `SR` and executes no `rfe`, and whether its deliver body compensates was never
+read. Our exit does not copy it, so the question stops blocking; it returns the day
+someone implements the per-interrupt receive engine for a client that needs one.
 
 ## PATCH-6: `B + 0x594` — eleven removable words
 
@@ -156,17 +161,25 @@ Therefore:
   branch, no jump, not a delay slot, no `$pc`-relative anything;
 - the four words after it must be replaceable as a unit: the game's hook performs the
   displaced word plus its own version of their work, then returns to `B + 0x9DC`;
+- nothing at or after `B + 0x9DC` may depend on the `$ra` the transfer path arrived
+  with: the detour enters the window through a `jalr`, which repoints `$ra` *into the
+  window*. The reference is immune because its window sits mid-function; an
+  implementation that reaches the window by call must park the return address before
+  `B + 0x9C8` and reload it after (measured the hard way — a `jr $ra` at `B + 0x9DC`
+  loops on the spot the first time a game's detour runs);
 - the site sits in the transfer path (`PAD-6`'s exchange), at the SIO control
   read-modify-write the game wants to own.
 
 ## PATCH-9: Implementation shape — one assembly region, asserted
 
 The B-anchored offsets span `0x9DC` bytes of driver interior; compiled C++ cannot pin
-them. The pad driver's poll/transfer path from `psxChangeClearPad` through the detour
-site — plus `X` and the `PATCH-7` leaves — becomes a fixed-layout assembly region
-(`pad_patch_surface.S`), implementing the existing `PAD-*` semantics at pinned
-offsets, with `src/link/bios.ld` asserting every anchor distance named in `PATCH-1`.
-The C++ that remains (`psxInitPad`, `psxSetupPad`, buffers, fold) calls into it. The
+them. The game-visible sites — `psxChangeClearPad` at the head, the `PATCH-6` block,
+the `PATCH-7` leaves, the `PATCH-8` window, and `X` in the first gap — become one
+fixed-layout assembly region (`src/kernel/pad_patch_surface.S`), `.org`-pinned and
+NOP-filled between sites exactly as the reference keeps slack, with
+`src/link/bios.ld` asserting every anchor distance named in `PATCH-1`. The driver's
+logic stays in C++ (`PAD-*` unchanged) and flows through the sites by call: the tick
+ends in the `PATCH-6` tail, the exchange strobes through the `PATCH-8` window. The
 exception entry stays in `exception_entry.S`, re-slotted per `PATCH-2/3`, its layout
 asserted the same way.
 
@@ -192,7 +205,7 @@ each site, the exact bytes (`PATCH-2`, the NOP runs) or the structural predicate
 | PATCH-2 | Exception entry `E+0x00..0x37` is byte-for-byte the patch's own image |
 | PATCH-3 | Entry continuation: helper call at `+0x38`, EPC stored at `+0x6C`, NOPs to `+0xB0` |
 | PATCH-4 | Kernel installs the `lui/addiu/jalr X` pair at `E+0x70` on the `B0(15h)` path; both patched and zeroed states run |
-| PATCH-5 | `X`: guards, `$3=0x1F800000` by `+0x08`, replaceable block at `+0x28`, deliver resume at `+0x3C`, two exits; SR/`rfe` question measured before shipping |
+| PATCH-5 | `X`: guards, `$3=0x1F800000` by `+0x08`, replaceable block at `+0x28`, deliver resume at `+0x3C`; deliver acknowledges and returns normally, the receive engine stays deferred |
 | PATCH-6 | `B+0x594`: eleven branch-free, dependency-free, NOP-able words |
 | PATCH-7 | `B+0x884/0x894`: arm/disarm leaves gating the poll |
 | PATCH-8 | `B+0x9C8`: relocatable first word, four replaceable followers |
