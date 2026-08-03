@@ -21,9 +21,6 @@ const char kTypeUnsupported[] = "pad: type not supported";
 // PAD-7a: one %d, and it is passed the *second* argument. Reproduced deliberately.
 const char kTypeUnknown[] = "pad: unknown type (%d)\n";
 
-// PAD-4c, PAD-4d.
-int32_t g_enabled;
-
 uint8_t* g_buffer[kPsxPadPorts];
 int32_t g_size[kPsxPadPorts];
 // PAD-5, PAD-6e: a flag stream rather than a byte stream. Null on an unmodified machine,
@@ -75,7 +72,9 @@ bool waitAcknowledge() {
 void send(uint8_t value, int32_t delay) {
   psxCardWritePortData(value);
   settle(delay);
-  psxCardWritePortControl(static_cast<uint16_t>(psxCardReadPortControl() | 0x0010));
+  // PATCH-8: the control |= 0x0010 strobe lives at the detour site B0(5Bh) + 0x9C8,
+  // where a game may replace it with its own SIO handling.
+  psxPadControlAck();
   psxCardAcknowledgeIrq(kPsxCardIrqPort);
 }
 
@@ -218,8 +217,16 @@ uint16_t foldPort(int32_t port) {
 
 extern "C" {
 
-int32_t psxPadEnabled() { return g_enabled; }
-void psxSetPadEnabled(int32_t value) { g_enabled = value; }
+// PAD-4c, PAD-4d; named storage because PATCH-7's leaves store to it from assembly.
+int32_t psxPadEnabledWord;
+// PATCH-5: the pad exception routine's gate.
+int32_t psxPadHookArmedWord;
+// PATCH-8: where the strobe parks $ra across the detour window -- a game's detour
+// enters the window through a jalr, so $ra cannot be trusted across it.
+uint32_t psxPadControlRaSlot;
+
+int32_t psxPadEnabled() { return psxPadEnabledWord; }
+void psxSetPadEnabled(int32_t value) { psxPadEnabledWord = value; }
 uint8_t* psxPadBuffer(int32_t port) { return g_buffer[port]; }
 int32_t psxPadBufferSize(int32_t port) { return g_size[port]; }
 void* psxPadUpdateDest() { return g_updateDest; }
@@ -236,6 +243,8 @@ void psxPadTick() {
   if (g_updateDest != nullptr) {
     (void)psxUpdatePad();
   }
+  // PATCH-6: the removable tail -- the final deselect a self-driving game NOPs out.
+  psxPadTickTail();
 }
 
 // -- PAD-4, PAD-5: InitPad ---------------------------------------------------------------
@@ -247,7 +256,7 @@ int32_t psxInitPad(void* buf1, int32_t size1, void* buf2, int32_t size2) {
   g_updateDest = nullptr;
   // PAD-4c: cleared here and set at the end, so a frame interrupt landing in the middle
   // finds the driver disabled and skips the poll.
-  g_enabled = 0;
+  psxPadEnabledWord = 0;
 
   for (int32_t port = 0; port < kPsxPadPorts; port += 1) {
     g_outgoing[port] = nullptr;
@@ -262,7 +271,7 @@ int32_t psxInitPad(void* buf1, int32_t size1, void* buf2, int32_t size2) {
   psxVectorBzero(buf2, size2);
 
   psxPortNodeFill();
-  g_enabled = 1;
+  psxPadEnabledWord = 1;
   return 1;
 }
 
@@ -311,6 +320,19 @@ int32_t psxSetupPad(int32_t type, void* dest) {
   // PAD-7: before psxStartPad, so the first frame after the node is registered already
   // has somewhere to write.
   g_updateDest = static_cast<uint16_t*>(dest);
+  // PATCH-4: install the exception hook -- games read the lui/addiu pair back to find
+  // the routine, so the pair form is contract, and the routine's address must keep
+  // bit 15 clear: games reassemble it as (hi << 16) | lo with an unsigned low half,
+  // while the CPU sign-extends addiu. checkimage pins that (PATCH-9).
+  {
+    const uint32_t x = reinterpret_cast<uintptr_t>(
+        reinterpret_cast<void*>(&psxPadExceptionRoutine));
+    kernelExceptionHookSlot[0] = 0x3C020000 | (x >> 16);         // lui   $v0, %hi(X)
+    kernelExceptionHookSlot[1] = 0x24420000 | (x & 0xFFFF);      // addiu $v0, %lo(X)
+    kernelExceptionHookSlot[2] = 0x0040F809;                     // jalr  $v0
+    kernelExceptionHookSlot[3] = 0;
+  }
+  psxPadHookArmedWord = 1;
   psxStartPad();
   // PAD-7: nothing reads it and there is no evidence for what it counts.
   return 2;

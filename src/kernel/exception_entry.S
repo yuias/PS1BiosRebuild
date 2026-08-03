@@ -46,12 +46,20 @@ kernelReadCauseEpc:
     .type kernelExceptionHandler, @function
 kernelExceptionHandler:
     /*
+     * PATCH-2: everything up to +0x38 is byte-fixed. libpad copies this exact image
+     * over the handler head without looking first (docs/spec/47 has the word list),
+     * so the entry *is* the post-patch image and the copy is idempotent. That is why
+     * the PCB pointer is reached as 0x100 + 8 rather than as a direct 0x108, why the
+     * dead Cause read at +0x30 exists, and why the two leading NOPs may not go.
+     *
      * Only $k0 and $k1 may be touched until the interrupted thread's registers are
      * safely stored, so the current thread is reached through two indirections rather
      * than by caching a base address: PCB pointer -> PCB -> TCB.
      */
-    addiu   $k0, $zero, PSX_EXC_PCB_PTR
-    lw      $k0, 0($k0)
+    nop                                 /* +0x00: patch slack */
+    nop
+    addiu   $k0, $zero, 0x100           /* +0x08: 0x100 + 8 = PSX_EXC_PCB_PTR */
+    lw      $k0, 8($k0)
     nop
     lw      $k0, 0($k0)
     nop
@@ -63,7 +71,10 @@ kernelExceptionHandler:
     sw      $v1, 3 * 4($k0)
     sw      $ra, 31 * 4($k0)
 
-    jal     kernelReadCauseEpc
+    mfc0    $v0, $PSX_COP0_CAUSE        /* +0x30: dead -- the helper rereads it */
+    nop
+
+    jal     kernelReadCauseEpc          /* +0x38 */
     nop
     /* $v0 = Cause, $v1 = EPC */
 
@@ -84,10 +95,40 @@ kernelExceptionHandler:
     nop
     addi    $v1, $v1, 4
 1:
-    sw      $v1, PSX_SAVE_EPC($k0)
+    sw      $v1, PSX_SAVE_EPC($k0)      /* +0x6C */
+
+    /*
+     * PATCH-3/4: sixteen NOP slots between the EPC store and the bulk saves, exactly
+     * as the reference keeps them. The first four are the hook slot: PAD-7's setup
+     * writes lui/addiu/jalr to the pad exception routine here, games read the pair
+     * back to find it, and their uninstall writes the NOPs back. Both states must
+     * run, which is what these being NOPs guarantees. +0x7C is the jalr's delay
+     * slot. Only $at/$v0/$v1/$ra and EPC are saved at this point, so the callee may
+     * touch nothing else (PATCH-5's register budget).
+     */
+    .globl kernelExceptionHookSlot
+kernelExceptionHookSlot:
+    nop                                 /* +0x70 */
+    nop
+    nop
+    nop                                 /* +0x7C: delay slot, stays a NOP */
+    nop                                 /* +0x80: the installed call returns here */
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
 
     /* Everything else. $zero's slot is deliberately left alone. */
-    sw      $a0, 4 * 4($k0)
+    .globl kernelExceptionBulkSave
+kernelExceptionBulkSave:
+    sw      $a0, 4 * 4($k0)             /* +0xB0 */
     sw      $a1, 5 * 4($k0)
     sw      $a2, 6 * 4($k0)
     sw      $a3, 7 * 4($k0)

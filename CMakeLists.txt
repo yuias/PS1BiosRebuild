@@ -80,6 +80,7 @@ add_executable(bios.elf
     src/kernel/exception.S
     src/kernel/a0_adjust.S
     src/kernel/exception_entry.S
+    src/kernel/pad_patch_surface.S
     src/kernel/exception_state.cpp
     src/kernel/exception_chain_table.cpp
     src/kernel/event_table.cpp

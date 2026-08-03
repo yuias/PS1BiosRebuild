@@ -14,15 +14,18 @@
 namespace {
 
 PsxExcNode g_node;
-// B0(5Bh)'s flag.
-int32_t g_padClear;
 
 }  // namespace
 
 extern "C" {
 
+// B0(5Bh)'s flag. Named storage because the function itself now lives in the patch
+// surface (src/kernel/pad_patch_surface.S) -- it is the anchor games measure their
+// patch offsets from (PATCH-1), so its body must head that fixed-layout region.
+int32_t psxPortPadClearWord;
+
 PsxExcNode* psxPortNode() { return &g_node; }
-int32_t psxPortPadClearFlag() { return g_padClear; }
+int32_t psxPortPadClearFlag() { return psxPortPadClearWord; }
 
 void psxPortNodeFill() {
   g_node.next = nullptr;
@@ -48,7 +51,7 @@ void psxPortNodeHandler(int32_t) {
   // SCHED-1c: clearing this flag leaves VBLANK asserted with the timer node already told
   // not to clear it, and the machine takes the interrupt again immediately. Reproduced,
   // and not guarded against -- and now it is the whole node that hangs, not the card.
-  if (g_padClear != 0) {
+  if (psxPortPadClearWord != 0) {
     psxCardAcknowledgeIrq(kPsxCardIrqVblank);
   }
 
@@ -96,10 +99,7 @@ void psxPortNodeStop(int32_t* client_flag) {
   // the controller port is not stopped. StopRCnt is asymmetric the same way (RCNT-7).
 }
 
-int32_t psxChangeClearPad(int32_t value) {
-  const int32_t previous = g_padClear;
-  g_padClear = value;
-  return previous;
-}
+// psxChangeClearPad itself is src/kernel/pad_patch_surface.S -- see the note on
+// psxPortPadClearWord above. tests/ substitutes a host version (pad_stub.cpp).
 
 }  // extern "C"

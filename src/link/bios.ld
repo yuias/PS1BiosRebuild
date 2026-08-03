@@ -179,3 +179,25 @@ ASSERT(LOADADDR(.kernel) + SIZEOF(.kernel) <= 0xBFC7FF32,
 /* TAIL-9: the kernel heap lives at 0xE000-0xFFFF; growing into it must not be silent. */
 ASSERT(__persist_end <= 0xE000,
        "kernel BSS/persist reaches the kernel heap at 0xE000")
+
+/* PATCH-2/3: the exception entry's game-visible slots (docs/spec/47). */
+ASSERT(kernelExceptionHookSlot - kernelExceptionHandler == 0x70,
+       "exception hook slot is not at C0(06h) + 0x70")
+ASSERT(kernelExceptionBulkSave - kernelExceptionHandler == 0xB0,
+       "exception bulk saves are not at C0(06h) + 0xB0")
+
+/* PATCH-5..8: the pad patch surface's anchor-relative offsets (docs/spec/47). */
+ASSERT(psxPadTickTailBlock - psxChangeClearPad == 0x594,
+       "NOP-able poll block is not at B0(5Bh) + 0x594")
+ASSERT(psxPadPollArm - psxChangeClearPad == 0x884,
+       "arm leaf is not at B0(5Bh) + 0x884")
+ASSERT(psxPadPollDisarm - psxChangeClearPad == 0x894,
+       "disarm leaf is not at B0(5Bh) + 0x894")
+ASSERT(psxPadControlAckWindow - psxChangeClearPad == 0x9C8,
+       "detour window is not at B0(5Bh) + 0x9C8")
+ASSERT(psxPadExceptionMaskCheck - psxPadExceptionRoutine == 0x28,
+       "replaceable block is not at the pad exception routine + 0x28")
+ASSERT(psxPadExceptionDeliver - psxPadExceptionRoutine == 0x3C,
+       "deliver path is not at the pad exception routine + 0x3C")
+ASSERT((psxPadExceptionRoutine & 0x8000) == 0,
+       "pad exception routine's low half would sign-extend in the installed pair")

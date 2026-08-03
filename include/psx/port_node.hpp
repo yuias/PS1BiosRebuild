@@ -40,7 +40,11 @@ int32_t psxPortNodeStart(int32_t ack_vblank, int32_t* client_flag);
 void psxPortNodeStop(int32_t* client_flag);
 
 // B0(5Bh). SCHED-1c: gates the handler's VBLANK acknowledge, and both starts set it.
+// The body is src/kernel/pad_patch_surface.S: the published entry is the anchor games
+// measure their kernel patches from (PATCH-1), so it heads that fixed-layout region.
 int32_t psxChangeClearPad(int32_t value);
 int32_t psxPortPadClearFlag();
+// The flag's storage, stored to from the assembly above.
+extern int32_t psxPortPadClearWord;
 
 }  // extern "C"

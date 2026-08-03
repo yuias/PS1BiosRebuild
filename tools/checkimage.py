@@ -751,6 +751,95 @@ def checkExceptionEntry(rom: Rom) -> None:
           f"`rfe` is not in the delay slot of the return (got {rfe_word:#010x})")
 
 
+# PATCH-2: the exception entry's first fourteen words, byte-fixed because libpad
+# copies exactly this image over them (docs/spec/47-kernel-patch-surface.md).
+PATCH_ENTRY_IMAGE = [
+    0x00000000, 0x00000000, 0x241A0100, 0x8F5A0008,
+    0x00000000, 0x8F5A0000, 0x00000000, 0x235A0008,
+    0xAF410004, 0xAF420008, 0xAF43000C, 0xAF5F007C,
+    0x40026800, 0x00000000,
+]
+
+
+def checkPatchSurface(rom: Rom) -> None:
+    """PATCH-1..8: the offsets and site shapes games patch (docs/spec/47)."""
+    need = ("kernelExceptionHandler", "kernelExceptionHookSlot",
+            "kernelExceptionBulkSave", "psxChangeClearPad", "psxPadTickTailBlock",
+            "psxPadPollArm", "psxPadPollDisarm", "psxPadControlAckWindow",
+            "psxPadExceptionRoutine", "psxPadExceptionMaskCheck",
+            "psxPadExceptionDeliver")
+    missing = [n for n in need if n not in rom.symbols]
+    if missing:
+        check(False, "PATCH-1", f"patch-surface symbols missing: {missing}")
+        return
+    s = rom.symbols
+    e = s["kernelExceptionHandler"]
+    b = s["psxChangeClearPad"]
+    x = s["psxPadExceptionRoutine"]
+
+    # PATCH-1: every anchor-relative offset, in one place.
+    for name, anchor, off, req in (
+            ("kernelExceptionHookSlot", e, 0x70, "PATCH-4"),
+            ("kernelExceptionBulkSave", e, 0xB0, "PATCH-3"),
+            ("psxPadTickTailBlock", b, 0x594, "PATCH-6"),
+            ("psxPadPollArm", b, 0x884, "PATCH-7"),
+            ("psxPadPollDisarm", b, 0x894, "PATCH-7"),
+            ("psxPadControlAckWindow", b, 0x9C8, "PATCH-8"),
+            ("psxPadExceptionMaskCheck", x, 0x28, "PATCH-5"),
+            ("psxPadExceptionDeliver", x, 0x3C, "PATCH-5")):
+        check(s[name] - anchor == off, req,
+              f"{name} is at +{s[name] - anchor:#x}, expected +{off:#x}")
+
+    # PATCH-2: the entry is the patch's own image, word for word.
+    for i, want in enumerate(PATCH_ENTRY_IMAGE):
+        got = rom.kernelWord(e + i * 4)
+        check(got == want, "PATCH-2",
+              f"entry word at +{i * 4:#04x} is {got:#010x}, expected {want:#010x}")
+
+    # PATCH-3/4: the sixteen slack slots ship as NOPs; the hook pair is a runtime
+    # write, so the built image must hold the unpatched state.
+    for i in range(16):
+        got = rom.kernelWord(e + 0x70 + i * 4)
+        check(got == 0, "PATCH-3",
+              f"entry slack at +{0x70 + i * 4:#x} is {got:#010x}, expected NOP")
+
+    # PATCH-5: the routine's contract slots. Bit 15 of its address must be clear
+    # because games reassemble the installed lui/addiu pair unsigned while the CPU
+    # sign-extends the addiu.
+    check(x & 0x8000 == 0, "PATCH-5",
+          f"pad exception routine at {x:#x} would sign-extend in the hook pair")
+    check(rom.kernelWord(x + 0x08) == 0x3C031F80, "PATCH-5",
+          "routine does not load the I/O base into $v1 at +0x08")
+    check(rom.kernelWord(x + 0x38) == 0, "PATCH-5",
+          "the replaceable block's fifth word is not a NOP")
+
+    # PATCH-6: eleven words, loads and stores only -- nothing a NOP replacement
+    # could strand or a later instruction could depend on.
+    for i in range(11):
+        got = rom.kernelWord(b + 0x594 + i * 4)
+        check(got >> 26 in (0x23, 0x29), "PATCH-6",
+              f"poll block word at +{0x594 + i * 4:#x} is {got:#010x}, "
+              f"not a load or store")
+
+    # PATCH-7: leaves -- the return sits where the caller's delay-slot store needs it.
+    check(rom.kernelWord(b + 0x884 + 8) == 0x03E00008, "PATCH-7",
+          "arm leaf's third word is not `jr $ra`")
+    check(rom.kernelWord(b + 0x894 + 4) == 0x03E00008, "PATCH-7",
+          "disarm leaf's second word is not `jr $ra`")
+
+    # PATCH-8: the displaced word must be position-independent; `lui` is. Nothing
+    # after the window may depend on the $ra the caller passed in -- the game's
+    # detour enters the window through a jalr, repointing $ra into the window --
+    # so the return must reload it from the parking slot first.
+    check(rom.kernelWord(b + 0x9C8) == 0x3C041F80, "PATCH-8",
+          "detour window's first word is not `lui $a0, 0x1F80`")
+    reload_lui = rom.kernelWord(b + 0x9DC)
+    check(reload_lui >> 16 == 0x3C08, "PATCH-8",
+          "the word past the window does not begin the $ra reload")
+    check(rom.kernelWord(b + 0x9E8) == 0x03E00008, "PATCH-8",
+          "detour site's return is not at +0x9E8, after the $ra reload")
+
+
 def checkJumpRegions(rom: Rom, functions: list[tuple[str, int, int]]) -> None:
     """SYS-11: no `j`/`jal` may leave the region it was emitted in.
 
@@ -856,6 +945,7 @@ def main() -> int:
     checkTables(rom)
     checkSetjmpLayout(rom)
     checkExceptionEntry(rom)
+    checkPatchSurface(rom)
     checkJumpRegions(rom, functions)
     checkSpinsContainLoads(rom, "psxWaitEvent", "WAIT-3a")
     checkSpinsContainLoads(rom, "psxCardWait", "CARD-5b")

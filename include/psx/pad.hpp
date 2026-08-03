@@ -54,6 +54,27 @@ void psxPadTick();
 int32_t psxPadEnabled();
 void psxSetPadEnabled(int32_t value);
 
+// PATCH-7: the flag's storage. A named word rather than a static because the arm and
+// disarm leaves at B0(5Bh) + 0x884/0x894 store to it from assembly, and games call
+// those leaves directly (docs/spec/47-kernel-patch-surface.md).
+extern int32_t psxPadEnabledWord;
+
+// PATCH-5: gates the pad exception routine; set by psxSetupPad, so the routine idles
+// on every exception until the outdated driver is actually in use.
+extern int32_t psxPadHookArmedWord;
+
+// PATCH-4/5/6/8: the patch-surface entry points (src/kernel/pad_patch_surface.S).
+// psxPadTickTail is the tick's removable tail, psxPadControlAck the exchange's
+// control strobe at the detour site, psxPadExceptionRoutine the routine the
+// installed hook at C0(06h) + 0x70 calls. tests/ substitutes host versions.
+void psxPadTickTail();
+void psxPadControlAck();
+void psxPadExceptionRoutine();
+
+// PATCH-4: the four-word hook slot inside the exception entry
+// (src/kernel/exception_entry.S); psxSetupPad writes the lui/addiu/jalr pair here.
+extern uint32_t kernelExceptionHookSlot[4];
+
 // PAD-9: bzero is A0(28h) and ROM-resident, and this is kernel code, so the call crosses
 // through the A0 vector (src/kernel/pad_shim.cpp). tests/ substitutes a direct forward.
 void psxVectorBzero(void* dst, int32_t n);
