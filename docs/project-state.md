@@ -6,20 +6,19 @@ how the work is done, what the verification does and does not cover, and what is
 `README.md` is the front door for building. [`docs/emulator-harness.md`](emulator-harness.md)
 is the front door for running. This is the working document.
 
-> **Where the work is right now:** between groups, with nothing half-done.
+> **Where the work is right now:** between groups, with nothing half-done — and **the
+> image does its job: it boots software off a disc.** The boot tail
+> (`docs/spec/46-boot-tail.md`) reads `SYSTEM.CNF`, sizes the kernel's tables from it,
+> zeroes user RAM, loads the boot file and runs it; `tools/runimage.py`'s trace now ends
+> at POST `0xAA`, written by a program the image loaded off an ISO.
 >
-> **Every real function in every table is implemented — except four that the table survey
-> missed** (`docs/analysis/61` §8): `A0(9Ch)` SetConf, `A0(9Dh)` GetConf, `A0(9Fh)` SetMem
-> and `A0(A0h)` warm boot, all part of §5.1's boot-tail group. Beyond those, what is left
-> in the three tables is `docs/analysis/51`'s reserved stubs, which are correct as stubs,
-> and the two functions §5 defers by choice. The tree is clean and all four verification
-> layers pass:
-> `cmake --build build`, `ctest --test-dir build-tests` (29/29) and
-> `tools/runimage.py build/bios.bin`, whose self-test runs twenty-one steps to POST `0xF8`.
->
-> **What the image still does not do is the job:** after the self-test, `kernelInit`
-> halts. The reference goes on to boot software off the disc, and every prerequisite for
-> that has landed. §5 is a queue again, and that milestone is its head.
+> **Every real function in every table is implemented**, the four the table survey had
+> missed included (`docs/analysis/61` §8). What is left in the three tables is
+> `docs/analysis/51`'s reserved stubs, which are correct as stubs, and the two functions
+> §5 defers by choice. The tree is clean and all four verification layers pass:
+> `cmake --build build`, `ctest --test-dir build-tests` (30/30) and
+> `tools/runimage.py build/bios.bin` — twenty-one self-test steps to `0xF8`, then the
+> boot itself to `0xAA`.
 
 ---
 
@@ -193,6 +192,17 @@ is the front door for running. This is the working document.
   `docs/spec/06`'s but the word "malloc". Next fit with a rover, lazy forward-only
   coalescing, and a `free` that is one instruction of work. Fully portable: the first
   group since the file control block table with no target-only part at all.
+- **The boot tail** (`docs/spec/46-boot-tail.md`): after the self-test, the boot does
+  what the reference's does — `CdInit` (whose unpaired `ExitCriticalSection` is what
+  turns interrupts on for the first CD transfer, TAIL-5), `SYSTEM.CNF` read and parsed
+  (hex-only values, first match wins, the `BOOT` argument published at `0x180`), the
+  kernel's chain/event/TCB tables **re-carved from the kernel heap** with the configured
+  counts and republished, user RAM zeroed to `$sp`, and the boot file loaded and
+  `Exec`'d inside a critical section. Failures are the reference's: POST `0x0F` and no
+  progress. **`A0(9Ch)` SetConf, `A0(9Dh)` GetConf, `A0(9Fh)` SetMem and `A0(A0h)` warm
+  boot** are implemented with it — the warm path re-enters `reset.S` stage 5 with its
+  flag in `$s0`, so RAM never holds it, and reuses the persist block (`.persist`,
+  outside the zeroed BSS) instead of re-reading the disc.
 - **The Shift-JIS font** (`docs/spec/45-shift-jis-font.md`): `B0(51h)` and `B0(53h)`, a
   Shift-JIS code to the address of its glyph. **The reference's glyphs are 104 KB of
   bitmap artwork, which `docs/clean-room-policy.md` rule 3 forbids reproducing**, so the
@@ -206,11 +216,6 @@ is the front door for running. This is the working document.
 
 ### Not working
 
-- **The boot tail — the image boots nothing.** `kernelInit` ends in
-  `halt(PSX_POST_HALTED)` where the reference goes on to read `SYSTEM.CNF` and run
-  the boot file. The whole sequence is now read — `docs/analysis/61-boot-tail.md` —
-  and every prerequisite exists, so what is missing is a spec and one group of
-  wiring, plus the four A0 slots `61` §8 found unimplemented. §5.1.
 - **Drivers for the remaining non-timer sources.** `C0(0Ch)` reports every `I_STAT` bit as
   an event, and three of them now have a driver behind them: the controller port (bit 7),
   which the memory card's transport and the pad's poll both claim; the CD-ROM (bit 2),
@@ -299,13 +304,15 @@ locations are fixed as firmly as the calling convention:
 | Address | Contents |
 | --- | --- |
 | `0x00000000`, `0x00000080` | exception vectors |
+| `0x00000060` | RAM size in megabytes, written by `A0(9Fh)` SetMem |
 | `0x000000A0`/`B0`/`C0` | syscall trampolines, 16 bytes each |
-| `0x00000100` | exception chain table pointer (4 chains, 8 bytes each) |
-| `0x00000108` | process control block pointer; its first word is the running TCB |
+| `0x00000100`/`0x104` | exception chain table base / size in bytes (4 chains, 8 bytes each) |
+| `0x00000108`/`0x10C` | process control block pointer / size; the PCB's first word is the running TCB |
 | `0x00000110`/`0x114` | TCB table base / size **in bytes** |
 | `0x00000120`/`0x124` | event descriptor table base / size **in bytes** |
 | `0x00000140`/`0x144` | file control block table base / size **in bytes** |
 | `0x00000150`/`0x154` | device table base / size **in bytes** |
+| `0x00000180` | the `BOOT` line's argument string, `0x80` bytes (TAIL-7) |
 | `0x00000200`-`0x4FF` | A0 jump table, 192 entries |
 | `0x00000500` | kernel image base |
 | `0x00000674` | C0 table, 30 entries |
@@ -359,6 +366,14 @@ A zeroed TCB table has no free entries and `OpenTh` fails forever. This is the t
 `ReturnFromException` ends with `rfe`, which pops `IEp` into `IEc`. So the bit that decides
 whether a resumed thread has interrupts enabled is `IEp` (`Status` bit 2). The critical
 section syscalls use mask `0x404` = `IEp | Im[2]`.
+
+### The boot's interrupts come from a defect
+
+Nothing in the boot deliberately enables interrupts before the disc is read. What does
+it is `CdInit`'s unpaired `ExitCriticalSection` — the "exits a critical section it never
+entered" quirk (CDF-13) — which both the reference's tail and ours lean on (TAIL-5).
+Skip that call and the first CD transfer of the boot waits forever for an interrupt
+that cannot be taken; that is how it was found.
 
 ### `I_STAT = ~bit` to acknowledge
 
@@ -672,7 +687,7 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, `exit`, both controller ports polled from the frame interrupt, and a GPU reset, status read and sync, and twenty A0 library slots | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
+| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, `exit`, both controller ports polled from the frame interrupt, and a GPU reset, status read and sync, and twenty A0 library slots — **and then the boot itself**: `SYSTEM.CNF` read off the ISO and parsed, the kernel tables re-carved from the heap with its counts, `psxLoad` and `psxExec` running the disc's program to its own POST `0xAA` | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
 
 ### Known gaps
 
@@ -728,10 +743,16 @@ Four layers, none of which is complete:
   to stay in its region. Worth remembering as the shape of the problem, though — fifteen
   broken calls passed the link script, `checkimage` and the host tests, and an emulator
   found them in four seconds.
-- **The program loader's `psxExec`** (`LOAD-8`). `psxLoadHeader` and `psxLoad` are covered
-  against a scripted file in `tests/`, but `psxExec` is assembly — the `$sp`/`$fp`/`$gp`
-  swap and the call through a word out of memory — and nothing runs it anywhere.
-  `psxLoadExec` cannot be covered at all: it does not return (`LOAD-6d`).
+- ~~**The program loader's `psxExec`** (`LOAD-8`)~~. Closed by the boot tail's
+  acceptance: `psxLoad` and `psxExec` now run on every `runimage.py` boot — the disc's
+  program posting `0xAA` is `psxExec`'s `$sp`/`$gp` swap and its jump through the header
+  working. `psxLoadExec` alone stays uncovered: it does not return (`LOAD-6d`).
+- **The boot tail's warm path** (`TAIL-17`). `A0(A0h)` runs on no CPU — a self-test step
+  cannot re-boot the machine it is testing, and the acceptance program would loop if it
+  warm-booted. SetConf/GetConf/SetMem are host-testable in logic only; their slots are
+  pinned, and their table wiring is the same `SELF-9`-shaped gap as `KMEM-8`'s. The
+  cold tail's failure arm is negative-tested: a `SYSTEM.CNF` naming a missing boot file
+  ends the trace at `0x0F`, which `runimage.py` names.
 - **The kernel allocator and the Shift-JIS font** (`KMEM-8`, `FONT-6`). Both are pure
   computation with no hardware, so `tests/` covers their logic completely; what is not
   covered is their table wiring and their reachability through the vectors, which is the
@@ -746,38 +767,21 @@ Four layers, none of which is complete:
 
 ## 5. Next steps
 
-**This is a queue again, and its head is the project's stated target.** `README.md`'s
-first sentence promises "an image that an emulator accepts in place of a retail BIOS",
-and acceptance for that is a running program, not a passing self-test. The previous
-queue's groups all landed (`git log --oneline` is the history); what refilled this
-section for a while was leaf work — small functions, reading, self-test steps — none of
-it pointing at the target. Ordered by importance now, not by readiness.
+**The milestone landed.** The boot tail (`docs/spec/46-boot-tail.md`) shipped with its
+acceptance: `tools/runimage.py` boots a PS-EXE off `tools/makeiso.py`'s disc and the
+trace ends at that program's own POST `0xAA`. The image now does the job `README.md`'s
+first sentence promises. What follows is what remains, ordered by value.
 
 Nothing here is half-done. Any of them can be started cold.
 
-### 5.1 The boot tail — make the image boot software
+### 5.1 Boot a real thing
 
-`kernelInit` ends in `halt(PSX_POST_HALTED)`. The reference's boot path entry
-(`0xBFC06784`, `docs/analysis/04`) never returns because it goes on to run software.
-Every prerequisite has landed — the CD-ROM file system, the program loader, `A0(51h)`.
-
-**The analysis is done: `docs/analysis/61-boot-tail.md`.** It closed `04`'s
-uncharacterised calls, `58` §7's `[0xA000B8B0]` writer and `57` §4's heap-sizing
-question, corrected `59`'s "the kernel heap is never initialised" (it is, by ROM, on
-every boot), and found four real A0 functions the survey missed — `A0(9Ch)` SetConf,
-`A0(9Dh)` GetConf, `A0(9Fh)` SetMem, `A0(A0h)` warm boot — all of them this group's
-furniture. What remains is the spec and the implementation: the staged-abort protocol
-over the ioabort buffer, `SYSTEM.CNF` (open, read, the hex-only first-match parser, the
-defaults `TCB=4 EVENT=0x10 STACK=0x801FFF00`), the kernel-table setup from the kernel
-heap, zeroing user RAM, `Load`, the stack patch and `Exec` — plus the four A0 slots.
-The shell is out of scope: `docs/clean-room-policy.md` rule 3 forbids the 416 KiB blob
-at `0xBFC18000`, and the reference calls it as a subroutine the boot survives without —
-skipping POST 7's call is the deviation to specify.
-
-**Acceptance:** `tools/makeiso.py` builds a disc carrying a small PS-EXE, and
-`tools/runimage.py` shows that program running on the image — the first time the project
-does the job the README promises. Both tools exist; `CDF-20a`'s step already mounts an
-ISO in the harness.
+The acceptance program is six instructions. The obvious next confidence step is
+something not built by this tree: a homebrew PS-EXE (an SDK example, a PSn00bSDK
+sample) on a disc image, or a commercial title's boot sequence watched as far as it
+gets. That is a testing task, not a group — no analysis, no spec, just
+`tools/makeiso.py` growing a way to carry an arbitrary EXE, and honest notes about
+what breaks. What breaks becomes the queue.
 
 ### 5.2 `strtok` — the last small function group
 
@@ -790,17 +794,14 @@ It closes "Deferred by choice" down to one entry.
 
 ### 5.3 Verification gaps that are now reachable
 
-The four layers are in §4, and three of its gaps have become cheap since the code they
-cover landed:
+The four layers are in §4, and two of its gaps are cheap now:
 
-- **`psxExec` has never run on a CPU** (`LOAD-8`). A self-test step could assemble a
-  four-instruction program into RAM, build a header over it and `psxExec` it — which would
-  exercise the one piece of the loader that is assembly, the `$sp`/`$gp` swap included.
-  The header's `pc0` would point at RAM the step owns, so nothing needs a file or a disc.
-- **The kernel allocator and the font are host-tested only** (`KMEM-8`, `FONT-6`). Both
-  are pure computation reached through the B0 and C0 vectors, so a step for either is a
-  handful of calls in `SELF-9`'s shape. Neither is likely to find anything; both are
-  nearly free.
+- ~~**`psxExec` has never run on a CPU** (`LOAD-8`)~~. Closed for free by the boot
+  tail's acceptance, which `Exec`s the disc's program on every run.
+- **The font is host-tested only** (`FONT-6`). Pure computation reached through two B0
+  slots, so a step is a handful of calls in `SELF-9`'s shape — nearly free. (`KMEM-8`'s
+  half of this entry closed itself: the boot tail carves the kernel tables through
+  `C0(08h)` and `B0(00h)` on every boot, so the allocator's vector wiring now runs.)
 - **The GPU's two transfer paths** (`GPU-10`) are the interesting one and the risky one.
   `GPU-3`'s wait has no bound, so a wrong guess about the emulator's `GPUSTAT` is a hang
   rather than a failing step. Worth doing carefully, or not at all.

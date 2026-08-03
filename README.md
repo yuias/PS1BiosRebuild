@@ -17,14 +17,13 @@ pad, the GPU entry points, the program loader, the kernel's own allocator and th
 Shift-JIS font — the last over a freely-licensed font of our own, since the reference's
 glyphs are artwork the clean-room policy forbids reproducing.
 
-The image boots in PCSX-Redux: a twenty-one-step boot self-test drives threads,
-syscalls, events, timers, file I/O, a real memory card read, a real CD-ROM command, a
-file read off an ISO 9660 disc, controller polling and the GPU to POST `0xF8`, and
-`tools/runimage.py` gates on it in seconds.
-
-What the image does not yet do is the job the first paragraph promises: after the
-self-test the kernel halts rather than booting software off the disc. That is the
-current milestone — see [`docs/project-state.md`](docs/project-state.md) §5.1.
+**The image does the job the first paragraph promises: it boots software.** The boot
+reads `SYSTEM.CNF` off the disc, sizes the kernel's tables from it, loads the boot
+file and runs it (`docs/spec/46-boot-tail.md`) — and `tools/runimage.py` proves it in
+seconds: a twenty-one-step boot self-test drives threads, syscalls, events, timers,
+file I/O, a real memory card read, a real CD-ROM command, a file read off an ISO 9660
+disc, controller polling and the GPU to POST `0xF8`, and the boot then loads a PS-EXE
+off a generated disc image and runs it to that program's own POST code.
 
 ## Requirements
 
