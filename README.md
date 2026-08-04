@@ -238,4 +238,10 @@ The rest follows one pattern, one group of functions at a time:
 
 ## License
 
-Not yet chosen.
+[Zero-Clause BSD](LICENSE) (0BSD) — public-domain-equivalent: use, copy, modify and
+distribute for any purpose, with no attribution requirement and no warranty.
+
+The one piece of third-party material this project ships, the vendored BDF the
+Shift-JIS font is built from, is public domain by its authors' own terms.
+[`licenses/README.md`](licenses/README.md) records its provenance and reproduces both
+licences in the chain.
