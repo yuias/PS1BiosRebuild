@@ -420,6 +420,25 @@ int32_t psxCdAsyncGetStatus(uint8_t* dest) {
   return 1;
 }
 
+// SHELL-5: ours, and the only command issuer in this file that is not one of CDC-1's six
+// slots. The shell needs a disc-presence test and GetID is the reference's own (63 §3);
+// the reference's driver answers it (the 0x1A arms, CDC-11) but never asks it, because
+// its shell is a separate program. This is psxCdAsyncGetStatus with two destinations.
+int32_t psxCdAsyncGetId(uint8_t* dest, uint8_t* err_dest) {
+  if (g_token != kPsxCdTokenIdle) {
+    return 0;
+  }
+  undeliverAll();
+  g_idDest = dest;
+  g_idErrDest = err_dest;
+  psxCdRegWrite(PSX_CD_INDEX_OFF, 0);
+  // CDC-2b: destinations, then token, then command.
+  g_token = kPsxCdCmdGetId;
+  psxCdRegWrite(PSX_CD_REG1_OFF, kPsxCdCmdGetId);
+  // No parameter check: GetID writes nothing to the FIFO to need one, as GetStat does not.
+  return 1;
+}
+
 int32_t psxCdAsyncSetMode(int32_t mode) {
   if (g_token != kPsxCdTokenIdle) {
     return 0;

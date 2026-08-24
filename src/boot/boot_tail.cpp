@@ -9,6 +9,7 @@
 
 #include <psx/boot_tail.hpp>
 
+#include <psx/boot_shell.hpp>
 #include <psx/cdrom.hpp>
 #include <psx/cdrom_cmd.hpp>
 #include <psx/cdrom_fs.hpp>
@@ -312,20 +313,27 @@ void psxSetMem(uint32_t megabytes) {
     bootStop();
   }
   postCode(PSX_POST_TAIL_ENTERED);
-  // TAIL-2: the reference copies the shell out of ROM and calls it here.
-  postCode(PSX_POST_TAIL_NO_SHELL);
-  // TAIL-5: the reference calls A0(54h) here, and it is load-bearing twice over --
-  // the drive init, and psxCdFsOpenEvents' unpaired ExitCriticalSection (CDF-13),
-  // which is what turns interrupts on before the boot's first CD transfer. But
-  // A0(54h)'s completion poll re-issues Init on every retry, and from a cold drive
-  // on this emulator that never converges (docs/emulator-harness.md §5a-ii). So the
-  // tail assembles A0(54h) out of its parts, exactly as the self-test's step 17
-  // does: the events and nodes, one discarded Init, and CDC-4c's rule -- the first
-  // command the driver ACCEPTS is the first proof the Init completed. On the
+  // TAIL-2, SHELL-1: the reference copies its shell out of ROM and calls it here. Ours
+  // reproduces the one thing that shell owes the boot -- it does not come back until the
+  // drive reports a disc. Everything below this line may therefore assume one, which is
+  // the assumption the reference's own ordering has always made (TAIL-5a).
+  psxBootShell();
+  postCode(PSX_POST_TAIL_SHELL_DONE);
+  // TAIL-5: the reference calls A0(54h) here. But A0(54h)'s completion poll re-issues
+  // Init on every retry, and from a cold drive on this emulator that never converges
+  // (docs/emulator-harness.md §5a-ii). So the tail assembles A0(54h) out of its parts,
+  // exactly as the self-test's step 17 does: one discarded Init, and CDC-4c's rule --
+  // the first command the driver ACCEPTS is the first proof the Init completed. On the
   // console both shapes converge; the drive ends in the same state.
   //
+  // SHELL-3: A0(54h)'s other load-bearing half, psxCdFsOpenEvents -- the events, the
+  // nodes, and the unpaired ExitCriticalSection (CDF-13) that turns interrupts on -- has
+  // already run, in the shell above. Calling it again here would open five more event
+  // descriptors and lose the first five (CDF-18c). kernelSetup's call further down is a
+  // different matter: it re-opens them because it has just re-carved the table they
+  // lived in.
+  //
   // TAIL-3: the two PIO probes are not performed at all.
-  psxCdFsOpenEvents();
   (void)psxCdInitDriver();
   {
     volatile uint8_t status = kCdInitStatusMarker;

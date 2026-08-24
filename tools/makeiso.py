@@ -19,6 +19,13 @@ with the root in it, one directory and one file:
 Usage:
 
     tools/makeiso.py out.iso
+    tools/makeiso.py --raw out.bin      # 2352-byte sectors, Mode 2 Form 1
+
+`--raw` exists for emulators that model the drive's own sector rather than the file
+system's: PCSX-Redux mounts the 2048-byte image directly, PS1e does not (its reader takes
+the subheader from offset 0x10 and the data from 0x18). The wrapper is the standard
+Mode 2 Form 1 frame with the error-correction words left zero, which nothing in either
+emulator checks.
 """
 
 import argparse
@@ -176,13 +183,56 @@ def build() -> bytes:
     return bytes(image)
 
 
+RAW_SECTOR = 0x930
+
+
+def toBcd(value: int) -> int:
+    return ((value // 10) << 4) | (value % 10)
+
+
+def rawSector(lba: int, data: bytes) -> bytes:
+    """One Mode 2 Form 1 frame: sync, address, subheader, the 2048 bytes, then padding."""
+    frame = bytearray(RAW_SECTOR)
+    frame[0] = 0x00
+    frame[1:11] = b"\xff" * 10
+    frame[11] = 0x00
+    # The address is the sector's own MSF, which starts at two seconds -- the 150-sector
+    # lead-in every disc address is offset by (CDF-5a's kPsxCdLbaOffset, from this end).
+    absolute = lba + 150
+    frame[12] = toBcd(absolute // (60 * 75))
+    frame[13] = toBcd((absolute // 75) % 60)
+    frame[14] = toBcd(absolute % 75)
+    frame[15] = 2
+    # Subheader, written twice as the format requires: file 0, channel 0, submode "data",
+    # coding 0. Not the 0x44 an XA audio sector carries, so a reader takes the data path.
+    subheader = bytes((0x00, 0x00, 0x08, 0x00))
+    frame[0x10:0x14] = subheader
+    frame[0x14:0x18] = subheader
+    frame[0x18:0x18 + SECTOR] = data
+    # EDC and ECC stay zero: neither emulator this harness uses verifies them, and a
+    # generator that computed them would be a Reed-Solomon implementation nothing reads.
+    return bytes(frame)
+
+
+def raw(image: bytes) -> bytes:
+    out = bytearray()
+    for lba in range(len(image) // SECTOR):
+        out += rawSector(lba, image[lba * SECTOR:(lba + 1) * SECTOR])
+    return bytes(out)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out", type=pathlib.Path)
+    parser.add_argument("--raw", action="store_true",
+                        help="wrap every sector in a 2352-byte Mode 2 Form 1 frame")
     args = parser.parse_args()
-    args.out.write_bytes(build())
-    print(f"makeiso: wrote {args.out} ({SECTORS * SECTOR} bytes)")
+    image = build()
+    if args.raw:
+        image = raw(image)
+    args.out.write_bytes(image)
+    print(f"makeiso: wrote {args.out} ({len(image)} bytes)")
 
 
 if __name__ == "__main__":

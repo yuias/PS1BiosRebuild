@@ -75,8 +75,8 @@ EXPECTED = [
     (0xF7, "the string, memory, conversion, heap, sort and random libraries ran on a CPU"),
     (0xF8, "self-test passed"),
     # The boot tail (docs/spec/46-boot-tail.md). Its codes are the reference's own.
-    (0x07, "boot tail entered"),
-    (0x08, "the shell's slot passed (TAIL-2: ours does not run one)"),
+    (0x07, "boot tail entered -- the shell waits here for a disc (SHELL-1)"),
+    (0x08, "the shell found one and returned"),
     (0x09, "reading the disc's configuration"),
     # tools/makeiso.py's acceptance program: SYSTEM.CNF was parsed, the kernel tables
     # rebuilt from it, PSX.EXE loaded off the disc, and Exec reached its entry point.

@@ -100,6 +100,12 @@ enum PsxCdFsEvent : int32_t {
 
 inline constexpr int32_t kPsxCdFsEventClass = static_cast<int32_t>(0xF0000003);
 
+// SHELL-4: the handles psxCdFsOpenEvents obtained, so the boot shell can wait on the same
+// two events the file system's own waits use. Ours; the reference keeps them in RAM at a
+// fixed address and every reader inside its image is in this file. Out of range gives -1,
+// which no TestEvent will match.
+int32_t psxCdFsEventHandle(int32_t which);
+
 // -- CDF-2: the error codes this group produces --------------------------------------
 //
 // The same numbers open and read put in the file control block. A0(A4h), firstfile and

@@ -809,6 +809,14 @@ void psxCdFsInit() {
   psxCdLoadVolume();
 }
 
+// SHELL-4: ours. The handles are this file's own state and the shell waits on two of them.
+int32_t psxCdFsEventHandle(int32_t which) {
+  if (which < 0 || which >= kPsxCdEventCount) {
+    return -1;
+  }
+  return g_event[which];
+}
+
 void psxCdFsDeinit() {
   psxRomEnterCriticalSection();
   for (int32_t i = 0; i < kPsxCdEventCount; ++i) {

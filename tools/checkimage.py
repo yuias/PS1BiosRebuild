@@ -927,6 +927,39 @@ def checkFlushCacheIsUncached(rom: Rom) -> None:
           f"which is not ROM-resident")
 
 
+def checkBootShell(rom: Rom) -> None:
+    """SHELL-8: the shell is ROM-resident, and neither half of it is published."""
+    for name in ("psxBootShell", "psxBootShellProbe", "psxCdAsyncGetId",
+                 "psxRomCdAsyncGetId"):
+        addr = rom.symbols.get(name)
+        if addr is None:
+            check(False, "SHELL-8", f"{name} is missing")
+            continue
+        # SYS-11a: psxBootTail calls into this and a `jal` cannot cross the region
+        # boundary, so a kernel-resident shell would be the SYS-11 fault again.
+        check(rom.isRomAddr(addr), "SHELL-8",
+              f"{name} at {addr:#010x} is not ROM-resident")
+
+    # SHELL-5: psxCdAsyncGetId is ours and has no slot number in the reference. Putting
+    # it in a table would claim an address shipped software may have its own plans for,
+    # and "not published" has to be a property of the built image rather than a habit.
+    unpublished = {rom.symbols[name] for name in
+                   ("psxBootShell", "psxBootShellProbe", "psxCdAsyncGetId",
+                    "psxRomCdAsyncGetId") if name in rom.symbols}
+    master = rom.symbols.get("kA0Master")
+    if master is not None:
+        for slot in range(A0_COUNT):
+            entry = rom.romWord(master + slot * 4)
+            check(entry not in unpublished, "SHELL-5",
+                  f"A0({slot:02X}h) points at the shell's own code at {entry:#010x}")
+    for table, base, count in (("B0", B0_TABLE, B0_COUNT),
+                               ("C0", C0_TABLE, C0_RESERVED)):
+        for slot in range(count):
+            entry = rom.kernelWord(base + slot * 4)
+            check(entry not in unpublished, "SHELL-5",
+                  f"{table}({slot:02X}h) points at the shell's own code at {entry:#010x}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -946,6 +979,7 @@ def main() -> int:
     checkSetjmpLayout(rom)
     checkExceptionEntry(rom)
     checkPatchSurface(rom)
+    checkBootShell(rom)
     checkJumpRegions(rom, functions)
     checkSpinsContainLoads(rom, "psxWaitEvent", "WAIT-3a")
     checkSpinsContainLoads(rom, "psxCardWait", "CARD-5b")

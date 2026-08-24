@@ -60,6 +60,7 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/boot/cdrom_irq.cpp"
     "${PSX_ROOT}/src/boot/cdrom_cmd.cpp"
     "${PSX_ROOT}/src/boot/cdrom_fs.cpp"
+    "${PSX_ROOT}/src/boot/boot_shell.cpp"
     "${PSX_ROOT}/src/boot/tty_device.cpp"
     "${PSX_ROOT}/src/boot/serial_console.cpp"
     "${PSX_ROOT}/src/boot/printf.cpp")
@@ -205,6 +206,13 @@ add_executable(test_cdrom_fs test_cdrom_fs.cpp cdrom_fs_stub.cpp
 target_link_libraries(test_cdrom_fs PRIVATE psx_lib)
 target_compile_options(test_cdrom_fs PRIVATE -Wall -Wextra)
 
+# SHELL-8: the shell's seams are the file system's fake drive plus one of its own, so it
+# links the same pair test_cdrom_fs does.
+add_executable(test_boot_shell test_boot_shell.cpp cdrom_fs_stub.cpp
+    $<TARGET_OBJECTS:psx_io_stubs>)
+target_link_libraries(test_boot_shell PRIVATE psx_lib)
+target_compile_options(test_boot_shell PRIVATE -Wall -Wextra)
+
 add_executable(test_console_ring test_console_ring.cpp $<TARGET_OBJECTS:psx_io_stubs>)
 target_link_libraries(test_console_ring PRIVATE psx_lib)
 target_compile_options(test_console_ring PRIVATE -Wall -Wextra)
@@ -255,6 +263,7 @@ add_test(NAME card_dir COMMAND test_card_dir)
 add_test(NAME cdrom COMMAND test_cdrom)
 add_test(NAME cdrom_cmd COMMAND test_cdrom_cmd)
 add_test(NAME cdrom_fs COMMAND test_cdrom_fs)
+add_test(NAME boot_shell COMMAND test_boot_shell)
 add_test(NAME console_ring COMMAND test_console_ring)
 add_test(NAME serial COMMAND test_serial)
 add_test(NAME stdio COMMAND test_stdio)

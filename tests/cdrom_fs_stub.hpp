@@ -51,3 +51,30 @@ int32_t psxTestCdLastSystemError();
 
 // CDF-16: how many events are open, so CDF-18c's "once, not twice" is observable.
 int32_t psxTestCdOpenEvents();
+
+// -- SHELL-4: the boot shell's disc probe -------------------------------------------
+//
+// GetID has three outcomes a drive can produce and the shell distinguishes all three:
+// a disc (the done event), no disc (the error event), and silence -- which is what an
+// empty drive does on this emulator for the commands that need a platter (63 §6), and
+// what the shell's per-attempt bound exists for.
+enum PsxTestCdIdAnswer : int32_t {
+  kPsxTestCdIdDisc = 0,     // INT2: four ID bytes, done
+  kPsxTestCdIdNoDisc = 1,   // INT5: error
+  kPsxTestCdIdSilent = 2,   // nothing at all, ever
+  kPsxTestCdIdRefuse = 3,   // the driver refuses to issue it
+};
+
+// The answer every probe gets, for as long as the test leaves it set.
+void psxTestCdSetIdAnswer(int32_t answer);
+
+// The answer the next `count` probes get; every probe after that finds a disc. This is
+// how a loop that only exits on a disc can be tested at all.
+void psxTestCdSetIdAnswers(int32_t answer, int32_t count);
+
+// How many times GetID has been issued -- SHELL-6's "found on the first attempt".
+int32_t psxTestCdIdCount();
+
+// How many times A0(95h) has been called, which is what SHELL-3's arming and SHELL-6's
+// recovery are counted by.
+int32_t psxTestCdInitCount();

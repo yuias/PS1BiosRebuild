@@ -60,6 +60,9 @@ inline constexpr uint8_t kPsxCdCmdGetTn = 0x13;
 inline constexpr uint8_t kPsxCdCmdGetTd = 0x14;
 inline constexpr uint8_t kPsxCdCmdSeekL = 0x15;
 inline constexpr uint8_t kPsxCdCmdSeekP = 0x16;
+// The token value the reference's 0x1A arms test, and now also a command this image
+// issues (SHELL-5).
+inline constexpr uint8_t kPsxCdCmdGetId = 0x1A;
 inline constexpr uint8_t kPsxCdCmdReadS = 0x1B;
 
 // CDC-2a: the index register's PRMWRDY bit -- the parameter FIFO is writable.
@@ -111,7 +114,13 @@ void psxCdOnDataEnd();       // INT4
 void psxCdOnError();         // INT5
 
 // -- Ours, not the reference's -------------------------------------------------------------
-//
+
+// SHELL-5. The reference has GetID's receive arms (CDC-15) and no issuer, because the
+// issuer is the shell -- a program outside the image. This project's shell lives inside
+// it, so the issuer has to exist here. Shaped exactly like psxCdAsyncGetStatus, and
+// deliberately NOT published: the reference has no slot number for it.
+int32_t psxCdAsyncGetId(uint8_t* dest, uint8_t* err_dest);
+
 // CDC-15: the token and the six destinations are RAM at fixed addresses in the reference,
 // so a caller outside the image reaches every arm by writing them. These are how tests do
 // the same thing.

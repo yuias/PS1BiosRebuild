@@ -25,6 +25,11 @@ int32_t g_reads;
 int32_t g_systemErrors;
 int32_t g_lastSystemError;
 
+int32_t g_idAnswer;
+int32_t g_idAnswersLeft;  // negative means "for ever"
+int32_t g_ids;
+int32_t g_inits;
+
 // Marked events, by the file system's own index. CDC-9: issuing a command undelivers
 // every one of them first.
 int32_t g_marked[kPsxCdEventCount];
@@ -57,6 +62,16 @@ void psxTestCdSetImage(const uint8_t* image, int32_t sectors) {
 
 void psxTestCdSetShellOpen(int32_t open) { g_shellOpen = open; }
 
+void psxTestCdSetIdAnswer(int32_t answer) {
+  g_idAnswer = answer;
+  g_idAnswersLeft = -1;
+}
+
+void psxTestCdSetIdAnswers(int32_t answer, int32_t count) {
+  g_idAnswer = answer;
+  g_idAnswersLeft = count;
+}
+
 void psxTestCdSetStatusBusy(int32_t refusals) { g_statusBusy = refusals; }
 
 void psxTestCdSetFault(int32_t fault, int32_t count) {
@@ -79,6 +94,10 @@ void psxTestCdReset() {
   g_systemErrors = 0;
   g_lastSystemError = 0;
   g_openEvents = 0;
+  g_idAnswer = kPsxTestCdIdDisc;
+  g_idAnswersLeft = -1;
+  g_ids = 0;
+  g_inits = 0;
   undeliverAll();
   psxCdFsResetState();
 }
@@ -90,6 +109,8 @@ int32_t psxTestCdReadCount() { return g_reads; }
 int32_t psxTestCdSystemErrors() { return g_systemErrors; }
 int32_t psxTestCdLastSystemError() { return g_lastSystemError; }
 int32_t psxTestCdOpenEvents() { return g_openEvents; }
+int32_t psxTestCdIdCount() { return g_ids; }
+int32_t psxTestCdInitCount() { return g_inits; }
 
 extern "C" {
 
@@ -154,7 +175,44 @@ int32_t psxRomCdAsyncGetStatus(uint8_t* status) {
   return 1;
 }
 
-int32_t psxRomCdInitDriver() { return 1; }
+int32_t psxRomCdInitDriver() {
+  ++g_inits;
+  // CDC-4: the real one rewrites the token whatever it held, so a re-arm after silence
+  // clears the outstanding command. Undelivering here is that, seen from outside.
+  undeliverAll();
+  return 1;
+}
+
+// SHELL-5: the shell's own issuer, faked at the same seam as the five above.
+int32_t psxRomCdAsyncGetId(uint8_t* dest, uint8_t* err_dest) {
+  ++g_ids;
+  int32_t answer = g_idAnswer;
+  if (g_idAnswersLeft == 0) {
+    answer = kPsxTestCdIdDisc;
+  } else if (g_idAnswersLeft > 0) {
+    --g_idAnswersLeft;
+  }
+  g_idAnswer = answer;
+  if (g_idAnswer == kPsxTestCdIdRefuse) {
+    return 0;
+  }
+  undeliverAll();
+  if (g_idAnswer == kPsxTestCdIdSilent) {
+    return 1;  // issued, and nothing will ever answer it
+  }
+  if (g_idAnswer == kPsxTestCdIdDisc) {
+    dest[0] = 0x02;
+    dest[1] = 0x00;
+    dest[2] = 0x20;
+    dest[3] = 0x00;
+    g_marked[kPsxCdEventDone] = 1;
+    return 1;
+  }
+  err_dest[0] = 0x08;
+  err_dest[1] = 0x40;
+  g_marked[kPsxCdEventError] = 1;
+  return 1;
+}
 
 void psxRomCdFsEnqueueIntr() {}
 void psxRomCdFsDequeueIntr() {}

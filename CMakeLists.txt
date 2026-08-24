@@ -67,6 +67,8 @@ add_executable(bios.elf
     src/boot/loader_rom_shim.cpp
     src/boot/exec.S
     src/boot/boot_tail.cpp
+    src/boot/boot_shell.cpp
+    src/boot/boot_shell_rom_shim.cpp
     src/boot/warm_boot.S
     src/boot/gpu.cpp
     src/boot/gpu_rom_shim.cpp

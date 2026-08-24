@@ -172,10 +172,13 @@
 
 /*
  * The boot tail's codes are the reference's own (docs/analysis/61 §3): 7 before the
- * shell would run, 8 after, 9 before the disc's configuration is read. TAIL-1.
+ * shell runs, 8 after it returns, 9 before the disc's configuration is read. TAIL-1.
+ *
+ * SHELL-7: 7 is now a state the machine can sit in for as long as the drive is empty,
+ * which no earlier version of this image could do.
  */
 #define PSX_POST_TAIL_ENTERED 0x07
-#define PSX_POST_TAIL_NO_SHELL 0x08
+#define PSX_POST_TAIL_SHELL_DONE 0x08
 #define PSX_POST_TAIL_CONFIG 0x09
 
 /*
