@@ -912,8 +912,11 @@ group, and nothing else in the image depends on them.
 The Open questions list below is the backlog. Several are answerable with an hour of
 disassembly and would close entries rather than open them:
 
-- **`0xBFC00778`**, the only unread part of the GPU's unreachable display init
-  (`docs/analysis/56` §8).
+- ~~**`0xBFC00778`**, the only unread part of the GPU's unreachable display init.~~
+  Closed by `docs/analysis/64`: it clears the whole framebuffer with four `GP0(28)` quads,
+  through a rectangle fill at `0xBFC00800` that is the image's only one. Reading it turned
+  up a **second** display init at `0xBFC006C8` as well — 640x240 interlaced, ending in a
+  dark green fill — so `56` §8's sequence is one of two and not the region's.
 - **The 1620 bytes after the Shift-JIS kanji block** (`docs/analysis/60` §6), which look
   like a half-width font that no published slot reaches.
 - **`0x2114`**, the two-byte copy `B0(53h)` opens with.
@@ -965,8 +968,9 @@ Each is recorded at its site too.
   nothing.
 - **What `B0(15h)`'s return value of `2` counts.** Nothing in the image reads it.
 - **Why `A0(4Bh)` clears `DICR` and `A0(47h)` does not.** Both certain, neither explained.
-- **`0xBFC00778`**, called only from the GPU display init that nothing reaches
-  (`docs/analysis/56` §8), and unread.
+- ~~**`0xBFC00778`**, called only from the GPU display init that nothing reaches.~~
+  Closed: a full-framebuffer clear (`docs/analysis/64` §2). What is unread in that region
+  now is **`0xBFC03900`**, which `0xBFC006C8`'s caller runs before the init.
 - **`0xBFC0DD00`'s second copy of the `GP0`/`GP1` pointer pair.** Read by nothing found.
 - ~~**Who sizes the kernel heap** `B0(00h)` carves from, and what `[0x7464]` is.~~
   Closed twice over: the ROM boot sizes it — `C0(08h)(0xA000E000, 0x2000)` on every
