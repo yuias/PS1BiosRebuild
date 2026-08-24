@@ -686,6 +686,41 @@ void testTheIdArmsStoreThroughTheirOwnDestinations() {
   expectEq(g_fakeCdLastDeliverSpec, kPsxCdSpecError, "CDC-15: and reports an error");
 }
 
+// -- SHELL-5: the issuer that is ours ------------------------------------------------------
+
+void testGetIdRefusesUntilTheDriverIsIdle() {
+  resetFakeCd();
+  uint8_t id[4] = {};
+  uint8_t err[4] = {};
+
+  // The same gate every other command sits behind (CDC-2a): a fresh image has 0 in the
+  // token, which is not the idle value.
+  expectEq(psxCdAsyncGetId(id, err), 0, "SHELL-5: GetID refuses on a busy driver");
+  expectEq(g_fakeCdWriteCount, 0, "SHELL-5: and writes nothing while refusing");
+}
+
+void testGetIdIssuesLikeGetStat() {
+  readyDriver();
+  g_fakeCdIndexStatus = 0;  // PRMWRDY clear, which stops every command that takes one
+  uint8_t id[4] = {};
+  uint8_t err[4] = {};
+
+  expectEq(psxCdAsyncGetId(id, err), 1, "SHELL-5: GetID needs no writable FIFO either");
+  expectEq(psxCdToken(), kPsxCdCmdGetId, "SHELL-5: the token is the command byte");
+  expectEq(lastWriteTo(PSX_CD_REG1_OFF), kPsxCdCmdGetId, "SHELL-5: and it was issued");
+  expect(g_fakeCdUndelivers > 0, "SHELL-5: CDC-9: it undelivers first");
+
+  // CDC-2b's order is what "destinations before the command byte" is for: the arms store
+  // through them from an interrupt that can arrive the instant the byte lands. So the
+  // error arm is driven here WITHOUT resetting anything -- the state under test is the
+  // one the issuer just left.
+  const uint8_t failed[] = {0x08, 0x40, 0, 0};
+  armFakeCdResponse(failed, 4);
+  psxCdOnError();
+  expectEq(err[0], 0x08, "SHELL-5: the error destination the issuer recorded is live");
+  expectEq(err[1], 0x40, "SHELL-5: both bytes of it");
+}
+
 void testTheAcknowledgeArmsThatReportNothing() {
   const uint8_t response[] = {0x02};
   const int32_t silent[] = {0x07, 0x08, 0x09, 0x12, 0x15, 0x16, 0x1A, 0xCCC, 0xDDD, 0xFFF};
@@ -736,6 +771,8 @@ int main() {
   testTheTocWalkRunsToTheLastTrack();
   testABusyParameterFifoMidWalkReinitsTheDrive();
   testTheIdArmsStoreThroughTheirOwnDestinations();
+  testGetIdRefusesUntilTheDriverIsIdle();
+  testGetIdIssuesLikeGetStat();
   testTheAcknowledgeArmsThatReportNothing();
 
   if (failures != 0) {

@@ -162,7 +162,8 @@ def main() -> int:
 
                 if cycles_again <= cycles:
                     return fail("the machine is not running at all")
-                if not (0xBFC00000 <= pc < 0xBFC80000 and 0xBFC00000 <= pc_again):
+                inRom = (lambda v: 0xBFC00000 <= v < 0xBFC80000)
+                if not (inRom(pc) and inRom(pc_again)):
                     return fail(f"with no disc the pc left ROM ({pc:#010x}, "
                                 f"{pc_again:#010x}) -- the boot went on without one")
                 if "boot file" in tty:
