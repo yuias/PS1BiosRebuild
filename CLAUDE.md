@@ -1,33 +1,38 @@
-# Project Guidelines
+# Development rules
 
-## Coding Style
+## C/C++ Naming conventions
 
-Follows the Google C++ Style Guide (https://google.github.io/styleguide/cppguide.html)
-with the following modifications for naming conversions.
+Google C++ Style Guide (https://google.github.io/styleguide/cppguide.html) with the following modifications.
 
-### Naming Conventions
+| Kind | Convention | Example |
+| --- | --- | --- |
+| Variables (incl. arguments) | `snake_case` | `file_path` |
+| Local variables | `snake_case` preferred; `camelCase` acceptable | `file_path` |
+| Functions | `camelCase` | `openFile()` |
+| Types (class, struct, enum, enum class, typedef, using) | `PascalCase` | `FileReader` |
+| Concepts | `PascalCase` | `Readable` |
+| Class data members | `snake_case` + trailing underscore | `file_path_` |
+| Struct data members | `snake_case` | `file_path` |
+| Constants (`constexpr`, etc.) | `k` + `PascalCase` | `kFilePath` |
+| Enumerators | `PascalCase` | `NotFound` |
+| Macros (discouraged) | `ALL_CAPS_WITH_UNDERSCORES` | `LOG_ERROR` |
 
-- Variable Names (including arguments): snake\_case (e.g. `file\_path`)
-- Local Variables: snake\_case preferred, camelCase acceptable. Must be consistent within function/file.
-- Function Names: camelCase
-- Type Names (class, struct, enum, enum class, typedef, using): PascalCase
-- Concept Name: PascalCase
-- Class Data Members: snake\_case with trailing underscore (e.g. `file\_path_`)
-- Struct Data Members: snake\_case (same as reqular variables)
-- Constant Names (constexpr, etc.): 'k' prefix + PascalCase (e.g. `kFilePath`)
-- Enumerator Names: PascalCase
-- Macros (discouraged): ALL\_CAPS\_WITH\_UNDERSCORES
+### Consistency
 
-**Notes:**
-- Exceptions are allowed when aligning with STL or external library conventions (e.g., `begin()`, `end()`, `value\_type`)
-- Clarity takes precedence over strict style guide compliance
-- The `.clang-format` file handles code formatting; naming conventions are enforced through code review
+- Local variable style must be consistent within a function and, preferably, within a file. Match the surrounding code.
 
-### Comment Style
+### Exceptions
 
-- Comments within source code should be written in English by default
-- Use clear, concise English for inline comments
-- Use either the `//` or `/* */` syntax, as long as you are consistent
-  - While either syntax is acceptable, `//` is much more common
-  - Be consistent with how you comment and what style you use where
-- Keep comments up-to-date with code changes
+- Deviate when aligning with STL or external library conventions,
+  e.g. `begin()`, `end()`, `value_type`, `iterator_category`.
+- Types intended to satisfy STL concepts follow STL naming.
+
+## Comment style
+
+- Use clear, concise words for inline comments.
+- Write concise code comments
+  - Focus on the "why" rather than the "what".
+  - Avoid stating the obvious; only explain non-trivial logic or edge cases.
+- Keep comments up to date when changing the code they describe.
+- Do not add comments that merely mark generated or modified sections.
+- Prefer `//` over `/* */`. Both are acceptable, but be consistent within a file.
