@@ -22,7 +22,9 @@ is the front door for running. This is the working document.
 > `cmake --build build`, `ctest --test-dir build-tests` (31/31),
 > `tools/runimage.py build/bios.bin` — twenty-one self-test steps to `0xF8`, then the
 > boot itself to `0xAA` — and `tools/runshell.py build-nost/bios.bin`, which boots with an
-> empty drive, puts a disc in and requires the boot to carry on.
+> empty drive, puts a disc in and requires the boot to carry on. **On a display the image
+> now says what it is while it waits**: three lines at 256x240 carrying the project, the
+> ROM version and the commit it was built from (`docs/spec/49`).
 
 ---
 
@@ -48,6 +50,10 @@ is the front door for running. This is the working document.
   from the frame interrupt; that the GPU answers a reset and a sync; and that twenty
   A-functions of the library run through the A0 vector. §4's table lists what each layer
   covers and what it misses.
+- **The boot screen** (`docs/spec/49-boot-screen.md`): a display init, a framebuffer clear
+  and three lines of the project's own glyphs, drawn once before the wait. The first thing
+  in the image to drive a GPU transfer on a CPU, and the first to reach the font through
+  its vector.
 - **The boot shell's slot** (`docs/spec/48-boot-shell.md`): the boot holds at POST 7,
   polling the drive with `GetID`, until a disc is there. The reference's own program in
   that slot is a menu and artwork and stays unimplemented; what it owes the boot is the
@@ -735,11 +741,13 @@ Four layers, none of which is complete:
   and at "not yet after eight minutes". The tools for the step exist —
   `tools/makeiso.py` builds a disc and `tools/runimage.py` mounts it — so what is missing
   is a way past the loop, not a way to test.
-- **The GPU's two transfer paths** (`GPU-10`). The self-test reaches `A0(48h)`, `A0(4Dh)`,
-  `A0(4Eh)` and `A0(49h)` on a CPU, which is the whole of the first sync path. Neither
-  `A0(46h)` nor `A0(47h)` nor `A0(4Bh)` runs there, deliberately: all three end in
-  `GPU-3`'s unbounded wait, so a wrong guess about the emulator's `GPUSTAT` is a hang and
-  not a failing step. They are verified against `tests/`'s fake part alone.
+- **The GPU's DMA transfer paths** (`GPU-10`), and only those now. `A0(46h)`'s CPU
+  transfer and `A0(4Ah)`'s word loop run on every boot since the boot screen (`SCR-9`),
+  along with the sync path the self-test already reached. **`A0(47h)` and `A0(4Bh)` still
+  run nowhere but `tests/`**: both end in `GPU-3`'s unbounded wait, so a wrong guess about
+  the emulator's `GPUSTAT` is a hang and not a failing step. The screen shows how to find
+  out cheaply, though — a throwaway build through `runimage.py` costs one build and fails
+  as a short trace rather than a lost afternoon.
 - **The DUART's register sequence** (`SIO-13a`) is driven against a fake part in `tests/`
   and against nothing else. `CDC-17` closed the CD-ROM's command interface and
   `CARD-7d` closed the controller port's —
@@ -861,19 +869,32 @@ sixteen `Init`s deep without converging, which is TAIL-5's lesson arriving a sec
 said an empty drive ends at POST `0x0F`, and it never did, because Redux mounts a disc on
 every run and the case could not be reached (`TAIL-5a`).
 
-### 5.1c The boot screen — the other half of the slot, not yet started
+### 5.1c The boot screen — landed
 
-The slot now exists and nothing is drawn in it. A version banner with the build's commit
-is the wanted content, and the pieces are in place: the nine GPU slots, `psxGpuWriteRect`,
-the Shift-JIS font through `B0(51h)`/`B0(53h)` (full-width alphanumerics are inside the
-`0x8140`-`0x84BE` block), and `src/boot/rom_version.S`. Missing: a display init — take
-`docs/analysis/56` §8's sequence, which is kept for exactly this and is why `GPU-9` is
-unimplemented rather than unread — a glyph blit, and a commit hash injected at configure
-time.
+**The machine says what it is while it waits.** Three lines at 256x240 — the project, the
+ROM version, and the commit the image was built from — drawn once before the shell starts
+polling, because a machine holding at POST 7 with a blank display cannot be told from one
+that has died. `docs/spec/49-boot-screen.md` is the contract, `SCR-1..9`.
 
-It also closes half of `GPU-10`: nothing in the image has ever driven a GPU transfer path
-on a CPU, and a boot screen is the first thing that would. `GPU-3`'s wait has no bound, so
-budget for a wrong `GPUSTAT` guess being a hang rather than a failing step.
+Nothing in it is a reproduction: the reference's screen is artwork. What is borrowed is a
+display init and a framebuffer clear, both out of code the reference never executes, and
+`docs/analysis/64` had to be written first because the clear was the unread half of it —
+`0xBFC00778`, four `GP0(28)` quads deliberately one pixel oversize, because the rasteriser
+excludes the far edges. That reading also found a **second** display init at `0xBFC006C8`
+in 640x240 interlaced, so `56` §8's is one of two rather than the region's.
+
+**`GPU-10` is half closed.** The image had never driven a GPU transfer path on a CPU; the
+CPU one and `A0(4Ah)`'s word loop now run on every boot, and only the two DMA paths are
+left. `GPU-3`'s unbounded wait made this "risky", and the risk was measured away rather
+than argued away: a throwaway build was put through Redux before the specification was
+written, and the trace was unchanged — which is also the recipe for the DMA half.
+**`FONT-6` is closed too**, for free — the glyph lookup goes through the `B0` vector on
+every boot, which is the wiring §5.3 called nearly free.
+
+Two things it does not do, both recorded in `49`: there is **no half-width font**, so text
+is full-width capitals and a line is sixteen glyphs (`docs/analysis/60` §6's unread 1620
+bytes are the obvious source for one, and `tools/makefont.py` could generate ours); and the
+screen is drawn once and never updated, so it says nothing about *what* it is waiting for.
 
 ### 5.2 `strtok` — the last small function group
 
@@ -890,13 +911,15 @@ The four layers are in §4, and two of its gaps are cheap now:
 
 - ~~**`psxExec` has never run on a CPU** (`LOAD-8`)~~. Closed for free by the boot
   tail's acceptance, which `Exec`s the disc's program on every run.
-- **The font is host-tested only** (`FONT-6`). Pure computation reached through two B0
-  slots, so a step is a handful of calls in `SELF-9`'s shape — nearly free. (`KMEM-8`'s
-  half of this entry closed itself: the boot tail carves the kernel tables through
-  `C0(08h)` and `B0(00h)` on every boot, so the allocator's vector wiring now runs.)
-- **The GPU's two transfer paths** (`GPU-10`) are the interesting one and the risky one.
-  `GPU-3`'s wait has no bound, so a wrong guess about the emulator's `GPUSTAT` is a hang
-  rather than a failing step. Worth doing carefully, or not at all.
+- ~~**The font is host-tested only** (`FONT-6`).~~ Closed by the boot screen: `B0(51h)` is
+  called through the vector for every glyph on every boot. (`KMEM-8`'s half of this entry
+  closed itself: the boot tail carves the kernel tables through `C0(08h)` and `B0(00h)` on
+  every boot, so the allocator's vector wiring now runs.)
+- ~~**The GPU's two transfer paths** (`GPU-10`) are the interesting one and the risky
+  one.~~ Half closed, and the risk turned out to be smaller than this entry assumed: the
+  boot screen drives `A0(46h)`'s CPU path and `A0(4Ah)`'s word loop on every boot, and a
+  throwaway build proved both harmless under Redux before anything was specified. The DMA
+  path (`A0(47h)`, `A0(4Bh)`) is still unexercised.
 
 **`SIO-13a` is still blocked** and will stay blocked: the emulator maps the DUART's window
 as plain memory, so the serial console's data paths cannot run anywhere but `tests/`.
