@@ -33,10 +33,12 @@ psxBootTail(warm):
 
 ```
 psxBootShell():
-    armDrive()                         # SHELL-3
+    psxCdFsOpenEvents()                # SHELL-3
+    one Init, discarded                # SHELL-3, SHELL-6a
     loop:
-        if discPresent():              # SHELL-4
-            return
+        answer = probe()               # SHELL-4
+        if answer > 0:   return
+        if answer < 0:   one Init, discarded    # SHELL-6
 ```
 
 It is called on **every** boot, warm or cold: the reference's call site is unconditional
@@ -63,9 +65,13 @@ choose something. The difference is the menu, and the menu is deliberate.
 by the shell before it polls, once by the tail after the shell returns. Ours does the same,
 with one difference forced by our own code.
 
-- **The shell arms the drive**: `psxCdFsOpenEvents`, then `psxCdInitDriver` polled to
-  success, which is TAIL-5's assembled shape minus the parts that need a disc.
+- **The shell arms the drive**: `psxCdFsOpenEvents`, then **one** `psxCdInitDriver` whose
+  result is discarded — TAIL-5's shape, and see `SHELL-6a` for what happened to the draft
+  that looped on it instead.
 - **`cdInit()` in the tail drops its `psxCdFsOpenEvents` call** and keeps the rest.
+- **`kernelSetup`'s call stays.** It re-opens the same five events after re-carving the
+  table they lived in, so it is not a second opening of the same descriptors — it is the
+  only opening of the new ones.
 
 The reason for the second half is not faithfulness, it is CDF-18c: `psxCdFsOpenEvents`
 opens five event descriptors and holds no record that it has run, so calling it twice
@@ -85,10 +91,13 @@ and the next reader must not have to discover that from a trace.
 ## SHELL-4: The probe
 
 ```
-discPresent():
-    issue GetID
-    wait, bounded (SHELL-6), for the driver's done or error event
-    return true iff the done event arrived
+probe():                                  # 1 a disc, 0 no disc, -1 nothing was said
+    offer GetID until the driver accepts it, bounded          # SHELL-6, SHELL-6a
+    if it never accepted:      return -1
+    wait for the done or the error event, bounded             # SHELL-6
+    if done:                   return 1
+    if error:                  return 0
+    return -1
 ```
 
 `GetID` is the reference's own disc-presence test (`63` §3), and it is the only command in
@@ -133,17 +142,43 @@ is ROM-resident.
 
 **Each attempt is bounded. The loop is not.**
 
-- The wait for one `GetID` to answer uses the same limit as the self-test's step 17 and the
-  tail's own waits (`kPsxCdInitPollLimit`'s shape). An attempt that expires is not an
-  error: it counts as "no disc" and the loop tries again.
+- One attempt has **two** bounds, both the tail's own figure: offering the command until
+  the driver accepts it, and then waiting for the answer. An attempt that exhausts either
+  is not an error and not "no disc" — it is `-1`, "the drive said nothing", which is the
+  only outcome that carries no information about a disc.
 - The loop itself has no limit, because the thing it waits for is a person putting a disc
   in. `63` §3 measured the reference doing the same.
+- **`-1` re-arms the drive; `0` does not.** An INT5 proves the drive is answering, so
+  there is nothing to recover from and a fresh `Init` would only slow the poll down.
+  Silence means the driver still believes a command is outstanding, and `psxCdInitDriver`
+  rewriting the token is the only way back.
 
 This is the one place where the reimplementation is *safer* than the reference-shaped code
 around it: `waitForDrive` is unbounded per attempt (`src/boot/cdrom_fs.cpp:151`, reproduced
 deliberately) and is what hangs the boot when the drive answers nothing at all (`63` §6).
 The shell's wait must not inherit that, because the shell is precisely the code that runs
 when there may be no answer coming.
+
+### SHELL-6a: Arming is one Init, and the probe is what proves it landed
+
+The first draft of `SHELL-3` armed the drive with `while (InitDriver() == 0) {}`, on the
+reading that CDC-4c's "reports failure once, then succeeds" makes an unbounded poll the
+right shape. **It is not, and TAIL-5 had already said so**: `A0(95h)` polls for its own
+completion and re-issues `Init` on every retry, which is exactly the loop that does not
+converge from a cold drive (`docs/emulator-harness.md` §5a-ii). Measured: sixteen `Init`
+commands deep and still failing on PS1e, and a stall at POST 7 under Redux.
+
+So the shell does what the tail does — one `Init`, result discarded — and lets CDC-4c's
+other rule do the proving: **the first command the driver accepts is the proof the `Init`
+landed**, and here that command is the probe's own `GetID`. A refusal is therefore the
+expected answer while the init completes, not a fault, and the probe re-offers the command
+rather than reporting anything.
+
+This is the second time this project has written that loop and the second time a CPU has
+rejected it. The lesson is TAIL-5's, unchanged: **`A0(95h)`'s own retry is not a retry the
+caller may add to.**
+
+### SHELL-6b: The first-attempt requirement
 
 **A disc that is already in the drive must be found on the first attempt.** This is not an
 optimisation, it is a regression constraint: `tools/runimage.py` mounts a disc on every run
@@ -171,11 +206,20 @@ image — previously POST 7 was never visible for more than a few instructions �
   of the built image, not a convention.
 - **`tools/runimage.py`** gates the unchanged path: a disc is mounted on every run, so both
   builds must reach what they reached before, on the same trace.
-- **PS1e** gates the new path, and only PS1e can: an empty drive is unreachable under
-  Redux. The sequence is `63` §2's — boot with no disc, confirm the machine is alive and
-  polling rather than hung, `disc close <cue>`, and require the boot to carry on to the
-  disc's own program. This is the second gate `docs/project-state.md` §4 has wanted since
-  the `PSX_SELF_TEST=OFF` build stopped being covered.
+- **`tools/runshell.py`** gates the new path against PS1e, and only PS1e can host it: an
+  empty drive is unreachable under Redux. Two phases — boot with no disc and require the
+  image to be executing in ROM without having tried to load anything, then `disc close`
+  and require the boot to carry on to the disc's own program. **The second phase is the
+  one that discriminates**: an image without the shell passes the first, because a hang in
+  the file system's unbounded wait looks exactly like a wait from outside. Verified by
+  running the gate against the commit before this group.
+
+  The disc it inserts is `tools/makeiso.py`'s, through a new `--raw` mode: PS1e models the
+  drive's own sector, so the 2048-byte image `runimage.py` mounts will not load, and the
+  wrapper is the standard Mode 2 Form 1 frame with the error-correction words left zero.
+
+  This is the second gate `docs/project-state.md` §4 has wanted since the
+  `PSX_SELF_TEST=OFF` build stopped being covered by anything automatic.
 
 ## Requirements summary
 
@@ -186,6 +230,8 @@ image — previously POST 7 was never visible for more than a few instructions �
 | `SHELL-3` | The shell arms the drive; `cdInit()` drops its `psxCdFsOpenEvents` call so the five descriptors are opened once |
 | `SHELL-4` | The probe is `GetID`; done means present, error means keep waiting, and the error bytes are not examined |
 | `SHELL-5` | `psxCdAsyncGetId` is ours, shaped like `psxCdAsyncGetStatus`, and is not a published slot |
-| `SHELL-6` | Each attempt bounded, the loop unbounded, and a disc already present found on the first attempt |
+| `SHELL-6` | Each attempt bounded twice over, the loop unbounded; silence re-arms the drive and "no disc" does not |
+| `SHELL-6a` | Arming is one discarded `Init`; the probe's own acceptance is what proves it landed |
+| `SHELL-6b` | A disc already in the drive is found on the first attempt, so neither Redux gate changes |
 | `SHELL-7` | The POST ladder is unchanged; a long POST 7 is now a legitimate state |
 | `SHELL-8` | Host tests for the decisions, `checkimage` for residency and non-publication, Redux for the unchanged path, PS1e for the new one |

@@ -7,7 +7,8 @@ how the work is done, what the verification does and does not cover, and what is
 is the front door for running. This is the working document.
 
 > **Where the work is right now:** between groups, with nothing half-done — and **the
-> image does its job: it boots software off a disc, a commercial title included.** The
+> image does its job: it boots software off a disc, a commercial title included, and it
+> now waits for one instead of hanging when the drive is empty** (`docs/spec/48`). The
 > boot tail (`docs/spec/46-boot-tail.md`) reads `SYSTEM.CNF`, sizes the kernel's tables
 > from it, zeroes user RAM, loads the boot file and runs it; `tools/runimage.py`'s trace
 > ends at POST `0xAA`, written by a program the image loaded off an ISO, and Tales of
@@ -17,10 +18,11 @@ is the front door for running. This is the working document.
 > **Every real function in every table is implemented**, the four the table survey had
 > missed included (`docs/analysis/61` §8). What is left in the three tables is
 > `docs/analysis/51`'s reserved stubs, which are correct as stubs, and the two functions
-> §5 defers by choice. The tree is clean and all four verification layers pass:
-> `cmake --build build`, `ctest --test-dir build-tests` (30/30) and
+> §5 defers by choice. The tree is clean and all five verification layers pass:
+> `cmake --build build`, `ctest --test-dir build-tests` (31/31),
 > `tools/runimage.py build/bios.bin` — twenty-one self-test steps to `0xF8`, then the
-> boot itself to `0xAA`.
+> boot itself to `0xAA` — and `tools/runshell.py build-nost/bios.bin`, which boots with an
+> empty drive, puts a disc in and requires the boot to carry on.
 
 ---
 
@@ -46,6 +48,11 @@ is the front door for running. This is the working document.
   from the frame interrupt; that the GPU answers a reset and a sync; and that twenty
   A-functions of the library run through the A0 vector. §4's table lists what each layer
   covers and what it misses.
+- **The boot shell's slot** (`docs/spec/48-boot-shell.md`): the boot holds at POST 7,
+  polling the drive with `GetID`, until a disc is there. The reference's own program in
+  that slot is a menu and artwork and stays unimplemented; what it owes the boot is the
+  wait, and that is what ours reproduces. Without it the tail's `CdInit` met an empty
+  drive and hung in a wait that is unbounded on purpose.
 - **Syscall dispatch**: the A0/B0/C0 trampolines, tables and the ABI-fixed addresses.
 - **Library functions**: memory primitives, string functions, character classes, numeric
   conversion, the heap allocator, `rand`, sorting/searching, `setjmp`/`longjmp`.
@@ -692,6 +699,7 @@ Four layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
+| `tools/runshell.py` (PS1e, headless, lockstep) | the one state Redux cannot present: **an empty drive**. Boots with no disc, requires the image to be executing in ROM without having tried to load anything, then inserts a disc and requires the boot to carry on to the disc's own program | everything else; it is one path, not a suite |
 | `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, `exit`, both controller ports polled from the frame interrupt, and a GPU reset, status read and sync, and twenty A0 library slots — **and then the boot itself**: `SYSTEM.CNF` read off the ISO and parsed, the kernel tables re-carved from the heap with its counts, `psxLoad` and `psxExec` running the disc's program to its own POST `0xAA` | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
 
 ### Known gaps
@@ -758,13 +766,12 @@ Four layers, none of which is complete:
   pinned, and their table wiring is the same `SELF-9`-shaped gap as `KMEM-8`'s. The
   cold tail's failure arm is negative-tested: a `SYSTEM.CNF` naming a missing boot file
   ends the trace at `0x0F`, which `runimage.py` names.
-- **The self-test build is not the shipping configuration, and the two differ.**
-  `runimage.py` gates the `PSX_SELF_TEST` build, whose self-test leaves the drive
-  initialised — which hid TAIL-5's cold-drive wedge until a real disc forced a
-  `-DPSX_SELF_TEST=OFF` build (§5.1). A no-self-test boot against the harness ISO is
-  worth a periodic manual run until the harness grows a second gate; and the self-test's
-  CD step pins the harness disc's `SYSTEM.CNF` byte-for-byte, so a real disc **requires**
-  the OFF build.
+- ~~**The self-test build is not the shipping configuration, and the two differ.**~~
+  Half closed: `tools/runshell.py` gates the `-DPSX_SELF_TEST=OFF` build on every run, so
+  the configuration that hid TAIL-5's cold-drive wedge is no longer covered by nothing.
+  What stays true is why the two builds differ — the self-test leaves the drive
+  initialised, and its CD step pins the harness disc's `SYSTEM.CNF` byte-for-byte, so a
+  real disc still **requires** the OFF build.
 - **The kernel allocator and the Shift-JIS font** (`KMEM-8`, `FONT-6`). Both are pure
   computation with no hardware, so `tests/` covers their logic completely; what is not
   covered is their table wiring and their reachability through the vectors, which is the
@@ -830,6 +837,43 @@ TCB-restore fast exit went unread and *stays* unread: our deliver path acknowled
 and returns through the ordinary exception exit instead, which is correct by
 construction and retires the `SR`/`rfe` open point unless a per-interrupt receive
 engine is ever needed (`PATCH-5`).
+
+### 5.1b The boot shell's slot — landed
+
+**The image no longer hangs on an empty drive, and the fix was an ordering the reference
+has always had.** `docs/analysis/63-shell-disc-probe.md` establishes it by measurement
+rather than disassembly — the shell blob is off limits, but what it asks the drive is not
+— and what it asks is: one `Init`, then `Getstat`/`GetID` for as long as the drive is
+empty. So the reference's `CdInit` never meets an empty drive, and `waitForDrive`'s
+unbounded wait is safe where it sits. Ours had removed the shell and kept the ordering.
+
+`docs/spec/48-boot-shell.md` is the contract, `SHELL-1..8`, and the implementation shipped:
+`psxBootShell` polls `GetID` at POST 7 until a disc answers, `psxCdAsyncGetId` is the
+issuer the reference never needed (its shell is a separate program — which is also the
+answer to CDC-15's "who reaches the `0x1A` arms"), and the file system's five events are
+opened once, by the shell, instead of twice. `tools/runshell.py` is the new gate and
+`tools/makeiso.py --raw` feeds it a disc PS1e will mount.
+
+Two lessons, one of them a repeat. **`A0(95h)`'s own retry is not a retry the caller may
+add to** — the first draft armed the drive with `while (InitDriver() == 0) {}` and went
+sixteen `Init`s deep without converging, which is TAIL-5's lesson arriving a second time
+(`SHELL-6a`). And **a spec's failure arm can be wrong in a way no gate can see**: TAIL-5
+said an empty drive ends at POST `0x0F`, and it never did, because Redux mounts a disc on
+every run and the case could not be reached (`TAIL-5a`).
+
+### 5.1c The boot screen — the other half of the slot, not yet started
+
+The slot now exists and nothing is drawn in it. A version banner with the build's commit
+is the wanted content, and the pieces are in place: the nine GPU slots, `psxGpuWriteRect`,
+the Shift-JIS font through `B0(51h)`/`B0(53h)` (full-width alphanumerics are inside the
+`0x8140`-`0x84BE` block), and `src/boot/rom_version.S`. Missing: a display init — take
+`docs/analysis/56` §8's sequence, which is kept for exactly this and is why `GPU-9` is
+unimplemented rather than unread — a glyph blit, and a commit hash injected at configure
+time.
+
+It also closes half of `GPU-10`: nothing in the image has ever driven a GPU transfer path
+on a CPU, and a boot screen is the first thing that would. `GPU-3`'s wait has no bound, so
+budget for a wrong `GPUSTAT` guess being a hang rather than a failing step.
 
 ### 5.2 `strtok` — the last small function group
 

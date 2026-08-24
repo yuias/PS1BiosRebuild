@@ -447,6 +447,62 @@ Verified by inverting `psxStartRCnt`'s I_MASK store — a one-character change i
 
 Building with `-DPSX_SELF_TEST=OFF` is caught too, as a trace that is missing its middle.
 
+## 6a. The second emulator, and the gate only it can host
+
+Redux mounts a disc on every run (§5a-i), so **no Redux gate can ever reach a boot with an
+empty drive** — and that is the state the boot shell (`docs/spec/48-boot-shell.md`) exists
+for. PS1e can present it, so `tools/runshell.py` is the fourth gate.
+
+PS1e is a separate project, and like Redux it is deliberately not a build dependency.
+Point at it with `--emulator` or `$PS1E`; `psxctl`, its control client, is looked for
+beside it.
+
+```sh
+PS1E=~/PS1e/target/release/ps1e python3 tools/runshell.py build-nost/bios.bin
+```
+
+```
+  no disc: waiting in ROM at 0xbfc067f8, still running
+  disc in:  booted, and its program is running at 0x80010014
+runshell: the image waits for a disc and boots the one it is given
+```
+
+Three things about it are worth knowing before writing another step against it.
+
+- **It runs headless in lockstep.** `--headless --control-port N` starts a machine that
+  advances only when a `run` command says so, so every observation is repeatable rather
+  than timing-dependent. That is a different discipline from Redux's Lua breakpoints and a
+  much easier one: `state`, `peek`, `tty`, `frame` and `disc open`/`disc close` are all
+  side-effect-free at a known cycle count.
+- **Under WSL it can be the Windows build, through interop.** A Linux build needs
+  `libasound2-dev` (via `cpal`) and therefore root; running `ps1e.exe` needs neither.
+  Two consequences, both of which cost a run to find: file arguments have to go through
+  `wslpath -w`, and **the control port cannot be reached from WSL at all** — the
+  emulator's `127.0.0.1` is Windows'. `runshell.py` polls with `psxctl.exe` instead of a
+  socket of its own for exactly that reason. Environment variables need `WSLENV` to cross,
+  which is what makes `RUST_LOG=psx_core::cdrom=debug WSLENV=RUST_LOG` the way to get a
+  command trace out of the drive.
+- **It models the drive's own sector, not the file system's.** A 2048-byte image will not
+  mount; `tools/makeiso.py --raw` wraps the harness disc in 2352-byte Mode 2 Form 1 frames
+  for it.
+
+### It earns its place too
+
+Verified the same way §6's was — by running it against the commit before the shell landed:
+
+| Gate | Pre-shell image |
+| --- | --- |
+| `src/link/bios.ld` | passes |
+| `tools/checkimage.py` | passes |
+| `tests/` | all pass |
+| `tools/runimage.py` | passes — a disc is mounted, so the shell has nothing to wait for |
+| `tools/runshell.py` | **fails**: the disc goes in and nothing happens |
+
+Note which half of `runshell.py` catches it. Its first phase — no disc, is the machine
+alive and still in ROM — **passes on the broken image**, because a hang in the file
+system's unbounded wait is executing instructions just as busily as a wait is. Only
+inserting the disc tells them apart.
+
 ## 7. What to do next
 
 The self-test covers its own chain and nothing else. Every A-function — strings, memory,
