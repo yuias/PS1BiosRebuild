@@ -20,7 +20,7 @@ cross the region boundary (`SYS-11`). It never returns.
 psxBootTail(warm):
     arm -> stop                        # TAIL-4; the reference's stage 0x385
     post(7)
-    # the shell would run here          TAIL-2
+    psxBootShell()                     # TAIL-2, as amended by SHELL-1
     post(8)
     cdInit()                           # TAIL-5: A0(54h), assembled from its parts
     # the PIO shell hook would run here TAIL-3
@@ -42,15 +42,25 @@ Our boot runs the tail **after the self-test**, so the POST ladder gains `0x07`,
 self-test's position between `0x06` and `0x07` is ours (SELF-6's "last" now means "last
 before the tail").
 
-## TAIL-2: No shell — deviation
+## TAIL-2: No shell — deviation, and the half of it that had to come back
 
 The reference copies `0x67FF0` bytes from ROM `0xBFC18000` to `0x80030000`, flushes the
 cache and calls it between POST 7 and POST 8, and it returns (`61` §4). The blob is
 program and artwork together, and `docs/clean-room-policy.md` rule 3 forbids reproducing
-it. **Ours writes POST 7 and POST 8 with nothing in between.**
+it. **The menu, the memory card manager, the CD player and every pixel of it stay
+unimplemented.**
 
-The disc boot does not pass through the shell — the reference's own tail carries on in
-ROM after the call returns — so nothing downstream of this deviation changes.
+This requirement originally said "ours writes POST 7 and POST 8 with nothing in between",
+and closed with "nothing downstream of this deviation changes". **The second half was
+wrong**, and only an emulator with an empty drive could show it: the shell is also what
+holds the boot until a disc is present, and TAIL-5's `CdInit` runs against an empty drive
+without it. `docs/analysis/63-shell-disc-probe.md` measures the contract and
+[`48-boot-shell.md`](48-boot-shell.md) specifies the slot's contents; the call is
+`psxBootShell()` and the flow above is amended to show it.
+
+The mistake is worth keeping rather than deleting. It is `DEV-2a`'s family again: the
+deviation was assessed by reading what the tail does *after* the shell returns, which is
+where the disc boot lives, and not by asking what the shell does *before* it returns.
 
 ## TAIL-3: No PIO hooks — deviation
 
@@ -101,13 +111,34 @@ were wrong, and both failures were on a CPU:
    had already initialised).
 
 So the tail assembles `A0(54h)` out of its parts, exactly as the self-test's step 17
-does: `psxCdFsOpenEvents` (events, chain nodes, and the interrupt-enabling `ExitCS`),
-one discarded `psxCdInitDriver`, CDC-4c's completion rule — the first command the
+does: one discarded `psxCdInitDriver`, CDC-4c's completion rule — the first command the
 driver **accepts** proves the `Init` landed — that command's own INT3, and
-`psxCdLoadVolume`, whose result is not examined: a drive with no readable disc fails
-here, the CNF open then fails, and the default boot file's load turns that into POST
-`0x0F`. Both waits are bounded by step 17's limit and end in `bootStop()`. On the
-console both shapes converge; the drive ends in the same state.
+`psxCdLoadVolume`, whose result is not examined. Both waits are bounded by step 17's limit
+and end in `bootStop()`. On the console both shapes converge; the drive ends in the same
+state.
+
+`psxCdFsOpenEvents` — the events, the chain nodes and the interrupt-enabling `ExitCS` —
+**was part of this list and is not any more**. `SHELL-3` moves it into the shell, which now
+runs first on every boot, because calling it in both places would leak five event
+descriptors (CDF-18c). The interrupt-enable it carries still lands before the first CD
+transfer; it lands earlier.
+
+### TAIL-5a: The failure arm, corrected
+
+This requirement used to end its `psxCdLoadVolume` sentence with "a drive with no readable
+disc fails here, the CNF open then fails, and the default boot file's load turns that into
+POST `0x0F`". **That is true of a disc the drive cannot read and false of a drive with no
+disc at all**, and the difference was invisible from here: `tools/runimage.py` mounts a
+disc on every run (`docs/emulator-harness.md` §5a-i), so "no readable disc" was the only
+case this project could reach.
+
+Measured against an emulator that can present an empty drive, the boot does not fail here —
+it **hangs**, in `waitForDrive`, which is unbounded on purpose and returns on the driver's
+done or error event and on nothing else (`docs/analysis/63` §1, §6). POST `0x0F` is never
+reached.
+
+`SHELL-1`'s wait is what fixes it, by ensuring this code is never entered without a disc,
+which is the ordering the reference has always had.
 
 ## TAIL-6: Reading `SYSTEM.CNF`
 
@@ -350,6 +381,10 @@ LOAD-6e's "nothing analysed writes it" was `58` §7's open debt, and `61` §3 pa
 | `checkimage.py` | `A0(9Ch)`, `A0(9Dh)`, `A0(9Fh)`, `A0(A0h)` pinned; ROM residency |
 | `bios.ld` | `__bss_end` and `.persist` below `0xE000` |
 | `runimage.py` | **the acceptance**: the self-test ISO gains a `SYSTEM.CNF` and a boot PS-EXE that writes POST `0xAA` and spins; the expected trace becomes `... 0xF8, 0x07, 0x08, 0x09, 0xAA` — the image boots software |
+
+`runimage.py` mounts a disc on every run, so the trace above is also what constrains
+`SHELL-6`: the shell's probe must find that disc on its first attempt and leave this
+trace unchanged. The empty-drive path it exists for is gated elsewhere (`SHELL-8`).
 
 Not covered, recorded: the warm path (`A0(A0h)`) runs on no CPU — a self-test step
 cannot re-boot the machine it is testing, and the acceptance program would loop if it
