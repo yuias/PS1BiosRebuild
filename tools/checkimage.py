@@ -35,6 +35,9 @@ C0_RESERVED = (B0_TABLE - C0_TABLE) // 4
 KERNEL_BASE = 0x500
 TRAMPOLINE_SIZE = 0x10
 
+# From docs/spec/49-boot-screen.md, SCR-1a: 256 pixels wide over FONT-1's 16-pixel cell.
+SCREEN_COLUMNS = 16
+
 # From docs/spec/08-setjmp-longjmp.md, JMP-2. Register number -> buffer offset.
 # setjmp/longjmp are assembly, so tests/ cannot reach them; decoding the offsets out
 # of the image is what stands in for a runtime check (JMP-6).
@@ -927,10 +930,16 @@ def checkFlushCacheIsUncached(rom: Rom) -> None:
           f"which is not ROM-resident")
 
 
+# SHELL-8 and SCR-8: neither the shell nor the screen is a published function, and both
+# have to execute from ROM -- psxBootTail reaches them by `jal` (SYS-11).
+BOOT_SHELL_SYMBOLS = ("psxBootShell", "psxBootShellProbe", "psxCdAsyncGetId",
+                      "psxRomCdAsyncGetId", "psxBootScreen", "psxRomSjisGlyphAddress",
+                      "psxScreenWideCode", "psxScreenExpandGlyph", "psxScreenLineLength")
+
+
 def checkBootShell(rom: Rom) -> None:
     """SHELL-8: the shell is ROM-resident, and neither half of it is published."""
-    for name in ("psxBootShell", "psxBootShellProbe", "psxCdAsyncGetId",
-                 "psxRomCdAsyncGetId"):
+    for name in BOOT_SHELL_SYMBOLS:
         addr = rom.symbols.get(name)
         if addr is None:
             check(False, "SHELL-8", f"{name} is missing")
@@ -943,9 +952,8 @@ def checkBootShell(rom: Rom) -> None:
     # SHELL-5: psxCdAsyncGetId is ours and has no slot number in the reference. Putting
     # it in a table would claim an address shipped software may have its own plans for,
     # and "not published" has to be a property of the built image rather than a habit.
-    unpublished = {rom.symbols[name] for name in
-                   ("psxBootShell", "psxBootShellProbe", "psxCdAsyncGetId",
-                    "psxRomCdAsyncGetId") if name in rom.symbols}
+    unpublished = {rom.symbols[name] for name in BOOT_SHELL_SYMBOLS
+                   if name in rom.symbols}
     master = rom.symbols.get("kA0Master")
     if master is not None:
         for slot in range(A0_COUNT):
@@ -958,6 +966,28 @@ def checkBootShell(rom: Rom) -> None:
             entry = rom.kernelWord(base + slot * 4)
             check(entry not in unpublished, "SHELL-5",
                   f"{table}({slot:02X}h) points at the shell's own code at {entry:#010x}")
+
+
+def checkBuildStamp(rom: Rom) -> None:
+    """SCR-7: the boot screen's third line carries the commit, and it is really in there.
+
+    A generated header is easy to get wrong in a way that still builds -- an empty define,
+    a stale file left behind by an older configure. What the screen prints is a string in
+    the image, so that is what gets checked.
+    """
+    marker = b"BUILD "
+    at = rom.data.find(marker)
+    if at < 0:
+        check(False, "SCR-7", "the boot screen's build line is not in the image")
+        return
+    end = rom.data.find(b"\0", at)
+    stamp = rom.data[at + len(marker):end] if end > 0 else b""
+    check(len(stamp) > 0, "SCR-7", "the build line carries no stamp at all")
+    # SCR-1a: sixteen columns, six of them spent on "BUILD ".
+    check(len(stamp) <= SCREEN_COLUMNS - len(marker), "SCR-7",
+          f"the stamp {stamp!r} does not fit the screen's {SCREEN_COLUMNS} columns")
+    check(all(0x20 <= b < 0x7F for b in stamp), "SCR-7",
+          f"the stamp {stamp!r} is not printable")
 
 
 def main() -> int:
@@ -980,6 +1010,7 @@ def main() -> int:
     checkExceptionEntry(rom)
     checkPatchSurface(rom)
     checkBootShell(rom)
+    checkBuildStamp(rom)
     checkJumpRegions(rom, functions)
     checkSpinsContainLoads(rom, "psxWaitEvent", "WAIT-3a")
     checkSpinsContainLoads(rom, "psxCardWait", "CARD-5b")

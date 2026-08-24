@@ -5,6 +5,7 @@
 // The one thing these tests cannot reach is the case the group exists for: a loop that
 // never exits is not a host test, and PS1e gates it instead.
 
+#include "boot_screen_stub.hpp"
 #include "cdrom_fs_stub.hpp"
 
 #include <psx/boot_shell.hpp>
@@ -82,9 +83,14 @@ void testARefusalIsRetriedWithinTheAttempt() {
 
 void testDiscAlreadyInExitsOnTheFirstAttempt() {
   psxTestCdReset();
+  psxTestScreenReset();
   psxTestCdSetIdAnswer(kPsxTestCdIdDisc);
 
   psxBootShell();
+
+  // SCR-1: the screen is drawn on the way in. A boot that put it after the wait would
+  // show nothing at all on the machine the screen exists for -- the one with no disc.
+  expectEq(psxTestScreenCount(), 1, "SCR-1: the screen is drawn once, before the wait");
 
   // The regression constraint runimage.py imposes: a disc that is already there costs
   // one probe, so both existing gates see the trace they saw before.

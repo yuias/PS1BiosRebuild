@@ -118,7 +118,13 @@ ASCII in it**, so a character is mapped to its full-width Shift-JIS twin:
 | `'A'`-`'Z'` | `0x8260` + (c - `'A'`) |
 | `'a'`-`'z'` | uppercased first, then as above |
 | `'.'` | `0x8144` |
+| `'+'` | `0x817B` |
+| `'-'` | `0x817C` |
 | anything else | no glyph; the cell is skipped |
+
+`'+'` is in the table for one reason: it is `SCR-7`'s dirty marker, and a map without it
+skips the single character that says the image is not the commit beside it. Found by
+looking at the screen — the first build stamped `449729c+` and the screen said `449729C`.
 
 Uppercasing rather than mapping the lower-case block is a choice, not a limitation: mixed
 case at 16 pixels on a 256-wide field is harder to read than capitals, and `SCR-1`'s three
@@ -166,7 +172,10 @@ that boundary. A kilobyte of static pixel buffer breaks the build, which is how 
 found; 480 bytes on the tail's own frame does not.
 
 The parts that are pure — `SCR-5`'s map, `SCR-6`'s expansion, `SCR-1a`'s truncation — live
-in `src/lib/boot_screen_text.cpp` so `tests/` builds them.
+in `src/boot/boot_screen_text.cpp` — **ROM-resident, and it has to be**, because
+`boot_screen.cpp` calls into it and a `jal` cannot cross the region boundary (`SYS-11`).
+It is named in `tests/CMakeLists.txt` so the host builds it too, which is
+`src/boot/loader.cpp`'s arrangement exactly.
 
 ## SCR-9: What verifies it
 

@@ -12,6 +12,7 @@
 
 #include <psx/boot_shell.hpp>
 
+#include <psx/boot_screen.hpp>
 #include <psx/cdrom_cmd.hpp>
 #include <psx/cdrom_fs.hpp>
 #include <psx/rom_section.hpp>
@@ -69,6 +70,10 @@ int32_t psxBootShellProbe() {
 }
 
 void psxBootShell() {
+  // SCR-1: before the wait, and it is the whole reason the screen exists -- a machine
+  // holding at POST 7 with a blank display cannot be told from one that has died.
+  psxBootScreen();
+
   // SHELL-3: the file system's events and chain nodes, opened here rather than in the
   // tail so that the five descriptors are opened once. The unpaired ExitCriticalSection
   // inside this call is what turns interrupts on, so it now happens at POST 7 instead of

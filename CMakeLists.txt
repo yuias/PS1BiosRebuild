@@ -47,6 +47,17 @@ add_custom_command(
     COMMENT "Generating the Shift-JIS glyph blocks")
 add_custom_target(psx_font DEPENDS "${PSX_FONT_BIN}")
 
+# SCR-7: the commit the image is built from, stamped on EVERY build rather than at
+# configure time -- a configure-time stamp goes stale the moment the tree moves on, and the
+# boot screen prints this. makestamp.py rewrites the header only when the value changes, so
+# an unchanged hash costs no rebuild.
+add_custom_target(psx_build_stamp ALL
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/makestamp.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/psx_build_stamp.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/psx_build_stamp.h"
+    COMMENT "Stamping the build with its commit")
+
 add_executable(bios.elf
     src/boot/reset.S
     src/boot/rom_version.S
@@ -68,6 +79,9 @@ add_executable(bios.elf
     src/boot/exec.S
     src/boot/boot_tail.cpp
     src/boot/boot_shell.cpp
+    src/boot/boot_screen.cpp
+    src/boot/boot_screen_rom_shim.cpp
+    src/boot/boot_screen_text.cpp
     src/boot/boot_shell_rom_shim.cpp
     src/boot/warm_boot.S
     src/boot/gpu.cpp
@@ -137,7 +151,7 @@ target_compile_definitions(bios.elf PRIVATE PSX_TARGET=1)
 # src/boot/font_data.S includes the generated blocks with .incbin, which searches the
 # assembler's include path -- so the build directory goes on it rather than the path being
 # baked into the source.
-add_dependencies(bios.elf psx_font)
+add_dependencies(bios.elf psx_font psx_build_stamp)
 target_include_directories(bios.elf PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 set_source_files_properties(src/boot/font_data.S PROPERTIES
     OBJECT_DEPENDS "${PSX_FONT_BIN}")
