@@ -55,9 +55,9 @@ the image was built, and that is the wrong choice: it would make two builds of t
 commit differ, which `SCR-7` deliberately avoided for the boot screen's stamp by taking
 the commit rather than the clock.
 
-So it is a constant in the source, bumped by hand alongside the version string in
-`src/boot/rom_version.S`. It says when this ROM was released, which is what the
-reference's says.
+So it is a constant in `src/lib/system_info.cpp`, beside the strings it heads, bumped by
+hand when the version string in `src/boot/rom_version.S` is. It says when this ROM was
+released, which is what the reference's says.
 
 ### SINF-2c: `+0x04` is `3` because the reference's is
 
