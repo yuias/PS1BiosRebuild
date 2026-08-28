@@ -258,7 +258,7 @@ been looking.
 
 | ID | Requirement |
 | --- | --- |
-| SELF-1 | Twenty-one ordered steps, one POST code each, `0xF8` pass and `0xEE` fail. |
+| SELF-1 | Twenty-two ordered steps, one POST code each, `0xF9` pass and `0xEE` fail. |
 | SELF-2 | Interrupts are enabled via `ExitCriticalSection`, not by writing `Status`. |
 | SELF-3 | Timer 0, target `0x100`, mode `0x1001`; set, reset, then start. |
 | SELF-4 | The delivery is polled with a bound; `WaitEvent` is deliberately not used. |

@@ -1033,6 +1033,23 @@ void testTheDeclinedSlots() {
   expectEq(file.error, 0x5A, "DAPI-10: and the error word is left alone");
 }
 
+// ALIAS-2: A0(6Fh). It lives in this file because the reference keeps it beside `format`,
+// not because it is the card's -- which subsystem owns it is unestablished.
+void testClearFileErrorClearsOnlyTheErrorWord() {
+  PsxFileControlBlock file = makeFile(0);
+  file.error = 0x5A;
+  file.position = 0x40;
+  file.flags = 0x1234;
+  expectEq(psxClearFileError(&file), 0, "ALIAS-2: returns 0");
+  expectEq(file.error, 0, "ALIAS-2: and the error word is cleared");
+  expectEq(file.position, 0x40, "ALIAS-2: the position is untouched");
+  expectEq(static_cast<long>(file.flags), 0x1234, "ALIAS-2: and so are the flags");
+
+  // Idempotent, which is what makes it usable as a probe.
+  expectEq(psxClearFileError(&file), 0, "ALIAS-2: a second call is the same");
+  expectEq(file.error, 0, "ALIAS-2: and still clear");
+}
+
 }  // namespace
 
 int main() {
@@ -1094,6 +1111,7 @@ int main() {
   testAnAsyncLoadOfAnUnformattedCard();
   testTheWriteTestIsAnOperation();
   testLoadingBothChannels();
+  testClearFileErrorClearsOnlyTheErrorWord();
 
   if (failures != 0) {
     std::printf("%d failure(s)\n", failures);

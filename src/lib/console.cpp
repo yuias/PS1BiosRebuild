@@ -19,8 +19,15 @@ namespace {
 // implementation does not read something never set.
 int32_t g_console;
 
+}  // namespace
+
+extern "C" {
+
 // CON-5: stdin then stdout, both on the same device and unit.
-void openStandardDescriptors() {
+//
+// ALIAS-3: also C0(13h), which is why it is external. The reference publishes it and
+// calls it from C0(12h); this project only ever did the second half.
+void psxOpenStandardDescriptors() {
   // Not a courtesy: CON-5a: these are what free the two lowest slots, and FD-5's first
   // fit is what hands them straight back as descriptors 0 and 1. Assigning the numbers
   // directly would be smaller and would not survive a caller that opened a file first.
@@ -32,10 +39,6 @@ void openStandardDescriptors() {
   }
   psxOpen("tty00:", kPsxStdoutMode);
 }
-
-}  // namespace
-
-extern "C" {
 
 int32_t psxStoredConsole() { return g_console; }
 
@@ -68,7 +71,7 @@ void psxInitConsole(int32_t console) {
       return;
   }
 
-  openStandardDescriptors();
+  psxOpenStandardDescriptors();
 }
 
 void psxInitFileSystem(int32_t console) {

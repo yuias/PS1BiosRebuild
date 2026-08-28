@@ -976,6 +976,16 @@ int32_t psxCardDeviceRename(PsxFileControlBlock* file, const char* name,
   return 0;
 }
 
+// A0(6Fh), ALIAS-2. Three instructions in the reference, and it sits in ROM immediately
+// before `format` below -- which is the only reason it is in this file. It is not in the
+// `bu` device's operation table (docs/analysis/65 §4) and nothing in the image calls it,
+// so which subsystem owns it is unestablished; the name says what it does rather than
+// who it is for.
+int32_t psxClearFileError(PsxFileControlBlock* file) {
+  file->error = 0;
+  return 0;
+}
+
 int32_t psxCardDeviceFormat(PsxFileControlBlock* file, const char* name) {
   // The name is resolved away by the dispatcher and ignored here: a format takes the
   // whole card, and the unit is in the control block.

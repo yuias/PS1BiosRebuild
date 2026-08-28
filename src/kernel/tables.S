@@ -22,6 +22,17 @@
     .endr
     .endm
 
+    /*
+     * ALIAS-4: slots the reference fills with its own two-instruction do-nothing
+     * at kernel 0x35A4. It returns zero and so does ours; the stub above is for
+     * entries the reference crashes or hangs on.
+     */
+    .macro NoOp n
+    .rept \n
+    .word syscallNoOp
+    .endr
+    .endm
+
 /* -------------------------------------------------------------------------- */
 /* C0 table -- 0x1E defined entries in a 0x80-entry region.                   */
 /* -------------------------------------------------------------------------- */
@@ -39,14 +50,21 @@ kC0Table:
     .word kernelExceptionHandler        /* C0(06h) */
     .word installExceptionVectors       /* C0(07h) */
     .word psxSysInitMemory              /* C0(08h) -- KMEM-1 */
+    /*
+     * ALIAS-5: the reference points C0(09h) at the kernel image's first
+     * instruction, which is the relocator's entry rather than a function with a
+     * signature. What a caller would be asking for is unestablished.
+     */
     Unimplemented 0x01                  /* C0(09h) */
     .word psxChangeClearRCnt            /* C0(0Ah) */
     Unimplemented 0x01                  /* C0(0Bh) */
     .word psxInitDefInt                 /* C0(0Ch) */
     .word psxSetIrqAutoAck              /* C0(0Dh) */
-    Unimplemented 0x04                  /* C0(0Eh)-C0(11h) */
+    NoOp 0x04                           /* C0(0Eh)-C0(11h) */
     .word psxInitFileSystem             /* C0(12h) */
-    Unimplemented 0x02                  /* C0(13h)-C0(14h) */
+    /* ALIAS-3: CON-5's routine, which C0(12h) above already calls. */
+    .word psxOpenStandardDescriptors    /* C0(13h) */
+    NoOp 0x01                           /* C0(14h) */
     .word psxCdevInput                  /* C0(15h) */
     .word psxSyncOpenFiles              /* C0(16h) */
     .word psxCircGetc                   /* C0(17h) */

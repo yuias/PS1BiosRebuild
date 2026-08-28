@@ -172,6 +172,28 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x62: ("psxCdFsFirstFile", "CDF-1"),
     0x63: ("psxCdFsNextFile", "CDF-1"),
     0x64: ("psxCdFsSetDir", "CDF-1"),
+    # docs/spec/50-published-aliases.md, ALIAS-1. The three above are the same thing and
+    # predate the requirement; these are the rest of it. Each is one implementation with
+    # two publications -- here and in its device's operation table (ALIAS-1b) -- so a pin
+    # that named the wrong function would leave the device working and the alias lying.
+    0x5B: ("psxSerialInit", "ALIAS-1"),
+    0x5C: ("psxSerialOpen", "ALIAS-1"),
+    0x5D: ("psxSerialTransfer", "ALIAS-1"),
+    0x5E: ("psxSerialIoctl", "ALIAS-1"),
+    0x5F: ("psxCdFsOpen", "ALIAS-1"),
+    0x60: ("psxCdFsRead", "ALIAS-1"),
+    0x61: ("psxCdFsClose", "ALIAS-1"),
+    0x65: ("psxCardDeviceOpen", "ALIAS-1"),
+    0x66: ("psxCardDeviceRead", "ALIAS-1"),
+    0x67: ("psxCardDeviceWrite", "ALIAS-1"),
+    0x68: ("psxCardDeviceClose", "ALIAS-1"),
+    0x69: ("psxCardDeviceFirstFile", "ALIAS-1"),
+    0x6A: ("psxCardDeviceNextFile", "ALIAS-1"),
+    0x6B: ("psxCardDeviceDelete", "ALIAS-1"),
+    0x6C: ("psxCardDeviceUndelete", "ALIAS-1"),
+    0x6D: ("psxCardDeviceFormat", "ALIAS-1"),
+    0x6E: ("psxCardDeviceRename", "ALIAS-1"),
+    0x6F: ("psxClearFileError", "ALIAS-2"),
     0x96: ("psxAddCdRomDevice", "CDF-1"),
     0xA4: ("psxCdFileFirstSector", "CDF-1"),
     0xA5: ("psxCdReadSectors", "CDF-1"),
@@ -204,6 +226,21 @@ SELF_CALLING_SLOTS: dict[str, tuple[int, ...]] = {
     "A0": (0x3A, 0x40, 0x4F, 0x50, 0x52, 0x53, 0x9A, 0x9B, 0xA1),
     "B0": (0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x21, 0x22, 0x23, 0x2A, 0x2B, 0x52, 0x5A),
     "C0": (0x0B,),
+}
+
+# docs/spec/50-published-aliases.md, ALIAS-4a. Slots the reference fills with its own
+# two-instruction do-nothing -- 0xBFC06FDC in ROM, 0x35A4 in the kernel -- both of which
+# return zero. Ours answer zero too, which is what separates them from SELF_CALLING_SLOTS
+# above: there the reference hangs and -1 is an improvement, here it does not and -1 would
+# be a deviation.
+#
+# Pinned in the same spirit and for the same reason (ALIAS-4b): a three-way assignment
+# that is only a convention is one refactor away from being two-way again.
+NO_OP_SLOTS: dict[str, tuple[int, ...]] = {
+    "A0": (*range(0x00, 0x0A), *range(0x3B, 0x3F), *range(0x57, 0x5B),
+           *range(0x73, 0x78), *range(0x79, 0x7C), 0x7D, 0x7F, 0x80,
+           *range(0x82, 0x90), 0xB0, 0xB1, 0xB3),
+    "C0": (0x0E, 0x0F, 0x10, 0x11, 0x14),
 }
 
 PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
@@ -296,6 +333,9 @@ PINNED_B0_SLOTS: dict[int, tuple[str, str]] = {
 }
 
 PINNED_C0_SLOTS: dict[int, tuple[str, str]] = {
+    # docs/spec/50-published-aliases.md, ALIAS-3. CON-5's opener, which C0(12h) already
+    # calls; the slot is the part that was missing.
+    0x13: ("psxOpenStandardDescriptors", "ALIAS-3"),
     # docs/spec/14-interrupt-nodes.md, IRQ-1.
     0x00: ("psxEnqueueTimerAndVblankIrqs", "IRQ-1"),
     # docs/spec/13-syscall-handler.md, SYSC-1.
@@ -589,6 +629,23 @@ def checkTables(rom: Rom) -> None:
                 check(got == stub, "STUB-1",
                       f"{table_name}({slot:02X}h) = {got:#010x}, expected the "
                       f"unimplemented stub -- docs/analysis/51-published-stubs.md")
+
+    # ALIAS-4b: the other half of the assignment. Checked against a different symbol, so
+    # a stub accidentally collapsed into one function fails here rather than passing both.
+    noop = rom.symbols.get("syscallNoOp")
+    if noop is None:
+        check(False, "ALIAS-4", "syscallNoOp is missing")
+    else:
+        check(noop != stub, "ALIAS-4", "syscallNoOp and syscallUnimplemented are one symbol")
+        for table_name, slots in NO_OP_SLOTS.items():
+            for slot in slots:
+                if table_name == "A0":
+                    got = rom.romWord(master + slot * 4)
+                else:
+                    got = rom.kernelWord(C0_TABLE + slot * 4)
+                check(got == noop, "ALIAS-4",
+                      f"{table_name}({slot:02X}h) = {got:#010x}, expected the no-op stub "
+                      f"-- docs/spec/50-published-aliases.md")
 
     for slot, (name, requirement) in PINNED_A0_SLOTS.items():
         want = rom.symbols.get(name)

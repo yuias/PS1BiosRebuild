@@ -30,6 +30,13 @@
 
 #include <stdint.h>
 
+// ALIAS-6: the two stubs, by name. Both are assembly in src/kernel/vectors.S and neither
+// has a header, because until this step nothing in C++ needed to recognise one.
+extern "C" {
+void syscallUnimplemented();
+void syscallNoOp();
+}
+
 namespace psx {
 namespace {
 
@@ -103,6 +110,21 @@ int32_t callA0Printf(const char* fmt, int32_t arg) {
 int32_t callA0NoArgs(int32_t number) {
   register int32_t v0 __asm__("$2");
   register uint32_t vector __asm__("$8") = PSX_VECTOR_A0;
+  register int32_t function __asm__("$9") = number;
+  __asm__ volatile("jalr %[vector]"                          /* SELF-9a */
+                   : "=r"(v0), "+r"(vector), "+r"(function)
+                   : [vector] "r"(vector)
+                   : "$3", "$4", "$5", "$6", "$7", "$10", "$11", "$12", "$13", "$14",
+                     "$15", "$24", "$25", "$31", "memory");
+  return v0;
+}
+
+// ALIAS-6: the C0 vector, which no step had used. C0(13h) takes no argument and returns
+// nothing; the helper reads $v0 anyway so that a slot wired to the wrong arity is not
+// silently indistinguishable from one wired right.
+int32_t callC0NoArgs(int32_t number) {
+  register int32_t v0 __asm__("$2");
+  register uint32_t vector __asm__("$8") = PSX_VECTOR_C0;
   register int32_t function __asm__("$9") = number;
   __asm__ volatile("jalr %[vector]"                          /* SELF-9a */
                    : "=r"(v0), "+r"(vector), "+r"(function)
@@ -255,6 +277,11 @@ uint8_t g_cardSector[kPsxCardSectorBytes];
 uint8_t g_libScratch[64];
 uint8_t g_libHeap[512];
 int32_t g_libSort[5];
+
+// ALIAS-6: A0(6Fh)'s argument. A control block of this project's own, never in the file
+// table -- the function reads nothing but +0x18 and a real descriptor would put the step
+// in the way of whatever owns it.
+PsxFileControlBlock g_aliasBlock;
 
 // SELF-9: qsort's comparison. It is kernel-resident and qsort is in ROM, so the call is
 // through a register and SYS-11 does not apply -- which is itself worth proving.
@@ -1158,6 +1185,57 @@ void runSelfTest() {
         }
       }
       postCode(PSX_POST_SELFTEST_LIBRARY);
+
+      // 22. ALIAS-6: the slots that publish something already reachable another way.
+      //
+      // checkimage pins which function each of these slots holds, so the logic and the
+      // wiring are both covered at build time. What no build-time check can see is that
+      // installA0Table actually copied the master into RAM at these numbers, and that the
+      // dispatcher reaches them -- the SELF-9-shaped gap, one table further along.
+      {
+        // ALIAS-1: seventeen slots that must hold real code after the install. Comparing
+        // against the two stubs rather than against the expected addresses is deliberate:
+        // the addresses are checkimage's job, and duplicating them here would mean a
+        // linker change had to be made in two places to stay true.
+        const uint32_t* const a0_table = reinterpret_cast<const uint32_t*>(PSX_A0_TABLE);
+        const uint32_t stub = asArg(reinterpret_cast<const void*>(&syscallUnimplemented));
+        const uint32_t noop = asArg(reinterpret_cast<const void*>(&syscallNoOp));
+        for (int32_t slot = 0x5B; slot <= 0x6F; ++slot) {
+          const uint32_t entry = a0_table[slot];
+          if (entry == stub || entry == noop || entry == 0) {
+            fail();
+          }
+        }
+        // ALIAS-4a: and the neighbours on either side must still be the no-op, so a table
+        // shifted by one slot fails here instead of passing.
+        if (a0_table[0x5A] != noop || a0_table[0x73] != noop) {
+          fail();
+        }
+
+        // ALIAS-2: A0(6Fh) through the vector. The block carries a non-zero error in and
+        // must not carry one out.
+        g_aliasBlock.error = -1;
+        if (callA0OneArg(0x6F, asArg(&g_aliasBlock)) != 0 || g_aliasBlock.error != 0) {
+          fail();
+        }
+
+        // ALIAS-3: C0(13h). Closing stdin first is what makes this a test rather than a
+        // no-op: if the slot still held a stub, descriptor 0 would stay free and the
+        // open below would take it. A working slot reopens both, so the next free
+        // descriptor is 2.
+        //
+        // isatty is not the check, deliberately. Step 18's exit put the dummy console
+        // back and its flags say "not a tty" (CON-2), so isatty answers 0 here whether
+        // the descriptors were reopened or not.
+        psxClose(0);
+        callC0NoArgs(0x13);
+        const int32_t spare = psxOpen("tty00:", kPsxStdinMode);
+        if (spare != 2) {
+          fail();
+        }
+        psxClose(spare);
+      }
+      postCode(PSX_POST_SELFTEST_ALIASES);
 
       postCode(PSX_POST_SELFTEST_PASSED);
       return;

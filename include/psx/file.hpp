@@ -132,6 +132,14 @@ int32_t psxClose(int32_t fd);                         // B0(36h)
 int32_t psxIoctl(int32_t fd, int32_t cmd, int32_t arg);  // B0(37h)
 int32_t psxIsatty(int32_t fd);                        // B0(39h)
 
+// A0(6Fh), ALIAS-2. Clears the block's error word and returns 0 -- the whole of it.
+// Takes a control block rather than a descriptor, so it is not one of the seven above.
+//
+// Implemented in src/boot/card_directory.cpp: it is an A-function and so has to be
+// ROM-resident, and the reference keeps it beside the memory card's `format`. Which
+// subsystem owns it is unestablished (docs/analysis/65 §4).
+int32_t psxClearFileError(PsxFileControlBlock* file);
+
 // -- DAPI-1: the directory API ----------------------------------------------------------
 //
 // Implements docs/spec/35-directory-api.md. Eight slots, each dispatching through one

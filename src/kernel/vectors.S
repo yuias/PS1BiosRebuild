@@ -102,9 +102,14 @@ dispatchC0:
     .size dispatchC0, . - dispatchC0
 
 /*
- * Every unimplemented table slot points here. Returning -1 rather than halting
- * is deliberate: software probes for optional functions by calling them, and a
- * halt would turn a survivable probe into a hang.
+ * Slots whose reference entry crashes or hangs point here, and so do slots this
+ * project has not written yet. Returning -1 rather than halting is deliberate:
+ * software probes for optional functions by calling them, and a halt would turn
+ * a survivable probe into a hang.
+ *
+ * ALIAS-4: this is not the stub for a slot the reference fills with a working
+ * do-nothing. Those get syscallNoOp below, because there the reference answers
+ * a caller rather than killing it.
  */
     .globl syscallUnimplemented
     .type syscallUnimplemented, @function
@@ -112,6 +117,18 @@ syscallUnimplemented:
     jr      $ra
     addiu   $v0, $zero, -1
     .size syscallUnimplemented, . - syscallUnimplemented
+
+/*
+ * ALIAS-4a's fifty-one slots. The reference fills each with a two-instruction
+ * function that returns zero, so a caller gets a value and carries on; -1 there
+ * would be a deviation with nothing to recommend it.
+ */
+    .globl syscallNoOp
+    .type syscallNoOp, @function
+syscallNoOp:
+    jr      $ra
+    move    $v0, $zero
+    .size syscallNoOp, . - syscallNoOp
 
 /*
  * Cross-vector thunk. Lets a slot in one table resolve to a function reached

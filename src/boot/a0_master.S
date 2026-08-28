@@ -20,6 +20,17 @@
     .endr
     .endm
 
+    /*
+     * ALIAS-4: slots the reference fills with its own two-instruction
+     * do-nothing at 0xBFC06FDC. It returns zero, so ours does too -- there is no
+     * crash here to improve on.
+     */
+    .macro NoOp n
+    .rept \n
+    .word syscallNoOp
+    .endr
+    .endm
+
     .section .rodata.rom, "a", @progbits
     .align 2
     .globl kA0Master
@@ -28,8 +39,11 @@ kA0Master:
      * A0(00h)-A0(09h): file I/O. These are aliases of B0(32h)-B0(3Bh); C0(1Ch)
      * overwrites them with the B0 pointers at init, so whatever sits here is
      * only in effect for the window between installA0Table and that call.
+     *
+     * ALIAS-4a: the reference's do-nothing occupies that window, so this is a
+     * NoOp run rather than an Unimplemented one, even though nothing observes it.
      */
-    Unimplemented 0x0A
+    NoOp 0x0A
 
     /* Character classification and numeric conversion. */
     .word psxTodigit                    /* A0(0Ah) */
@@ -108,8 +122,9 @@ kA0Master:
      */
     Unimplemented 0x01                  /* A0(3Ah) */
 
-    /* A0(3Bh)-A0(3Eh): character I/O. Aliases of B0(3Ch)-B0(3Fh). */
-    Unimplemented 0x04
+    /* A0(3Bh)-A0(3Eh): character I/O. Aliases of B0(3Ch)-B0(3Fh); C0(1Ch)
+     * overwrites these too, so ALIAS-4a's reasoning above applies unchanged. */
+    NoOp 0x04
 
     .word psxPrintf                     /* A0(3Fh) */
     Unimplemented 0x01                  /* A0(40h) */
@@ -140,31 +155,54 @@ kA0Master:
     /* AOP-7: A0(55h) and A0(70h) are the same function. */
     .word psxCardLoadBothChannels       /* A0(55h) */
     .word psxCdFsDeinit                 /* A0(56h) */
-    Unimplemented 0x0B                  /* A0(57h)-A0(61h) */
+    NoOp 0x04                           /* A0(57h)-A0(5Ah) */
     /*
-     * CDF-1: three device entry points published raw, so they keep the device
-     * signature -- A0(62h) and A0(64h) take a file control block neither reads.
+     * ALIAS-1: A0(5Bh)-A0(6Eh) publish the three device drivers' entry points a
+     * second time, as plain A0 numbers. CDF-1 already did this for A0(62h)-A0(64h)
+     * on the reasoning that they keep the device signature; that reasoning covers
+     * all of them (ALIAS-1a), so a caller of A0(65h) passes a file control block.
      */
+    .word psxSerialInit                 /* A0(5Bh) */
+    .word psxSerialOpen                 /* A0(5Ch) */
+    .word psxSerialTransfer             /* A0(5Dh) */
+    .word psxSerialIoctl                /* A0(5Eh) */
+    .word psxCdFsOpen                   /* A0(5Fh) */
+    .word psxCdFsRead                   /* A0(60h) */
+    .word psxCdFsClose                  /* A0(61h) */
     .word psxCdFsFirstFile              /* A0(62h) */
     .word psxCdFsNextFile               /* A0(63h) */
     .word psxCdFsSetDir                 /* A0(64h) */
-    Unimplemented 0x0B                  /* A0(65h)-A0(6Fh) */
+    .word psxCardDeviceOpen             /* A0(65h) */
+    .word psxCardDeviceRead             /* A0(66h) */
+    .word psxCardDeviceWrite            /* A0(67h) */
+    .word psxCardDeviceClose            /* A0(68h) */
+    .word psxCardDeviceFirstFile        /* A0(69h) */
+    .word psxCardDeviceNextFile         /* A0(6Ah) */
+    .word psxCardDeviceDelete           /* A0(6Bh) */
+    .word psxCardDeviceUndelete         /* A0(6Ch) */
+    .word psxCardDeviceFormat           /* A0(6Dh) */
+    .word psxCardDeviceRename           /* A0(6Eh) */
+    /*
+     * ALIAS-2: not in any device's operation table, and published only here.
+     * Which subsystem owns it is unestablished; what it does is not.
+     */
+    .word psxClearFileError             /* A0(6Fh) */
     .word psxCardLoadBothChannels       /* A0(70h) */
     .word psxCdFsInit                   /* A0(71h) */
     .word psxCdFsDeinit                 /* A0(72h) */
-    Unimplemented 0x05                  /* A0(73h)-A0(77h) */
+    NoOp 0x05                           /* A0(73h)-A0(77h) */
     /*
      * CDC-1: the CD-ROM's command interface. A0(78h) is the only one that may start
      * while something else is running, and only over a caller-driven read (CDC-8).
      */
     .word psxCdAsyncSeek                /* A0(78h) */
-    Unimplemented 0x03                  /* A0(79h)-A0(7Bh) */
+    NoOp 0x03                           /* A0(79h)-A0(7Bh) */
     .word psxCdAsyncGetStatus           /* A0(7Ch) */
-    Unimplemented 0x01                  /* A0(7Dh) */
+    NoOp 0x01                           /* A0(7Dh) */
     .word psxCdAsyncRead                /* A0(7Eh) */
-    Unimplemented 0x02                  /* A0(7Fh)-A0(80h) */
+    NoOp 0x02                           /* A0(7Fh)-A0(80h) */
     .word psxCdAsyncSetMode             /* A0(81h) */
-    Unimplemented 0x0E                  /* A0(82h)-A0(8Fh) */
+    NoOp 0x0E                           /* A0(82h)-A0(8Fh) */
     /* CDI-1: the CD-ROM's two chain pairs -- verifier, verifier, handler, handler. */
     .word psxCdIrqVerifier              /* A0(90h) */
     .word psxCdDmaIrqVerifier           /* A0(91h) */
@@ -204,9 +242,15 @@ kA0Master:
     .word psxCardAuto                   /* A0(ADh) */
     .word psxCardCallbackFifth          /* A0(AEh) */
     .word psxCardStartWriteTest         /* A0(AFh) */
-    Unimplemented 0x02                  /* A0(B0h)-A0(B1h) */
+    NoOp 0x02                           /* A0(B0h)-A0(B1h) */
     .word psxIoAbortExit                /* A0(B2h) */
-    Unimplemented 0x0D                  /* A0(B3h)-A0(BFh) */
+    NoOp 0x01                           /* A0(B3h) */
+    /*
+     * A0(B4h) is a real function this project has not written; A0(B5h)-A0(BFh)
+     * are null in every reference image, and SYS-6 deviates from that because a
+     * null slot jumps to address zero. Both keep the -1 stub (ALIAS-5).
+     */
+    Unimplemented 0x0C                  /* A0(B4h)-A0(BFh) */
 
     .set kA0MasterEntries, (. - kA0Master) / 4
     .ifne kA0MasterEntries - PSX_A0_COUNT

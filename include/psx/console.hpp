@@ -46,6 +46,12 @@ void psxInitConsole(int32_t console);
 // the console. Called from kernelInit (CON-7).
 void psxInitFileSystem(int32_t console);
 
+// C0(13h), ALIAS-3. CON-5's stdin/stdout opener, which psxInitConsole above calls on
+// every boot -- published in its own right as well, which is what this declaration is
+// for. CON-5a: the descriptor numbers are inherited from FD-5's first fit, so calling
+// this with a file already open does not produce 0 and 1.
+void psxOpenStandardDescriptors();
+
 // The same round trip for an entry point whose signature is not the do-nothing stub's.
 // A device's sixteen slots hold four different shapes (FILE-2a), and casting each one
 // through `int32_t (*)()` to reach psxDeviceOpAddr is a function-type mismatch the
