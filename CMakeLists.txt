@@ -68,6 +68,7 @@ add_executable(bios.elf
     src/boot/tty_device.cpp
     src/boot/printf.cpp
     src/boot/tty_rom_shim.cpp
+    src/boot/system_info_rom_shim.cpp
     src/boot/io_abort.cpp
     src/boot/serial_console.cpp
     src/boot/serial_rom_shim.cpp
@@ -140,6 +141,7 @@ add_executable(bios.elf
     src/lib/pad.cpp
     src/lib/stdio.cpp
     src/lib/system_cnf.cpp
+    src/lib/system_info.cpp
     src/lib/setjmp.S)
 
 target_include_directories(bios.elf PRIVATE include)

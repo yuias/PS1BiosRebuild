@@ -41,6 +41,16 @@
 #define PSX_RAM_MEGABYTES_ADDR 0x00000060
 #define PSX_BOOT_ARGUMENT_ADDR 0x00000180
 
+/*
+ * SINF-4: the two words next to it, and the three values the cold boot writes. The
+ * reference writes 2, 0 and 0xFF at 0xBFC003E0; A0(B4h) index 5 reads the first back and
+ * nothing analysed reads the other two.
+ */
+#define PSX_RAM_CONFIG_1_ADDR 0x00000064
+#define PSX_RAM_CONFIG_2_ADDR 0x00000068
+#define PSX_RAM_MEGABYTES_VALUE 2
+#define PSX_RAM_CONFIG_2_VALUE 0xFF
+
 /* Four priority chains, one pointer plus one reserved word each. */
 #define PSX_EXC_CHAIN_COUNT 4
 #define PSX_EXC_CHAIN_STRIDE 8

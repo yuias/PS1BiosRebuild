@@ -127,7 +127,11 @@ where the function thinks it is — a link script change could move it — so
 offsets, both strings NUL-terminated, and the second one at `+0x2C`.
 
 `SINF-4`'s three writes are a target-side boot step, which is `SELF-9`'s shape: the boot
-self-test reads `[0x60]` back and requires `2`.
+self-test reads `[0x60]` back and requires `2`. It reads the word directly rather than
+calling `A0(B4h)` index 5, and it shares `ALIAS-6`'s step rather than taking one of its
+own — `TAIL-9` leaves the kernel about fifty bytes short of the heap at `0xE000`, and a
+step of its own does not fit in them. The dispatch is host-tested and the slot is pinned,
+so what the step adds is the store and nothing else.
 
 ## Requirements summary
 
@@ -142,4 +146,4 @@ self-test reads `[0x60]` back and requires `2`.
 | SINF-3a | The eleven constants, reproduced as data with their meaning unestablished. |
 | SINF-4 | The boot writes `[0x60]` = `2`, `[0x64]` = `0`, `[0x68]` = `0xFF`. |
 | SINF-4a | On the cold path only, so a warm boot cannot undo `SetMem`. |
-| SINF-5 | `tests/` for the dispatch, `checkimage` for the block, a self-test step for `[0x60]`. |
+| SINF-5 | `tests/` for the dispatch, `checkimage` for the block, `ALIAS-6`'s step for `[0x60]`. |

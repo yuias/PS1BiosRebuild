@@ -1230,7 +1230,18 @@ void runSelfTest() {
         psxClose(0);
         callC0NoArgs(0x13);
         const int32_t spare = psxOpen("tty00:", kPsxStdinMode);
-        if (spare != 2) {
+
+        // SINF-5: and [0x60], which src/boot/reset.S writes on the cold path (SINF-4) and
+        // nothing else in this project used to write at all. Read straight rather than
+        // through A0(B4h) -- the function's fifteen arms are host-tested and its slot is
+        // pinned, so the boot's store is the only part no other layer sees.
+        //
+        // Sharing the branch with the descriptor check above is not tidiness: TAIL-9
+        // leaves the kernel about fifty bytes short of the heap, and a second `fail()`
+        // arm here does not fit in them.
+        if (spare != 2 || *reinterpret_cast<volatile const uint32_t*>(
+                              PSX_KSEG1_BASE + PSX_RAM_MEGABYTES_ADDR) !=
+                              PSX_RAM_MEGABYTES_VALUE) {
           fail();
         }
         psxClose(spare);

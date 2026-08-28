@@ -35,6 +35,10 @@ C0_RESERVED = (B0_TABLE - C0_TABLE) // 4
 KERNEL_BASE = 0x500
 TRAMPOLINE_SIZE = 0x10
 
+# From docs/spec/51-system-info.md, SINF-2. BOOT-4 fixes the address; the fields inside
+# it are an interface because A0(B4h) reports three of them.
+ROM_ID_BLOCK = 0xBFC00100
+
 # From docs/spec/49-boot-screen.md, SCR-1a: 256 pixels wide over FONT-1's 16-pixel cell.
 SCREEN_COLUMNS = 16
 
@@ -206,6 +210,8 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0xAE: ("psxCardCallbackFifth", "DIR-4"),
     # docs/spec/28-io-abort.md, ABORT-1.
     0xB2: ("psxIoAbortExit", "ABORT-1"),
+    # docs/spec/51-system-info.md, SINF-1.
+    0xB4: ("psxGetSystemInfo", "SINF-1"),
     # docs/spec/25-printf.md, PRN-1.
     0x3F: ("psxPrintf", "PRN-1"),
     0x44: ("flushCache", "SYS-9"),
@@ -1025,6 +1031,46 @@ def checkBootShell(rom: Rom) -> None:
                   f"{table}({slot:02X}h) points at the shell's own code at {entry:#010x}")
 
 
+def checkRomIdBlock(rom: Rom) -> None:
+    """SINF-2: the identification block is an interface, so its layout is checked.
+
+    tests/ builds the same struct and so cannot notice a link script that moved it, a
+    field reordered under it, or a string long enough to run into the next one. All three
+    are decoded out of the image here instead.
+    """
+    base = rom.symbols.get("kPsxRomId")
+    check(base == ROM_ID_BLOCK, "SINF-2",
+          f"kPsxRomId is at {base or 0:#x}, expected {ROM_ID_BLOCK:#x}")
+    if base is None:
+        return
+
+    # SINF-2b: packed decimal, so every nibble has to be a digit -- a hex constant that
+    # crept in reads as a date and is not one.
+    date = rom.romWord(base)
+    digits = f"{date:08x}"
+    check(all(c.isdigit() for c in digits), "SINF-2b",
+          f"the date word {date:#010x} is not packed decimal")
+    month = int(digits[4:6]) if digits[4:6].isdigit() else 0
+    day = int(digits[6:8]) if digits[6:8].isdigit() else 0
+    check(1 <= month <= 12 and 1 <= day <= 31, "SINF-2b",
+          f"the date word {date:#010x} is not a date")
+
+    # SINF-2c: reproduced from the reference, which has 3 in every image.
+    check(rom.romWord(base + 4) == 3, "SINF-2c",
+          f"kPsxRomId.kind is {rom.romWord(base + 4)}, expected 3")
+
+    # SINF-2, SINF-3: the two strings at the offsets A0(B4h) index 2 and a caller that
+    # knows the layout read them at. Each must be terminated inside its own field.
+    for offset, size, name in ((0x08, 0x24, "project"), (0x2C, 0x24, "board")):
+        field = rom.romBytes(base + offset, size)
+        check(0 in field, "SINF-2",
+              f"kPsxRomId.{name} is not NUL-terminated inside its {size:#x} bytes")
+        text = field.split(b"\0")[0]
+        check(len(text) > 0, "SINF-2", f"kPsxRomId.{name} is empty")
+        check(all(0x20 <= b < 0x7F for b in text), "SINF-2",
+              f"kPsxRomId.{name} = {text!r} is not printable")
+
+
 def checkBuildStamp(rom: Rom) -> None:
     """SCR-7: the boot screen's third line carries the commit, and it is really in there.
 
@@ -1067,6 +1113,7 @@ def main() -> int:
     checkExceptionEntry(rom)
     checkPatchSurface(rom)
     checkBootShell(rom)
+    checkRomIdBlock(rom)
     checkBuildStamp(rom)
     checkJumpRegions(rom, functions)
     checkSpinsContainLoads(rom, "psxWaitEvent", "WAIT-3a")

@@ -56,14 +56,12 @@ _reset:
     nop
     .size _reset, . - _reset
 
-/* -------------------------------------------------------------------------- */
-/* Identification block at a fixed address, placed by the link script.        */
-/* -------------------------------------------------------------------------- */
-
-    .section .romid, "a", @progbits
-    .asciz "PS1BiosRebuild - clean-room PSX BIOS"
-    .asciz "https://github.com/ru4nm31/PS1BiosRebuild"
-    .align 2
+/*
+ * The identification block that used to sit here is now kPsxRomId in
+ * src/lib/system_info.cpp: A0(B4h) reports three of its fields, so it is a struct
+ * with an ABI rather than two strings (SINF-2). The link script still pins it to
+ * 0xBFC00100 through the same .romid section.
+ */
 
 /* -------------------------------------------------------------------------- */
 /* Stages 2-5. Still ROM-resident and stackless.                              */
@@ -289,6 +287,28 @@ romBootInit:
     sh      $zero, PSX_SPU_MAIN_VOL_R_OFF($t0)
     sh      $zero, PSX_SPU_REVERB_VOL_L_OFF($t0)
     sh      $zero, PSX_SPU_REVERB_VOL_R_OFF($t0)
+
+    /* ---- The RAM configuration block ------------------------------------- */
+
+    /*
+     * SINF-4: [0x60] is the RAM size in megabytes, which TAIL-14's SetMem rewrites and
+     * shipped software reads directly; [0x64] and [0x68] are written by the reference
+     * and read by nothing analysed. The reference writes all three at 0xBFC003E0, which
+     * is here.
+     *
+     * SINF-4a: above warmBootStage5 on purpose. A0(A0h) re-enters below this point, so a
+     * SetMem(8) survives a warm boot -- putting the write inside stage 5 would silently
+     * put the machine back to 2 MiB.
+     *
+     * Through the uncached alias, as every other RAM write on this path is, and as
+     * SetMem's own store is.
+     */
+    li      $t0, PSX_KSEG1_BASE
+    li      $t1, PSX_RAM_MEGABYTES_VALUE
+    sw      $t1, PSX_RAM_MEGABYTES_ADDR($t0)
+    sw      $zero, PSX_RAM_CONFIG_1_ADDR($t0)
+    li      $t1, PSX_RAM_CONFIG_2_VALUE
+    sw      $t1, PSX_RAM_CONFIG_2_ADDR($t0)
 
     /* ---- Stage 5: zero BSS, then relocate the kernel --------------------- */
 

@@ -73,7 +73,7 @@ EXPECTED = [
     (0xF5, "the controller pad polled both ports from the frame interrupt"),
     (0xF6, "the GPU answered a reset, a status read and a sync on a CPU"),
     (0xF7, "the string, memory, conversion, heap, sort and random libraries ran on a CPU"),
-    (0xF8, "the published aliases answer at their own slot numbers"),
+    (0xF8, "the published aliases answer, and the RAM configuration block is written"),
     (0xF9, "self-test passed"),
     # The boot tail (docs/spec/46-boot-tail.md). Its codes are the reference's own.
     (0x07, "boot tail entered -- the shell waits here for a disc (SHELL-1)"),

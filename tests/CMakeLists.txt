@@ -54,6 +54,7 @@ add_library(psx_lib STATIC
     "${PSX_ROOT}/src/lib/pad.cpp"
     "${PSX_ROOT}/src/lib/stdio.cpp"
     "${PSX_ROOT}/src/lib/system_cnf.cpp"
+    "${PSX_ROOT}/src/lib/system_info.cpp"
     "${PSX_ROOT}/src/boot/card_directory.cpp"
     "${PSX_ROOT}/src/boot/loader.cpp"
     "${PSX_ROOT}/src/boot/gpu.cpp"
@@ -168,6 +169,11 @@ add_executable(test_system_cnf test_system_cnf.cpp)
 target_link_libraries(test_system_cnf PRIVATE psx_lib)
 target_compile_options(test_system_cnf PRIVATE -Wall -Wextra)
 
+# SINF-3: two accesses only a CPU can make, so the stub is two functions.
+add_executable(test_system_info test_system_info.cpp system_info_stub.cpp)
+target_link_libraries(test_system_info PRIVATE psx_lib)
+target_compile_options(test_system_info PRIVATE -Wall -Wextra)
+
 # GPU-1a: the fake part is nine accessors and a recording printf, which is the whole of
 # the group's hardware surface -- there is no state to stub.
 add_executable(test_gpu test_gpu.cpp gpu_stub.cpp)
@@ -275,3 +281,4 @@ add_test(NAME console_ring COMMAND test_console_ring)
 add_test(NAME serial COMMAND test_serial)
 add_test(NAME stdio COMMAND test_stdio)
 add_test(NAME printf COMMAND test_printf)
+add_test(NAME system_info COMMAND test_system_info)

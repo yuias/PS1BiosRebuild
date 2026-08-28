@@ -245,12 +245,13 @@ kA0Master:
     NoOp 0x02                           /* A0(B0h)-A0(B1h) */
     .word psxIoAbortExit                /* A0(B2h) */
     NoOp 0x01                           /* A0(B3h) */
+    /* docs/spec/51-system-info.md, SINF-1. */
+    .word psxGetSystemInfo              /* A0(B4h) */
     /*
-     * A0(B4h) is a real function this project has not written; A0(B5h)-A0(BFh)
-     * are null in every reference image, and SYS-6 deviates from that because a
-     * null slot jumps to address zero. Both keep the -1 stub (ALIAS-5).
+     * A0(B5h)-A0(BFh) are null in every reference image, and SYS-6 deviates from
+     * that because a null slot jumps to address zero (ALIAS-5).
      */
-    Unimplemented 0x0C                  /* A0(B4h)-A0(BFh) */
+    Unimplemented 0x0B
 
     .set kA0MasterEntries, (. - kA0Master) / 4
     .ifne kA0MasterEntries - PSX_A0_COUNT

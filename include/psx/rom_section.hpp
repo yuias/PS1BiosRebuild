@@ -26,6 +26,14 @@
 #define PSX_ROM_UNIT
 #endif
 
+// SINF-2: the identification block's own section, which the link script pins to
+// 0xBFC00100. Off-target it is ordinary rodata, so tests/ reads the same struct.
+#if defined(PSX_TARGET)
+#define PSX_ROM_ID __attribute__((section(".romid")))
+#else
+#define PSX_ROM_ID
+#endif
+
 // Single-function placement. Prefer PSX_ROM_UNIT: this one cannot cover the callees a
 // function acquires later, which is exactly how the boundary bug arose.
 #if defined(PSX_TARGET)
