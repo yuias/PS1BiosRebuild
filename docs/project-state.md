@@ -15,40 +15,55 @@ is the front door for running. This is the working document.
 > Phantasia (SLPS-01770) boots to its own library init on a `-DPSX_SELF_TEST=OFF` build
 > (§5.1).
 >
-> **Every real function in every table is implemented**, the four the table survey had
-> missed included (`docs/analysis/61` §8). What is left in the three tables is
-> `docs/analysis/51`'s reserved stubs, which are correct as stubs, and the two functions
-> §5 defers by choice. The tree is clean and all five verification layers pass:
-> `cmake --build build`, `ctest --test-dir build-tests` (31/31),
-> `tools/runimage.py build/bios.bin` — twenty-one self-test steps to `0xF8`, then the
-> boot itself to `0xAA` — and `tools/runshell.py build-nost/bios.bin`, which boots with an
-> empty drive, puts a disc in and requires the boot to carry on. **On a display the image
-> now says what it is while it waits**: three lines at 256x240 carrying the project, the
-> ROM version and the commit it was built from (`docs/spec/49`).
+> **Every real function in every table is implemented bar three** — `strtok`, `strtod`
+> and `atof`, which §5 defers by choice. That sentence used to be unqualified and was
+> wrong: `docs/analysis/65` found twenty-one slots holding functions this project already
+> had and had never published, `docs/analysis/66` found `A0(B4h)` unread, and both landed
+> (`docs/spec/50`, `docs/spec/51`). What is left is `docs/analysis/51`'s reserved stubs,
+> the reference's null slots, `C0(09h)` and those three.
+>
+> The tree is clean and all five verification layers pass: `cmake --build build`,
+> `ctest --test-dir build-tests` (33/33), `tools/runimage.py build/bios.bin` —
+> twenty-two self-test steps to `0xF9`, then the boot itself to `0xAA` — and
+> `tools/runshell.py build-nost/bios.bin`, which boots with an empty drive, puts a disc in
+> and requires the boot to carry on. **On a display the image now says what it is while it
+> waits**: three lines at 256x240 carrying the project, the ROM version and the commit it
+> was built from (`docs/spec/49`).
+>
+> **Read §3's "The kernel is four bytes from its heap" before adding anything to the
+> self-test.**
 
 ---
 
 ## 1. Where it stands
 
-| Table | Implemented | Total |
-| --- | --- | --- |
-| A0 | 100 | 192 |
-| B0 | 68 | 94 |
-| C0 | 22 | 30 |
+| Table | A function | The reference's do-nothing | A stub returning `-1` | Total |
+| --- | --- | --- | --- | --- |
+| A0 | 123 | 46 | 23 | 192 |
+| B0 | 68 | — | 26 | 94 |
+| C0 | 23 | 5 | 2 | 30 |
 
-`tools/checkimage.py` reports the count; `git log --oneline` shows the order things landed.
+`tools/checkimage.py` prints this on every build — it did not until `docs/spec/50`
+landed, and the "100 of 192" this table used to carry had drifted from what the tree
+held. `git log --oneline` shows the order things landed.
+
+The middle column is `ALIAS-4`: slots the reference fills with its own two-instruction
+`jr $ra; move $2, $zero`. Ours answer `0` there, as the reference does. The last column
+is `SYS-6`'s and `HEAP-9`'s: slots the reference crashes or hangs on, plus the three
+functions §5 defers.
 
 ### Working
 
 - **Boot**: reset stub, memory controller, cache init, kernel relocation, POST codes.
-- **The self-test** (`docs/spec/18-boot-self-test.md`): **twenty-one steps, POST `0xE0`
-  to `0xF8`**, and `tools/runimage.py` turns them into a pass/fail gate in a few seconds.
+- **The self-test** (`docs/spec/18-boot-self-test.md`): **twenty-two steps, POST `0xE0`
+  to `0xF9`**, and `tools/runimage.py` turns them into a pass/fail gate in a few seconds.
   It proves on a CPU that threads, syscalls, events, root counters and interrupts work;
   that a file can be opened, written and closed through a device on both dispatch paths;
   that a whole memory card read, a whole CD-ROM command and a file read off an ISO 9660
   disc all reach real hardware; that `exit` unwinds; that both controller ports are polled
-  from the frame interrupt; that the GPU answers a reset and a sync; and that twenty
-  A-functions of the library run through the A0 vector. §4's table lists what each layer
+  from the frame interrupt; that the GPU answers a reset and a sync; that twenty
+  A-functions of the library run through the A0 vector; and that the published aliases
+  hold real code after the install (`ALIAS-6`). §4's table lists what each layer
   covers and what it misses.
 - **The boot screen** (`docs/spec/49-boot-screen.md`): a display init, a framebuffer clear
   and three lines of the project's own glyphs, drawn once before the wait. The first thing
@@ -228,6 +243,16 @@ is the front door for running. This is the working document.
   blocks until a delivery arrives; `UnDeliverEvent` cancels one. The syscall fault path
   and all four interrupt nodes notify for real, so a timer tick is observable — by
   callback, by polling `TestEvent`, or by blocking in `WaitEvent`.
+
+- **The published aliases** (`docs/spec/50-published-aliases.md`): `A0(5Bh)`-`A0(6Eh)`
+  reach the three device drivers' entry points, `A0(6Fh)` clears a control block's error
+  word and `C0(13h)` opens the standard descriptors. Seventeen of the nineteen were
+  already implemented and simply unpublished, which is the group's whole point — and the
+  reason to read a table for what it *holds* rather than for what is missing from it.
+- **`A0(B4h)`** (`docs/spec/51-system-info.md`): fifteen indices over the identification
+  block at `0xBFC00100`, which is now a struct with the reference's offsets rather than
+  two loose strings. The cold boot writes `[0x60]`/`[0x64]`/`[0x68]` for it, which this
+  project had never done.
 
 ### Not working
 
@@ -410,6 +435,30 @@ the next exception picks up the next source.
 through the `0xA000xxxx` alias (`CDF-19a`). The reference never has to say so because every
 buffer address in its CD file system is a kseg1 one to begin with. A cached read returns
 plausible zeroes rather than failing, which is what makes it expensive to find.
+
+### The kernel is four bytes from its heap
+
+`TAIL-9` puts the kernel heap at `0xE000`-`0xFFFF`, which is the reference's own layout
+and not a choice — `C0(08h)(0xA000E000, 0x2000)` is what the boot passes. Everything the
+relocator copies has to fit below it, and the link script asserts so
+(`__persist_end <= 0xE000`).
+
+**On the gated build, `__persist_end` is `0xDFFC`.** Four bytes. The self-test is what
+fills it: it is kernel-resident, it is the largest single translation unit in the kernel,
+and it only exists on the default `-DPSX_SELF_TEST=ON` build. `docs/spec/51`'s step is
+already a merged branch rather than its own `if` because a second `fail()` arm did not
+fit, and `SINF-5` records that.
+
+Consequences for the next group:
+
+- **A new self-test step probably does not fit.** Measure before designing one:
+  relax the assertion to `0x10000`, build, and read `__persist_end` out of
+  `build/bios.elf.map`. Put the number back before committing.
+- **The shipping build has room.** `-DPSX_SELF_TEST=OFF` drops the whole unit, so this
+  is a constraint on verification, not on the image that ships.
+- **The way out, when it is needed, is to move the self-test to ROM.** It is not an
+  A-function library, so nothing about `SYS-11a` forbids it; what it would need is a
+  vector for every kernel function it calls directly, which is a group of its own.
 
 ### Reference quirks that are reproduced on purpose
 
@@ -698,15 +747,15 @@ Do not "fix" these; the tests assert them.
 
 ## 4. What verification covers, and what it misses
 
-Four layers, none of which is complete:
+Five layers, none of which is complete:
 
 | Layer | Covers | Blind to |
 | --- | --- | --- |
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
-| `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement | anything that only exists at run time |
+| `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement, `ALIAS-4`'s three-way stub assignment and `SINF-2`'s identification block | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
 | `tools/runshell.py` (PS1e, headless, lockstep) | the one state Redux cannot present: **an empty drive**. Boots with no disc, requires the image to be executing in ROM without having tried to load anything, then inserts a disc and requires the boot to carry on to the disc's own program | everything else; it is one path, not a suite |
-| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, `exit`, both controller ports polled from the frame interrupt, and a GPU reset, status read and sync, and twenty A0 library slots — **and then the boot itself**: `SYSTEM.CNF` read off the ISO and parsed, the kernel tables re-carved from the heap with its counts, `psxLoad` and `psxExec` running the disc's program to its own POST `0xAA` | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
+| `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, `exit`, both controller ports polled from the frame interrupt, and a GPU reset, status read and sync, twenty A0 library slots, the published aliases holding real code after the install and the RAM configuration block the cold path writes — **and then the boot itself**: `SYSTEM.CNF` read off the ISO and parsed, the kernel tables re-carved from the heap with its counts, `psxLoad` and `psxExec` running the disc's program to its own POST `0xAA` | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
 
 ### Known gaps
 
@@ -748,6 +797,17 @@ Four layers, none of which is complete:
   the emulator's `GPUSTAT` is a hang and not a failing step. The screen shows how to find
   out cheaply, though — a throwaway build through `runimage.py` costs one build and fails
   as a short trace rather than a lost afternoon.
+- **The published aliases are checked as table entries, not as calls** (`ALIAS-6`).
+  Step 22 requires `A0(5Bh)`-`A0(6Fh)` to hold something that is neither stub after the
+  install, and `checkimage` pins which function each one is; what no layer does is call
+  one and compare its answer against the same call made through the device. Every one of
+  the seventeen already runs on a CPU through its device table, so what is uncovered is
+  the second publication and not the code — but a slot wired to the *wrong* real function
+  would pass the run-time half.
+- **`A0(B4h)` runs on no CPU** (`SINF-5`). Its fifteen arms are host-tested and its slot
+  is pinned, and step 22 reads `[0x60]` directly rather than through index 5. The reason
+  is §3's four bytes, not a judgement that the call does not matter: it is the first thing
+  to add when the kernel has room again.
 - **The DUART's register sequence** (`SIO-13a`) is driven against a fake part in `tests/`
   and against nothing else. `CDC-17` closed the CD-ROM's command interface and
   `CARD-7d` closed the controller port's —
@@ -785,7 +845,7 @@ Four layers, none of which is complete:
   covered is their table wiring and their reachability through the vectors, which is the
   gap `SELF-9` closed for the A-function library and could close for these.
 - ~~**Everything past POST `0x04`.**~~ Closed, and thoroughly: the self-test now runs
-  twenty-one steps to POST `0xF8`, and §4's table lists what each of them reaches. What is
+  twenty-two steps to POST `0xF9`, and §4's table lists what each of them reaches. What is
   left unexercised on a CPU is the four entries above and every A-function outside
   `SELF-9`'s twenty — the CD-ROM and memory card A0 slots in particular, which have their
   own rows here.
@@ -896,6 +956,37 @@ is full-width capitals and a line is sixteen glyphs (`docs/analysis/60` §6's un
 bytes are the obvious source for one, and `tools/makefont.py` could generate ours); and the
 screen is drawn once and never updated, so it says nothing about *what* it is waiting for.
 
+### 5.1d The published aliases and `A0(B4h)` — landed
+
+Two groups, out of one question: what does the reference actually put in the slots this
+project leaves on a stub? `docs/analysis/65` and `docs/analysis/66` answer it, and
+`docs/spec/50` and `docs/spec/51` are what landed.
+
+**The headline is a correction.** "Every real function in all three tables is
+implemented" was false. Twenty-one A0 slots held device entry points already written here
+and never published, `C0(13h)` held a routine `C0(12h)` already calls, and `A0(B4h)` had
+never been read at all. The survey that produced the old sentence looked for *missing*
+functions and did not look at what the tables held.
+
+What that cost was small — nineteen table entries, one three-instruction function and one
+fifteen-way dispatch — and what it bought is the reason to record it: **a table is not a
+list of things to implement, it is a list of things to account for.**
+
+Three things fell out worth carrying forward:
+
+- **`ALIAS-4`.** `SYS-6`'s "-1 beats a crash" was right about slots that crash and had
+  been applied to fifty-one that do not. Ours answer `0` there now, as the reference does.
+  Nothing observed the difference, which is exactly why it survived.
+- **`SINF-2`.** `docs/analysis/01` called `0xBFC00100` an ASCII block hardware does not
+  read. Hardware does not; `A0(B4h)` does, so it is an interface — two words and two
+  strings at fixed offsets, and ours now has the same shape.
+- **`SINF-4`.** The cold boot never wrote `[0x60]`, the RAM size `TAIL-14` says shipped
+  software reads. Reading one slot turned up a boot omission that had nothing to do with
+  it.
+
+Left open by both: `A0(6Fh)`'s owner, `A0(B4h)`'s eleven constants, `C0(09h)`'s contract
+and `0xBFC0C1F4`. All four are in Open questions.
+
 ### 5.2 `strtok` — the last small function group
 
 `A0(23h)`, deferred since the string library because the reference **copies its input into
@@ -903,11 +994,12 @@ a fixed kernel buffer** instead of tokenising in place, and neither the buffer's
 its overflow behaviour was established. That is a reading job, not a design one: find the
 buffer, find its bound, and the group is one function.
 
-It closes "Deferred by choice" down to one entry.
+It closes "Deferred by choice" down to one entry, and the tables to `strtod`/`atof`
+alone.
 
 ### 5.3 Verification gaps that are now reachable
 
-The four layers are in §4, and two of its gaps are cheap now:
+The layers are in §4, and two of its gaps are cheap now:
 
 - ~~**`psxExec` has never run on a CPU** (`LOAD-8`)~~. Closed for free by the boot
   tail's acceptance, which `Exec`s the disc's program on every run.
@@ -945,6 +1037,9 @@ disassembly and would close entries rather than open them:
 - **`0x2114`**, the two-byte copy `B0(53h)` opens with.
 - **`malloc`'s helper at `0xBFC01B80`** and **`realloc`'s at `0xBFC01C8C`**, both carried
   since the heap group.
+- **`0xBFC0C1F4`**, the bare `jr $ra` the memory card declines its `+0x40` and `+0x4C`
+  with. Unlike the shared do-nothing it does not set `$v0` at all, and no A0 number
+  publishes it (`docs/analysis/65` §8).
 
 ### Deferred by choice
 
@@ -957,6 +1052,18 @@ disassembly and would close entries rather than open them:
 ### Open questions
 
 Each is recorded at its site too.
+
+- **What `A0(6Fh)` is for** (`ALIAS-2`). Three instructions — clear a file control block's
+  `error` and return `0` — so the behaviour is certain. It is in the memory card's region
+  and takes the card's argument type, but it is in no device's operation table and nothing
+  in the image calls it.
+- **`A0(B4h)`'s eleven constants** at `0xBFC0E600`, and index `1`'s `3` (`SINF-3a`).
+  Identical in every image that has the function, read by nothing in any of them.
+- **`[0x64]` and `[0x68]`** (`SINF-4`). Written by the reference's cold path and now by
+  ours; read by nothing analysed.
+- **`C0(09h)`'s contract** (`ALIAS-5`). The reference points it at the kernel image's
+  first instruction, which is the relocator's entry and not a function with a signature.
+  It stays on the stub because there is nothing to implement, not because it is deferred.
 
 - The character classification table's `0x80`-`0xFE` half. Identical across all three
   reference images, but the flag combinations are self-contradictory. We classify them as

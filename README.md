@@ -4,9 +4,20 @@ A reimplementation of the PlayStation (PSX) BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
-Status: **every real function in all three tables is implemented — 100 of 192 A0, 68 of
-94 B0 and 22 of 30 C0 slots.** The remainder are the reference's own reserved stubs
-(`docs/analysis/51-published-stubs.md`) and two functions deferred by choice
+Status: **123 of 192 A0, 68 of 94 B0 and 23 of 30 C0 slots hold a function**, which is
+every real function in all three tables bar three. `tools/checkimage.py` prints the
+count on every build, and what the other slots hold is decided by what the reference has
+there (`docs/spec/50-published-aliases.md`):
+
+| | A0 | B0 | C0 |
+| --- | --- | --- | --- |
+| a function | 123 | 68 | 23 |
+| the reference's own do-nothing, reproduced | 46 | — | 5 |
+| a stub returning `-1` | 23 | 26 | 2 |
+
+The stubs are the reference's twenty-three reserved slots, which hang when called
+(`docs/analysis/51-published-stubs.md`), its twenty-four null ones, which jump to address
+zero, `C0(09h)`, whose contract is unestablished, and three functions deferred by choice
 (`strtok`, `strtod`/`atof`).
 
 That covers the boot path, syscall dispatch, exceptions, interrupts, events, threads,
@@ -21,9 +32,9 @@ glyphs are artwork the clean-room policy forbids reproducing.
 commercial title included.** The boot reads `SYSTEM.CNF` off the disc, sizes the
 kernel's tables from it, loads the boot file and runs it
 (`docs/spec/46-boot-tail.md`). `tools/runimage.py` proves it in seconds: a
-twenty-one-step boot self-test drives threads, syscalls, events, timers, file I/O, a
+twenty-two-step boot self-test drives threads, syscalls, events, timers, file I/O, a
 real memory card read, a real CD-ROM command, a file read off an ISO 9660 disc,
-controller polling and the GPU to POST `0xF8`, and the boot then loads a PS-EXE off a
+controller polling and the GPU to POST `0xF9`, and the boot then loads a PS-EXE off a
 generated disc image and runs it to that program's own POST code. Tales of Phantasia
 (SLPS-01770) boots through the same path to its own library init, and Ace Combat 2
 (SLPS-00830) — whose libraries patch the kernel in RAM at run time, the hard
@@ -106,7 +117,7 @@ PCSX-Redux runs it headless — no display, no GPU, and WSL is enough:
 PCSX_REDUX=~/PCSX-Redux-HEAD-x86_64.AppImage python3 tools/runimage.py build/bios.bin
 ```
 
-That boots the image and checks its POST trace, including the twenty-one-step boot
+That boots the image and checks its POST trace, including the twenty-two-step boot
 self-test ([`docs/spec/18-boot-self-test.md`](docs/spec/18-boot-self-test.md)) that
 exercises syscalls, interrupts, events, file I/O and real device transfers — none of
 which the host tests can reach.
@@ -257,7 +268,7 @@ is the handover document and is kept current; this README is only the front door
 
 The rest follows one pattern, one group of functions at a time:
 
-- `docs/analysis/NN-*.md` — observations from the reference images, sixty-four documents and
+- `docs/analysis/NN-*.md` — observations from the reference images, sixty-six documents and
   counting, every claim naming the command that reproduces it.
 - `docs/spec/NN-*.md` — behavioural specifications with numbered requirement IDs
   (`MEM-1`, `EXC-3`, …), the input to `src/`. Deviations from the reference get their
