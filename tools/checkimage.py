@@ -1062,6 +1062,16 @@ def reportSlotCounts(rom: Rom) -> None:
         rows.append(f"{name} {real}/{count} implemented, {nooped} no-op, {stubbed} stub")
     print("checkimage: " + "; ".join(rows))
 
+    # Which of the two configurations this is. The gated build asserts the harness disc's
+    # SYSTEM.CNF and halts at POST 0xEE against any other disc, so a gated image in a
+    # directory meant to hold the shipping one looks exactly like a boot regression --
+    # and CMake will not say so: `-DPSX_SELF_TEST=OFF-DPSX_SELF_TEST=OFF`, which is what a
+    # collapsed line continuation produces, caches as a truthy string and configures ON.
+    gated = any(name.endswith("runSelfTestEv") for name in rom.symbols)
+    print("checkimage: self-test " + ("linked in -- this is the gated build"
+                                      if gated else
+                                      "absent -- this is the shipping build"))
+
 
 def checkRomIdBlock(rom: Rom) -> None:
     """SINF-2: the identification block is an interface, so its layout is checked.
