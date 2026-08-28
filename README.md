@@ -31,6 +31,12 @@ compatibility case (`docs/spec/47-kernel-patch-surface.md`) — boots through it
 init to steady state; `tools/runtitle.py` gates both. See "Booting a disc" below for
 the configuration that needs.
 
+With no disc in the drive the boot no longer hangs: it holds at POST `7`, polling with
+`GetID` until a disc is there, and carries on when one arrives
+(`docs/spec/48-boot-shell.md`). On a display it says what it is while it waits — three
+lines at 256x240 carrying the project, the ROM version and the commit the image was
+built from (`docs/spec/49-boot-screen.md`).
+
 ## Requirements
 
 | Tool | Version used |
@@ -38,11 +44,16 @@ the configuration that needs.
 | clang / LLVM | 22 (`clang-22`, `ld.lld-22`, `llvm-objcopy-22`) |
 | CMake | 3.28+ |
 | Ninja | any |
-| Python | 3.11+ (analysis tooling only) |
+| Python | 3.11+ (required by the build, not just by the analysis tooling) |
 
 LLVM 22 is not a hard floor, but the MIPS-I backend is marked experimental and
 its behaviour around load-delay-slot scheduling has changed between releases, so
 pinning a known-good version is worthwhile.
+
+The build calls Python for three of its steps — `tools/makefont.py` builds the
+Shift-JIS font, `tools/makestamp.py` stamps the commit into the image, and
+`tools/checkimage.py` checks the result — so the interpreter is a hard requirement, not
+an optional extra.
 
 If `ninja` is missing:
 
@@ -100,6 +111,18 @@ self-test ([`docs/spec/18-boot-self-test.md`](docs/spec/18-boot-self-test.md)) t
 exercises syscalls, interrupts, events, file I/O and real device transfers — none of
 which the host tests can reach.
 
+One path is invisible to PCSX-Redux, which always has a disc mounted: the empty drive
+the boot has to wait on. A second emulator, PS1e, can present it, so that gate runs
+there instead, over the shipping build described under "Booting a disc" below:
+
+```sh
+PS1E=~/PS1e/target/release/ps1e python3 tools/runshell.py build-nost/bios.bin
+```
+
+It starts the machine with no disc and requires the image to wait rather than hang, then
+inserts one and requires the boot to carry on into it. Neither emulator is a build
+dependency; [`docs/emulator-harness.md`](docs/emulator-harness.md) covers both.
+
 ## Booting a disc
 
 The default build is the **gated** configuration: its self-test runs before the boot
@@ -123,9 +146,10 @@ pcsx-redux -cli -logfile boot.log -interpreter \
 `-logfile` is where to watch: the boot's own diagnostics (`tail:`, `cnf:`) and the
 game's early library prints all arrive through the kernel's `putchar`. Drop `-cli` on
 a machine with a display to see the game itself. Keep both directories — `build` is
-what `runimage.py` gates, and the two configurations genuinely differ (the self-test
-leaves the CD drive initialised, which once hid a cold-boot bug;
-`docs/project-state.md` §4 has the record).
+what `runimage.py` gates and `build-nost` is what `runshell.py` and `runtitle.py` do,
+and the two configurations genuinely differ (the self-test leaves the CD drive
+initialised, which once hid a cold-boot bug; `docs/project-state.md` §4 has the
+record).
 
 ## Building on Windows
 
@@ -167,6 +191,11 @@ Reference images go in `assets/` (gitignored — see
 | `tools/dumpvectors.py` | Dump and diff the A0/B0/C0 tables. Discovers all addresses from the image itself. |
 | `tools/checkimage.py` | Check a built image against `docs/spec/`. |
 | `tools/runimage.py` | Boot a built image in PCSX-Redux and check its POST trace. |
+| `tools/runshell.py` | Boot a shipping image in PS1e with an empty drive, then insert a disc. |
+| `tools/runtitle.py` | Boot a real disc image on a shipping build and judge the run. |
+| `tools/makeiso.py` | Build the ISO 9660 harness disc the self-test and the boot read. |
+| `tools/makefont.py` | Convert the vendored BDF into the ROM's Shift-JIS font (build step). |
+| `tools/makestamp.py` | Stamp the build's commit into the image (build step). |
 
 ```sh
 # whole ROM at its reset address
@@ -199,7 +228,9 @@ src/kernel/             kernel, relocated to RAM at boot
 src/lib/                pure BIOS functions; also built by tests/
 src/link/bios.ld        ROM/RAM split, section placement, size assertions
 tests/                  host-native unit tests (separate CMake project)
-tools/                  host-side analysis tooling
+third_party/            vendored material (the BDF the font is built from)
+licenses/               its provenance and the licences in the chain
+tools/                  host-side analysis and harness tooling
 ```
 
 ## Target notes
@@ -226,7 +257,7 @@ is the handover document and is kept current; this README is only the front door
 
 The rest follows one pattern, one group of functions at a time:
 
-- `docs/analysis/NN-*.md` — observations from the reference images, sixty documents and
+- `docs/analysis/NN-*.md` — observations from the reference images, sixty-four documents and
   counting, every claim naming the command that reproduces it.
 - `docs/spec/NN-*.md` — behavioural specifications with numbered requirement IDs
   (`MEM-1`, `EXC-3`, …), the input to `src/`. Deviations from the reference get their
