@@ -1031,6 +1031,38 @@ def checkBootShell(rom: Rom) -> None:
                   f"{table}({slot:02X}h) points at the shell's own code at {entry:#010x}")
 
 
+def reportSlotCounts(rom: Rom) -> None:
+    """Print how each table's slots are spent.
+
+    docs/project-state.md quotes these numbers and README.md repeats them. Deriving them
+    here rather than by hand is the point: three categories that a reader cannot tell
+    apart by eye -- a real function, ALIAS-4's no-op and SYS-6's stub -- are exactly the
+    kind of thing a prose count drifts on.
+    """
+    stub = rom.symbols.get("syscallUnimplemented")
+    noop = rom.symbols.get("syscallNoOp")
+    master = rom.symbols.get("kA0Master")
+    if stub is None or noop is None or master is None:
+        return
+    rows = []
+    for name, count in (("A0", A0_COUNT), ("B0", B0_COUNT), ("C0", C0_COUNT)):
+        real = stubbed = nooped = 0
+        for slot in range(count):
+            if name == "A0":
+                entry = rom.romWord(master + slot * 4)
+            else:
+                base = B0_TABLE if name == "B0" else C0_TABLE
+                entry = rom.kernelWord(base + slot * 4)
+            if entry == stub:
+                stubbed += 1
+            elif entry == noop:
+                nooped += 1
+            else:
+                real += 1
+        rows.append(f"{name} {real}/{count} implemented, {nooped} no-op, {stubbed} stub")
+    print("checkimage: " + "; ".join(rows))
+
+
 def checkRomIdBlock(rom: Rom) -> None:
     """SINF-2: the identification block is an interface, so its layout is checked.
 
@@ -1128,6 +1160,7 @@ def main() -> int:
         return 1
 
     print("checkimage: all checked requirements met")
+    reportSlotCounts(rom)
     return 0
 
 
