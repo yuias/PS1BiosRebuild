@@ -41,3 +41,6 @@ assets/*
 # Byte-compiled tools/, from importing checkimage.py as a module.
 __pycache__/
 *.pyc
+
+# Crash-reporter state PCSX-Redux drops in whatever directory it was started from.
+.sentry-native/
