@@ -55,7 +55,7 @@ constexpr uint32_t kClearCommand = 0x28000000u | 0x00200000u;
 // is nothing else on the screen to align to.
 constexpr int32_t kTextLeft = 16;
 constexpr int32_t kTextTop = 48;
-constexpr int32_t kLineStep = kPsxScreenCellHeight + 3;
+constexpr int32_t kLineStep = kPsxScreenCellHeight + 2;
 
 void sendQuad(int32_t x, int32_t y) {
   const uint32_t packet[5] = {

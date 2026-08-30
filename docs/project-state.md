@@ -754,7 +754,7 @@ Five layers, none of which is complete:
 | `src/link/bios.ld` assertions | ABI-fixed addresses, image size, section collisions | anything about contents |
 | `tools/checkimage.py` | table contents, dispatcher encodings, pinned slots, ROM residency, `jmp_buf` and TCB save offsets, `rfe` placement, `ALIAS-4`'s three-way stub assignment and `SINF-2`'s identification block | anything that only exists at run time |
 | `tests/` (host-native) | all portable logic | assembly, hardware registers, and the target-side init |
-| `tools/runshell.py` (PS1e, headless, lockstep) | the one state Redux cannot present: **an empty drive**. Boots with no disc, requires the image to be executing in ROM without having tried to load anything, then inserts a disc and requires the boot to carry on to the disc's own program | everything else; it is one path, not a suite |
+| `tools/runshell.py` (PS1e, headless, lockstep) | the one state Redux cannot present: **an empty drive**. Boots with no disc, requires the image to be executing inside the BIOS — ROM or the kernel it relocated into RAM — without having tried to load anything, then inserts a disc and requires the boot to carry on to the disc's own program | everything else; it is one path, not a suite |
 | `tools/runimage.py` (PCSX-Redux, headless) | the boot path and the self-test's chain: `OpenTh`, a `syscall` round trip through `rfe`, a timer interrupt, its event delivery and its acknowledge, the device hooks, a B0 call made through the vector, the low-memory publications, a file opened, written and closed through a device on both dispatch paths, the serial console installed and opened on both standard descriptors, a whole CD-ROM command against a real drive, a file opened and read off an ISO 9660 disc, `exit`, both controller ports polled from the frame interrupt, and a GPU reset, status read and sync, twenty A0 library slots, the published aliases holding real code after the install and the RAM configuration block the cold path writes — **and then the boot itself**: `SYSTEM.CNF` read off the ISO and parsed, the kernel tables re-carved from the heap with its counts, `psxLoad` and `psxExec` running the disc's program to its own POST `0xAA` | anything the self-test does not exercise — every A-function, and every B/C function outside that chain; and any device transfer against hardware the emulator does not have |
 
 ### Known gaps
@@ -951,10 +951,17 @@ written, and the trace was unchanged — which is also the recipe for the DMA ha
 **`FONT-6` is closed too**, for free — the glyph lookup goes through the `B0` vector on
 every boot, which is the wiring §5.3 called nearly free.
 
+The cell is **half `FONT-1`'s in each direction** (`SCR-6a`): three lines of 16-pixel
+capitals fill a 256x240 field like a warning banner. Each 2x2 block of source bits becomes
+one pixel, ink if any of the four is set — a union, because these are one-dot strokes and
+both decimating and majority-voting the block break letters apart. The font tables are
+untouched; `B0(51h)` hands out `FONT-1`'s cell and the reduction is on this side of it.
+
 Two things it does not do, both recorded in `49`: there is **no half-width font**, so text
-is full-width capitals and a line is sixteen glyphs (`docs/analysis/60` §6's unread 1620
-bytes are the obvious source for one, and `tools/makefont.py` could generate ours); and the
-screen is drawn once and never updated, so it says nothing about *what* it is waiting for.
+is full-width capitals reduced rather than drawn at 8 dots (`docs/analysis/60` §6's unread
+1620 bytes are the obvious source for one, and `tools/makefont.py` could generate ours);
+and the screen is drawn once and never updated, so it says nothing about *what* it is
+waiting for.
 
 ### 5.1d The published aliases and `A0(B4h)` — landed
 
