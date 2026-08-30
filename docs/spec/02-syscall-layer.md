@@ -182,6 +182,12 @@ Two legitimate needs remain once `SYS-11a` holds:
   residency requirement of its own — `flushCache` must run uncached from ROM (`SYS-10`),
   so it takes the vector route via `A0(44h)` rather than being duplicated.
 
+A third case exists and is deliberately narrow: a **gated diagnostic** that can have
+neither, because a slot would publish it in a table software reads and a copy is room the
+kernel does not have. `SELF-10a` is the one instance — the self-test's GPU step, reached by
+`jalr` through a pointer, and absent from any build configured with
+`-DPSX_SELF_TEST=OFF`. Shipping code still has the two routes above and no others.
+
 ### SYS-11c: Enforced by decoding the image
 
 `checkimage.py` decodes every `j`/`jal` in a code section, computes the target the CPU

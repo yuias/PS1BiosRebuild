@@ -225,8 +225,13 @@ It is named in `tests/CMakeLists.txt` so the host builds it too, which is
   landed a white 16x16 block at (16,16) — verified in a VRAM dump, not inferred.
 
 **This group is the first thing in the project to drive a GPU transfer path on a CPU**, so
-`GPU-10`'s blind spot closes with it: `A0(46h)`'s whole sequence and `A0(4Ah)`'s word loop
-now run on every boot.
+half of `GPU-10`'s blind spot closes with it: `A0(46h)`'s whole sequence and `A0(4Ah)`'s
+word loop now run on every boot. The DMA half is the self-test's step 20 (`SELF-10`), which
+took the same recipe.
+
+Note also that `SCR-4` chooses `A0(46h)` over `A0(47h)` for the glyphs, so nothing on the
+boot path is affected by `GPU-7b`: only the list transfer clears `DICR`, and this screen
+never sends one.
 
 ## Requirements summary
 

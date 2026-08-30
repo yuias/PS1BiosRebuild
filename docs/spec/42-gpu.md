@@ -294,11 +294,39 @@ self-test step borrows two commands from it.
   diagnostics, and every one of `GPU-8a`'s return values.
 - **`checkimage.py`** pins the nine (`GPU-1`), keeps the four self-calling slots on the
   stub, and enforces ROM residency for all nine.
-- **The self-test** reads `GPUSTAT` through `A0(4Dh)`, sends `GP1(00)` through `A0(48h)`,
-  and requires `A0(4Eh)` to answer `0` — which is the whole of the first path and proves the
-  register accesses reach a real GPU on a CPU. It does **not** drive either transfer path:
-  a DMA against an emulated GPU is a step of its own and `GPU-3` makes a wrong guess about
-  the emulator's `GPUSTAT` a hang rather than a failure.
+- **The self-test** drives six of the nine on a CPU, in step 20 (`SELF-10`): `A0(48h)`
+  sends `GP1(00)`, `A0(4Dh)` reads `GPUSTAT` back, `A0(49h)` sends an inert `GP0(E3)`, and
+  `A0(4Eh)` takes **both** of its shapes — the command-ready path after the reset, and the
+  channel path after each transfer. `A0(47h)` then moves one block of sixteen words and
+  `A0(4Bh)` walks a one-node list, both called through the installed table because five
+  arguments do not fit a register-only vector helper.
+- **`A0(46h)` and `A0(4Ah)` need no step**: the boot screen drives both on every boot
+  (`SCR-4`, `SCR-3`). That leaves `A0(4Ch)`'s abort, which nothing but `tests/` reaches —
+  it is what `GPU-4`'s reporter calls, and no reachable path reports.
+
+`GPU-3` is why the two transfer paths were the last thing here: both end in a wait with no
+bound, so a wrong guess about the emulator's `GPUSTAT` would be a hang rather than a failing
+step. Measured rather than argued — on PCSX-Redux both complete and both following syncs
+answer `0`.
+
+### GPU-10a: A transfer is proved by `MADR`, not by the call returning
+
+Neither transfer path reports anything about its transfer (`GPU-8a`), neither waits for it
+(`GPU-6`, `GPU-7`), and the nine publish no way to read VRAM back. So "the call returned"
+and "the block moved" are different claims — and the step was caught making only the first
+one: with channel 2's start bit cleared in `psxGpuSendDma`, every assertion still passed.
+
+What separates them is the channel's own address register. A block transfer leaves `MADR`
+past what it moved — one block of sixteen words, so the source address plus 64 — and a list
+transfer leaves it holding the terminator, `0x00FFFFFF`, because the channel follows that
+pointer like any other node's. A channel that was never started leaves `MADR` at the address
+it was handed.
+
+The step reads `MADR` directly rather than through the driver: the group publishes a writer
+for it and no reader (`GPU-1a`), and a diagnostic is not a reason to widen an interface.
+
+Both readings are measured, and clearing either path's start bit now fails the step at
+`0xF6`.
 
 ## Requirements summary
 
@@ -320,4 +348,5 @@ self-test step borrows two commands from it.
 | GPU-8 | The abort, the status read and the three command writers. |
 | GPU-8a | Two results, four reproduced leaks, three `void`. |
 | GPU-9 | The reference's own display init is unreachable and is not implemented. |
-| GPU-10 | What `tests/`, `checkimage` and the self-test each cover. |
+| GPU-10 | What `tests/`, `checkimage`, the self-test and the boot screen each cover. |
+| GPU-10a | A transfer path is verified by the address `MADR` is left at, not by the call returning. |

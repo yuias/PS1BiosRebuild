@@ -135,6 +135,9 @@ perfectly well. What the step waits for instead is the first `A0(7Ch)` the drive
 which is the first moment the token is idle again — a published slot rather than a reader
 of our own. A second accepted `A0(7Ch)` proves `INT3` stored the status byte.
 
+Step 20 is the GPU's, and the only step that does not live with the others: see
+`SELF-10`. What it covers is `docs/spec/42-gpu.md`'s `GPU-10`.
+
 The pass code moved to `0xEF` when step 13 landed, to `0xF0` for step 14, to `0xF1` for
 step 15 and to `0xF3` for step 16: the step block has to skip `0xEE`, which is the failure
 code, and `SELF-1` requires the two never to be confusable.
@@ -254,6 +257,42 @@ it. Every vector call in `src/` had the same shape and all of them were correcte
 `docs/analysis` records no case where it went wrong in shipped behaviour, but nothing had
 been looking.
 
+## SELF-10: The GPU step is ROM-resident
+
+Step 20 is not in `src/kernel/self_test.cpp` with the rest. It is
+`src/boot/gpu_self_test.cpp`, a ROM-resident translation unit (`SYS-11a`) compiled under
+the same `PSX_SELF_TEST` guard as everything else here.
+
+**The reason is room.** `TAIL-9` puts the kernel heap at `0xE000` and `src/link/bios.ld`
+refuses to grow past it; before the step moved, the gated build ended four bytes short of
+that limit, and what fills the space is the self-test. ROM has hundreds of kilobytes free.
+
+It belongs there on its own merits too: the nine A-functions the step drives are
+ROM-resident already, so the step and its subject now share a region — and the step still
+reaches them the way software does, through the `A0` vector, because that is the crossing
+`SELF-8` is about and not this one.
+
+**The step needs a RAM buffer and has none.** A DMA source is addressed by `MADR`, which
+reaches main memory and not ROM, and a ROM unit has no `.bss` to offer. So the kernel
+passes one in — step 17's sector buffer, finished with by then — which is also why the
+move costs no RAM at all.
+
+### SELF-10a: The crossing is a register call
+
+`SYS-11b` gives the kernel two ways into ROM: a syscall vector, or its own copy. This step
+has neither. A diagnostic does not belong in a table software reads, and a copy is exactly
+the room there is none of.
+
+So the kernel holds the step's address in a `volatile` function pointer and calls through
+it. `jalr` is the instruction the vectors' own trampolines use (`SYS-9`) and the one
+`SYS-11` does not forbid — only `j` and `jal` take their high bits from the PC, and only
+those are what `SYS-11c` decodes. The `volatile` is load-bearing: without it the compiler
+folds the call back into a `jal` and `checkimage.py` rejects the image, which is the gate
+doing its job rather than a problem to work around.
+
+**This route is the diagnostic's alone.** `-DPSX_SELF_TEST=OFF` compiles the file away, so
+no shipping build contains the crossing.
+
 ## Requirements summary
 
 | ID | Requirement |
@@ -268,3 +307,5 @@ been looking.
 | SELF-8 | Step 13 does the same through the A0 vector. |
 | SELF-9 | Step 21 reaches twenty A0 slots across the six library groups. |
 | SELF-9a | Every vector helper's argument registers are `"+r"`. A stale `$a0` is what found it. |
+| SELF-10 | Step 20 is a ROM-resident translation unit, because the relocated kernel has no room. |
+| SELF-10a | The kernel reaches it by `jalr` through a `volatile` pointer, and only in a gated build. |
