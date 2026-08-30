@@ -31,9 +31,17 @@ behaviour here to be faithful or unfaithful to.
 ### SCR-1a: Twenty-one columns, and why the text reads the way it does
 
 `SCR-2`'s mode is 256 pixels wide and `SCR-6a`'s screen cell is 12, so a line is
-**twenty-one glyphs** and no more, with four pixels left over at the right edge. The wording above is chosen to fit rather than to read
-well, and a line that would overflow is truncated rather than wrapped — a boot screen that
-reflows is a layout engine, and this is three `printf`-less strings.
+**twenty-one glyphs** and no more, with four pixels left over at the right edge. The wording
+above is chosen to fit rather than to read well, and a line that would overflow is truncated
+rather than wrapped — a boot screen that reflows is a layout engine, and this is three
+`printf`-less strings.
+
+**The column count is the display's, not the text's**: it is the width divided by the cell,
+and the text starts at x=16, so the twenty-first column would begin at x=256 and never
+appear. A line is fully visible up to **twenty** characters. The truncation bound is left at
+the display's own figure rather than tied to a margin `SCR-8` is free to move, and the three
+strings are at most fourteen characters, so nothing reaches either number — this is written
+down so that a fourth line does not have to rediscover it.
 
 ## SCR-2: The display init is `56` §8's, and the choice is recorded
 
