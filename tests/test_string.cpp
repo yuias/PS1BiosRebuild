@@ -223,6 +223,81 @@ void testBasics() {
   expectStr(buf, "abc", "strcat onto an empty destination");
 }
 
+// -- STR-9: strtok ------------------------------------------------------------
+
+// The buffer is private to the implementation, so a token is compared by content.
+bool tokenIs(const char* got, const char* want) {
+  return got != nullptr && std::strcmp(got, want) == 0;
+}
+
+void testStrtok() {
+  // docs/analysis/67 §3a, measured on a retail image. Every row of that table is here.
+
+  // A one-character delimiter set takes the run-skipping loop, and the unconditional
+  // NUL after it destroys the next token's first character (STR-9a).
+  expect(tokenIs(psxStrtok("a,b,c", ","), "a"), "strtok returns the first token");
+  expect(tokenIs(psxStrtok(nullptr, ","), ""),
+         "STR-9a: the second token is empty -- 'b' was overwritten");
+  expect(psxStrtok(nullptr, ",") == nullptr, "strtok then reports the end");
+  expect(psxStrtok(nullptr, ",") == nullptr, "and keeps reporting it");
+
+  // Two distinct delimiters never take that loop, so each separator is handled once
+  // and the tokens come out whole.
+  expect(tokenIs(psxStrtok("a,b,c", ",;"), "a"), "multi-char set: first token");
+  expect(tokenIs(psxStrtok(nullptr, ",;"), "b"), "multi-char set: second token whole");
+  expect(tokenIs(psxStrtok(nullptr, ",;"), "c"), "multi-char set: third token whole");
+
+  // ...and never collapses a run, so consecutive delimiters yield empty tokens where
+  // C's strtok skips them.
+  expect(tokenIs(psxStrtok("a,,b", ",;"), "a"), "multi-char set: token before the run");
+  expect(tokenIs(psxStrtok(nullptr, ",;"), ""),
+         "STR-9a: a run of delimiters is not collapsed");
+  expect(tokenIs(psxStrtok(nullptr, ",;"), "b"), "multi-char set: token after the run");
+
+  // No skip-leading-delimiters step.
+  expect(tokenIs(psxStrtok(",a", ","), ""),
+         "STR-9a: a leading delimiter yields an empty first token");
+
+  // A string with no delimiter comes back whole.
+  expect(tokenIs(psxStrtok("abc", ";"), "abc"), "a string with no delimiter is one token");
+
+  // An empty string is the one case that reports the end immediately.
+  expect(psxStrtok("", ",") == nullptr, "an empty string has no tokens");
+
+  // The caller's string is never modified: the tokenising happens in the copy.
+  char mutable_input[] = "a,b,c";
+  (void)psxStrtok(mutable_input, ",");
+  expect(std::strcmp(mutable_input, "a,b,c") == 0,
+         "STR-9: the caller's string is untouched");
+
+  // The returned pointer is not into the caller's string either.
+  expect(psxStrtok(mutable_input, ",") != mutable_input,
+         "STR-9: the token points into the copy, not the input");
+
+  // STR-9b: an input past the buffer's length runs into the saved position, which is what
+  // the adjacency is for. 258 characters and a terminator is enough to write into that
+  // pointer and not enough to leave the pair -- deliberately, because a longer one would
+  // have this test scribbling on the test binary's own globals to prove a point about the
+  // BIOS. What an over-long input corrupts beyond the pair is ours, not the reference's,
+  // and is not asserted anywhere.
+  char overlong[259];
+  psxMemset(overlong, 'x', sizeof(overlong));
+  overlong[sizeof(overlong) - 3] = ',';
+  overlong[sizeof(overlong) - 2] = 'z';
+  overlong[sizeof(overlong) - 1] = 0;
+  const char* long_token = psxStrtok(overlong, ",");
+  bool filled = long_token != nullptr;
+  for (int32_t i = 0; filled && i < 256; ++i) {
+    filled = long_token[i] == 'x';
+  }
+  expect(filled, "STR-9b: the copy filled the whole buffer, so it ran past the end");
+
+  // Where the token *ends* is deliberately not asserted. The delimiter landed on the
+  // saved position, and the store of that pointer at the end of the call then wrote over
+  // it -- so the token's tail is the bytes of a pointer, and how many of those are
+  // non-zero is a property of the machine rather than of this function.
+}
+
 }  // namespace
 
 int main() {
@@ -235,6 +310,7 @@ int main() {
   testStrpbrkDefect();
   testStrstrDefects();
   testBasics();
+  testStrtok();
 
   if (failures != 0) {
     std::printf("%d check(s) failed\n", failures);

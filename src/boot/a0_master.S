@@ -81,12 +81,7 @@ kA0Master:
     .word psxStrpbrk                    /* A0(20h) */
     .word psxStrspn                     /* A0(21h) */
     .word psxStrcspn                    /* A0(22h) */
-    /*
-     * A0(23h) strtok: left unimplemented on purpose. The reference copies its
-     * input into a fixed kernel buffer instead of tokenising in place, and that
-     * behaviour is not yet established -- see STR-9.
-     */
-    Unimplemented 0x01                  /* A0(23h) */
+    .word psxStrtok                     /* A0(23h) */
     .word psxStrstr                     /* A0(24h) */
 
     .word psxToupper                    /* A0(25h) */

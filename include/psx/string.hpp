@@ -68,6 +68,24 @@ int32_t psxStrspn(const char* s, const char* accept);
 // Does not check for null.
 int32_t psxStrcspn(const char* s, const char* reject);
 
+// Tokenises a private copy of s: the first call copies s into a fixed 256-byte kernel
+// buffer and returns a pointer into that copy, so the caller's string is never modified.
+// Later calls pass s == nullptr to continue.
+//
+// This is NOT C's strtok and is not a variant of one -- it reproduces the reference's,
+// defects included (STR-9, STR-9a):
+//
+//   * a one-character delimiter set destroys the first character of every token after
+//     the first, so ("a,b,c", ",") yields "a" then "" then nullptr;
+//   * a set of two or more characters never collapses a run of delimiters, so
+//     consecutive delimiters yield empty tokens;
+//   * there is no skip-leading-delimiters step, so (",a", ",") yields "" first;
+//   * after the last token the saved position is one past the terminator, so a further
+//     call tokenises whatever follows the copy rather than answering nullptr.
+//
+// The copy is unbounded, as the reference's is. delim is not checked for null.
+char* psxStrtok(const char* s, const char* delim);
+
 // Finds needle within haystack.
 //
 // The search does not backtrack, so it misses matches that begin inside a failed

@@ -277,8 +277,13 @@ uint8_t g_cardSector[kPsxCardSectorBytes];
 // SELF-9: the A-function library's scratch. File scope for the same reason g_device is,
 // and the heap needs somewhere to live that this step owns outright -- nothing else in
 // the image calls InitHeap, so there is no heap to disturb.
+//
+// The heap is sized to what step 21 actually asks of it -- a 16-byte malloc, a 16-byte
+// calloc and qsort's four-byte scratch, none of them live at the same time -- rather than
+// to a round number. TAIL-9's ceiling is close enough that a test buffer has to justify
+// every byte it holds; this one was 512 for no stated reason.
 uint8_t g_libScratch[64];
-uint8_t g_libHeap[512];
+uint8_t g_libHeap[128];
 int32_t g_libSort[5];
 
 // ALIAS-6: A0(6Fh)'s argument. A control block of this project's own, never in the file
@@ -1127,6 +1132,20 @@ void runSelfTest() {
         }
 
         // CVT-1. atoi, strtol with a base, abs, and the two case conversions.
+        // STR-9: the only string function with state of its own in kernel RAM, which is
+        // what makes it worth a slot here rather than leaving the group's sample at five.
+        // tests/ owns the tokenising; what only a CPU shows is a ROM-resident function
+        // reaching its own .bss at the relocated kernel's addresses.
+        //
+        // It leaves the saved position set, so on this build a program whose *first*
+        // strtok call passes null continues this token rather than answering null
+        // (STR-9c). Harmless, gated, and the same shape as InitHeap's and the card
+        // state's -- but it is a difference between the two configurations.
+        const int32_t token = callA0Two(0x23, asArg("a,b"), asArg(","));
+        if (token == 0 || *reinterpret_cast<const volatile char*>(token) != 'a') {
+          fail();
+        }
+
         if (callA0OneArg(0x10, asArg("123")) != 123) {
           fail();
         }

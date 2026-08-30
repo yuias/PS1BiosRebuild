@@ -15,12 +15,13 @@ is the front door for running. This is the working document.
 > Phantasia (SLPS-01770) boots to its own library init on a `-DPSX_SELF_TEST=OFF` build
 > (§5.1).
 >
-> **Every real function in every table is implemented bar three** — `strtok`, `strtod`
-> and `atof`, which §5 defers by choice. That sentence used to be unqualified and was
-> wrong: `docs/analysis/65` found twenty-one slots holding functions this project already
-> had and had never published, `docs/analysis/66` found `A0(B4h)` unread, and both landed
-> (`docs/spec/50`, `docs/spec/51`). What is left is `docs/analysis/51`'s reserved stubs,
-> the reference's null slots, `C0(09h)` and those three.
+> **Every real function in every table is implemented bar two** — `strtod` and `atof`,
+> which §5 defers by choice because they need software floating point. That sentence used
+> to be unqualified and was wrong: `docs/analysis/65` found twenty-one slots holding
+> functions this project already had and had never published, `docs/analysis/66` found
+> `A0(B4h)` unread, and both landed (`docs/spec/50`, `docs/spec/51`). `strtok` was the
+> third until `docs/analysis/67` read it. What is left is `docs/analysis/51`'s reserved
+> stubs, the reference's null slots, `C0(09h)` and those two.
 >
 > The tree is clean and all five verification layers pass: `cmake --build build`,
 > `ctest --test-dir build-tests` (33/33), `tools/runimage.py build/bios.bin` —
@@ -436,29 +437,39 @@ through the `0xA000xxxx` alias (`CDF-19a`). The reference never has to say so be
 buffer address in its CD file system is a kseg1 one to begin with. A cached read returns
 plausible zeroes rather than failing, which is what makes it expensive to find.
 
-### The kernel is four bytes from its heap
+### The kernel is a few hundred bytes from its heap
 
 `TAIL-9` puts the kernel heap at `0xE000`-`0xFFFF`, which is the reference's own layout
 and not a choice — `C0(08h)(0xA000E000, 0x2000)` is what the boot passes. Everything the
 relocator copies has to fit below it, and the link script asserts so
 (`__persist_end <= 0xE000`).
 
-**On the gated build, `__persist_end` is `0xDFFC`.** Four bytes. The self-test is what
+**On the gated build, `__persist_end` is `0xDF4C`** — 180 bytes. The self-test is what
 fills it: it is kernel-resident, it is the largest single translation unit in the kernel,
 and it only exists on the default `-DPSX_SELF_TEST=ON` build. `docs/spec/51`'s step is
 already a merged branch rather than its own `if` because a second `fail()` arm did not
 fit, and `SINF-5` records that.
 
+The figure has been four bytes and it has been zero: `STR-9`'s 260 bytes of buffer were
+refused by the link script outright. What the assert has never done is let one through
+silently, which is the point of it.
+
 Consequences for the next group:
 
-- **A new self-test step probably does not fit.** Measure before designing one:
-  relax the assertion to `0x10000`, build, and read `__persist_end` out of
-  `build/bios.elf.map`. Put the number back before committing.
-- **The shipping build has room.** `-DPSX_SELF_TEST=OFF` drops the whole unit, so this
-  is a constraint on verification, not on the image that ships.
-- **The way out, when it is needed, is to move the self-test to ROM.** It is not an
-  A-function library, so nothing about `SYS-11a` forbids it; what it would need is a
-  vector for every kernel function it calls directly, which is a group of its own.
+- **Measure before designing anything that lands in the kernel** — a self-test step or a
+  library global. Relax the assertion to `0x10000`, build, read `__persist_end` out of
+  `build/bios.elf.map`, and put the number back before committing. An overflow that gets
+  past the assert shows up at run time as POST `0x0F` right after `0x09`: `.persist` lands
+  inside the heap and the boot tail's table carve eats it.
+- **The shipping build has room** — about 10 KB. `-DPSX_SELF_TEST=OFF` drops the whole
+  unit, so this is a constraint on verification, not on the image that ships.
+- **The way out is `SELF-10`'s, and it is no longer hypothetical.** Step 20 is a
+  ROM-resident translation unit reached by `jalr` through a `volatile` pointer, which freed
+  160 bytes rather than spending any. Any step whose subject is ROM-resident can go the
+  same way; step 21, the A-function library, is the obvious next one and is the largest.
+- **A test buffer has to justify its size.** `g_libHeap` was 512 bytes against a step that
+  never has more than 36 allocated at once; sizing it to what the step asks paid for
+  `STR-9`. There is not much of that kind of slack left.
 
 ### Reference quirks that are reproduced on purpose
 
@@ -1025,12 +1036,44 @@ DMA interrupt enable on its way past, the CD-ROM's included. The boot tail still
 `0xAA` after the step, because `CDC-13`'s `psxCdStartDma` sets the enable again on every
 transfer. Nothing in the boot depends on one surviving a GPU list.
 
-### 5.2 `strtok` — the last small function group
+### 5.2 `strtok` — landed
 
-`A0(23h)`, deferred since the string library because the reference **copies its input into
-a fixed kernel buffer** instead of tokenising in place, and neither the buffer's size nor
-its overflow behaviour was established. That is a reading job, not a design one: find the
-buffer, find its bound, and the group is one function.
+`A0(23h)`, deferred since the string library because nobody had established what the
+reference's version does. `docs/analysis/67` establishes it, and the answer is worth
+recording plainly: **it is not a variant of C's `strtok`, it is a broken one.** With a
+one-character delimiter set it destroys the first character of every token after the
+first, so `strtok("a,b,c", ",")` yields `"a"` and then nothing usable; with a
+multi-character set it never collapses a run of delimiters; it has no
+skip-leading-delimiters step at all; and after the last token its saved position lands one
+*past* the terminator, so a further call tokenises whatever follows the copy. Both defects
+are reproduced (`STR-9a`) — `STR-8`'s argument, one function along, and nothing in the
+reference image calls `A0(23h)` for the correction to help.
+
+Three things came out of it worth carrying forward:
+
+- **The reading was cheap; the measuring was cheaper than trusting the reading.** The
+  disassembly's second loop is subtle enough to be misread, so the behaviour was measured
+  on a retail image instead: a small PS-EXE side-loaded with Redux's `-loadexe`, calling
+  `A0(23h)` through the `0xA0` vector and posting results to the boot status register. No
+  licensed disc is needed for that, which is what makes it a half-hour rather than a day.
+  `docs/analysis/67` §3 is the recipe.
+- **MIPS-I's load delay slot cost two runs.** `.set noreorder` means the assembler inserts
+  no `nop`, so the instruction after an `lb` sees the *old* register, and Redux's
+  interpreter models it faithfully. Every byte in the first two dumps came out one position
+  late and looked like an off-by-one in the BIOS. Anyone writing another probe should
+  read that paragraph first.
+- **The buffer is 256 bytes and the saved position sits directly above it** (`STR-9b`).
+  Ours reproduces the *layout*, not the addresses, so an over-long input corrupts the
+  saved position first exactly as the reference's does. What it corrupts beyond that is
+  this project's kernel and is deliberately not reproduced.
+- **It did not fit.** 260 bytes of kernel `.bss`, in both configurations, against a gated
+  build that had 164 spare — the link script refused it, which is `TAIL-9`'s assert
+  earning its place a second time. The room came from `g_libHeap`, the self-test's private
+  heap, which was 512 bytes for no stated reason against a step that never has more than
+  36 bytes allocated at once; it is 128 now. **The gated build is the binding constraint
+  on this project and will stay so**: `__persist_end` is `0xDF4C`, so 180 bytes are left,
+  and the next lever is `SELF-10`'s — move another self-test step into ROM. The shipping
+  build has about 10 KB spare and is not the problem.
 
 It closes "Deferred by choice" down to one entry, and the tables to `strtod`/`atof`
 alone.
@@ -1084,9 +1127,6 @@ disassembly and would close entries rather than open them:
 
 - `strtod` / `atof` (`A0(32h)`, `A0(0Bh)`) — needs software floating point, a group of its
   own.
-- `strtok` (`A0(23h)`) — the reference copies its input into a fixed kernel buffer instead
-  of tokenising in place; the buffer's size and overflow behaviour are unestablished, so a
-  standard implementation would be observably wrong.
 
 ### Open questions
 

@@ -4,21 +4,21 @@ A reimplementation of the PlayStation (PSX) BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 512 KiB image that an
 emulator accepts in place of a retail BIOS.
 
-Status: **123 of 192 A0, 68 of 94 B0 and 23 of 30 C0 slots hold a function**, which is
-every real function in all three tables bar three. `tools/checkimage.py` prints the
+Status: **124 of 192 A0, 68 of 94 B0 and 23 of 30 C0 slots hold a function**, which is
+every real function in all three tables bar two. `tools/checkimage.py` prints the
 count on every build, and what the other slots hold is decided by what the reference has
 there (`docs/spec/50-published-aliases.md`):
 
 | | A0 | B0 | C0 |
 | --- | --- | --- | --- |
-| a function | 123 | 68 | 23 |
+| a function | 124 | 68 | 23 |
 | the reference's own do-nothing, reproduced | 46 | — | 5 |
-| a stub returning `-1` | 23 | 26 | 2 |
+| a stub returning `-1` | 22 | 26 | 2 |
 
 The stubs are the reference's twenty-three reserved slots, which hang when called
 (`docs/analysis/51-published-stubs.md`), its twenty-four null ones, which jump to address
-zero, `C0(09h)`, whose contract is unestablished, and three functions deferred by choice
-(`strtok`, `strtod`/`atof`).
+zero, `C0(09h)`, whose contract is unestablished, and two functions deferred by choice
+(`strtod`/`atof`).
 
 That covers the boot path, syscall dispatch, exceptions, interrupts, events, threads,
 root counters, the C library, `printf`, the file system and device table, the dummy and

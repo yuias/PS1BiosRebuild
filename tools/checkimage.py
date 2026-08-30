@@ -114,8 +114,7 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x37: ("psxCalloc", "HEAP-1"),
     0x38: ("psxRealloc", "HEAP-1"),
     0x39: ("psxInitHeap", "HEAP-1"),
-    # docs/spec/04-string-functions.md, STR-1. 0x23 (strtok) is intentionally
-    # absent: it stays on the unimplemented stub, see STR-9.
+    # docs/spec/04-string-functions.md, STR-1.
     0x15: ("psxStrcat", "STR-1"),
     0x16: ("psxStrncat", "STR-1"),
     0x17: ("psxStrcmp", "STR-1"),
@@ -130,6 +129,7 @@ PINNED_A0_SLOTS: dict[int, tuple[str, str]] = {
     0x20: ("psxStrpbrk", "STR-1"),
     0x21: ("psxStrspn", "STR-1"),
     0x22: ("psxStrcspn", "STR-1"),
+    0x23: ("psxStrtok", "STR-1"),
     0x24: ("psxStrstr", "STR-1"),
     0x27: ("psxBcopy", "MEM-1"),
     0x28: ("psxBzero", "MEM-1"),
