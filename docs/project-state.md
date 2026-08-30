@@ -454,6 +454,30 @@ The figure has been four bytes and it has been zero: `STR-9`'s 260 bytes of buff
 refused by the link script outright. What the assert has never done is let one through
 silently, which is the point of it.
 
+**Where the region actually goes**, measured off `build/bios.elf.map` and
+`build-nost/bios.elf.map` (`0x500`-`0xE000` is 56,064 bytes):
+
+| | shipping | gated |
+| --- | --- | --- |
+| copied image (code + rodata + initialised data) | 28,640 | 36,432 |
+| `.bss` | 16,608 | 19,312 |
+| `.persist` | 140 | 140 |
+| **free below the heap** | **10,676** | **180** |
+
+**The whole of the difference is the self-test** — 10,496 bytes of it, about 7.6 KB of code
+and 2.6 KB of `.bss`, which makes `src/kernel/self_test.cpp` more than twice the size of
+the next translation unit in the kernel. Nothing else has grown out of proportion: after it
+the largest consumers are the CD file system's directory cache (5.3 KB, all data), the
+memory card driver (4.7 KB), the file table (4.3 KB) and the pad driver's patch surface
+(2.5 KB, and fixed in size — `PATCH-4`..`8` make every offset in it ABI).
+
+**The kernel proper is not oversized** — it is smaller than the reference's. The reference's
+cold boot zeroes `0xA0009000`-`0xA000C160` (`docs/analysis/02`, `0xBFC003A8`), which is the
+extent of the globals it expects to find zeroed, so it leaves roughly 7.8 KB below the heap.
+Our shipping build ends at `0xB64C`, below that mark. The squeeze is entirely a diagnostic
+the reference does not carry, which is why the answer is to move the diagnostic rather than
+to shrink the kernel.
+
 Consequences for the next group:
 
 - **Measure before designing anything that lands in the kernel** — a self-test step or a
