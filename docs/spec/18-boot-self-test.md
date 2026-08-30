@@ -220,7 +220,7 @@ because the vector call lays the arguments out itself.
 
 ## SELF-9: The A-function library, through the A0 vector
 
-Step 21 calls twenty A0 slots across the six library groups — memory, string, conversion,
+Step 21 calls twenty-one A0 slots across the six library groups — memory, string, conversion,
 heap, sorting and random — and checks each answer.
 
 **It is not about the logic.** Every one of them is host-tested already. It is about the
@@ -305,7 +305,7 @@ no shipping build contains the crossing.
 | SELF-6 | Runs last, immediately before the halt. |
 | SELF-7 | Step 8 calls through the B0 vector with `$t1`, not by name. |
 | SELF-8 | Step 13 does the same through the A0 vector. |
-| SELF-9 | Step 21 reaches twenty A0 slots across the six library groups. |
+| SELF-9 | Step 21 reaches twenty-one A0 slots across the six library groups. |
 | SELF-9a | Every vector helper's argument registers are `"+r"`. A stale `$a0` is what found it. |
 | SELF-10 | Step 20 is a ROM-resident translation unit, because the relocated kernel has no room. |
 | SELF-10a | The kernel reaches it by `jalr` through a `volatile` pointer, and only in a gated build. |

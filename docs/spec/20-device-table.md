@@ -12,7 +12,7 @@ file descriptor table, `errno` and `open`/`read`/`write` all build on it.
 | `B0(48h)` | `RemoveDevice` | `int32_t (const char* name)` |
 
 `B0(49h)` `PrintInstalledDevices` is **not** in this group: it formats the table, which
-needs `printf`. It stays on the unimplemented stub, as `strtok` does (`STR-9`).
+needs `printf`. It stays on the unimplemented stub.
 
 ## DEV-2: The table
 

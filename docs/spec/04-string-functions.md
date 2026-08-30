@@ -21,7 +21,7 @@ is host-tested like the memory primitives.
 | `A0(20h)` | `strpbrk` | `char* (const char* s, const char* accept)` |
 | `A0(21h)` | `strspn` | `int32_t (const char* s, const char* accept)` |
 | `A0(22h)` | `strcspn` | `int32_t (const char* s, const char* reject)` |
-| `A0(23h)` | `strtok` | *not implemented; see STR-9* |
+| `A0(23h)` | `strtok` | `char* (const char* s, const char* delim)` |
 | `A0(24h)` | `strstr` | `char* (const char* haystack, const char* needle)` |
 
 ## STR-2: `index`/`strchr` and `rindex`/`strrchr` are the same function
@@ -51,6 +51,7 @@ The character-search functions match on the low byte of `c`, so
 | `index`, `rindex`, `strchr`, `strrchr` | `s == nullptr` → `nullptr` |
 | `strcmp`, `strncmp` | both null → `0`; `a` null → `-1`; `b` null → `+1` |
 | `strspn`, `strcspn`, `strpbrk`, `strstr` | **no check** |
+| `strtok` | `s == nullptr` is the API's "continue"; `delim` gets **no check** |
 
 `strcmp`/`strncmp` return exactly `±1` for the one-sided null cases, not a
 character difference.
@@ -115,19 +116,96 @@ Do not "fix" either of these. Both are covered by tests that assert the defectiv
 result, so a well-meaning correction fails the build rather than silently changing
 compatibility.
 
-## STR-9: `strtok` is deliberately unimplemented
+## STR-9: `strtok` tokenises a private copy, and reproduces two defects
 
-`A0(23h)` stays pointed at `syscallUnimplemented`.
+`A0(23h)` was left on the stub until `docs/analysis/67` established what it does. It is
+**not** standard `strtok` and not a variant of one — it is a broken one, and both defects
+are reproduced rather than corrected, for `STR-8`'s reason one function along.
 
-The reference is not standard `strtok`: it `strcpy`s the input into a fixed buffer
-in kernel RAM and keeps its saved position in another global, so it does not
-modify the caller's string the way C's does. Its buffer size, overflow behaviour,
-and whether the returned pointer aims into the caller's string or the copy are all
-unestablished.
+```
+strtok(s, delim):
+    if s != NULL:
+        strcpy(buffer, s)                  # STR-9b: no bound
+        cur = buffer
+    else:
+        cur = saved
+    start = cur
 
-Writing a standard `strtok` here would produce something with observably different
-behaviour, which is worse than a slot that returns `-1`. It gets its own analysis
-pass.
+    while *cur != 0 and *cur is not in delim:   # find the end of the token
+        cur += 1
+    if *cur == 0 and cur == start:
+        saved = cur; return NULL
+
+    while *cur != 0 and *cur equals EVERY character of delim:   # STR-9a
+        *cur = 0
+        cur += 1
+    if *cur == 0 and cur == start:
+        saved = cur; return NULL
+
+    *cur = 0                               # STR-9a: unconditional
+    cur += 1
+    saved = cur
+    return start
+```
+
+The returned pointer aims **into the copy**, never into the caller's string, and the
+caller's string is never modified — which is the first thing about this function that
+software could depend on and the standard one does not offer.
+
+### STR-9a: The two defects, and what they do
+
+- **The run-skipping loop's membership test is inverted.** It continues only while the
+  character equals *every* character of `delim`, so it runs for a one-character delimiter
+  set and can never run for a set of two or more distinct characters.
+- **The `NUL` store before the return is unconditional.** When the loop above has already
+  consumed the delimiter, the character it overwrites is the first character of the *next*
+  token.
+
+Together they give the behaviour `docs/analysis/67` §3a measured on a retail image, which
+is the table `tests/` must pin:
+
+| Input | Delimiters | Successive returns |
+| --- | --- | --- |
+| `"a,b,c"` | `","` | `"a"`, `""`, `NULL`, `NULL` |
+| `"a,b,c"` | `",;"` | `"a"`, `"b"`, `"c"`, then past the end |
+| `",a"` | `","` | `""`, `NULL`, `NULL` |
+| `"abc"` | `","` | `"abc"`, then past the end |
+
+Three consequences worth naming, because a reader will otherwise assume they are ours:
+
+- A single-character delimiter set **loses one character per token after the first**.
+- A multi-character set tokenises each separator correctly but **never collapses a run**,
+  so consecutive delimiters yield empty tokens.
+- **There is no skip-leading-delimiters step**, so a string beginning with a delimiter
+  yields an empty first token.
+- After the last token, `saved` points **one past the terminator**, so a further call
+  tokenises whatever the buffer holds beyond the copy instead of answering `NULL`.
+
+### STR-9b: The buffer is 256 bytes and the saved position sits directly above it
+
+Two objects in kernel `.bss`: a **256-byte** buffer, and the saved-position pointer at
+**buffer + 0x100**, in that order and adjacent. The reference's are at `0xA0009030` and
+`0xA0009130`; the addresses are not an interface and are not reproduced, but the *layout*
+is, and deliberately.
+
+`strcpy` has no length, so an input of 256 characters or more runs off the end. Placing
+the pointer immediately above the buffer means the first thing such an input destroys is
+`strtok`'s own saved position, exactly as on the reference — and that much reproduces by
+construction rather than by arrangement. **What lies beyond the pointer is this project's
+kernel and not the reference's**, so an input longer than 260 characters corrupts something
+different here. That consequence is not reproduced and is not reproducible; a caller
+relying on it was already relying on a specific retail image's data layout.
+
+Nothing bounds the copy in ours either. A bound would be a correction, and `STR-8`'s
+argument applies: the defect is the contract.
+
+### STR-9c: A first call with `s == NULL`
+
+The reference reads a saved position nothing has written. Ours starts the pointer at the
+buffer, so a first call with `s == NULL` tokenises an empty buffer and answers `NULL`
+rather than following an arbitrary word. This is an addition, not a reproduction: the
+reference's behaviour there is whatever its kernel initialisation happened to leave, which
+is not a contract to be faithful to.
 
 ## STR-10: ROM residency and host-testability
 
@@ -146,5 +224,8 @@ they touch no hardware so `tests/` builds them natively.
 | STR-6 | `strncpy` pads and may not terminate; `strncat` always terminates. |
 | STR-7 | `strspn` counts members of the set, `strcspn` counts non-members. |
 | STR-8 | `strpbrk` and `strstr` reproduce the reference defects. |
-| STR-9 | `strtok` remains unimplemented. |
+| STR-9 | `strtok` tokenises a private copy; the returned pointer aims into it. |
+| STR-9a | Both reference defects are reproduced: the inverted run test and the unconditional `NUL`. |
+| STR-9b | A 256-byte buffer with the saved position directly above it; the copy is unbounded. |
+| STR-9c | A first call with `s == NULL` answers `NULL` rather than reading an unwritten pointer. |
 | STR-10 | ROM-resident, no hardware dependencies. |

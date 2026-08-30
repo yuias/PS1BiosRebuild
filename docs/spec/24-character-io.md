@@ -165,9 +165,10 @@ what is in `$v0` on return is not an observable *result*, it is an unset registe
 `B0(3Eh)` is an interactive line editor — it loops on `getchar` and branches on six
 control characters, echoing as it goes. Nothing in this group or in `printf` calls it.
 
-Deferred to its own pass, as `strtok` is (`STR-9`), and for the same reason: specifying it
+Deferred to its own pass, the way `strtok` was, and for the same reason: specifying it
 properly means settling six control-character cases and their interaction with `CHR-2`'s
-column, and guessing at any of them would be worse than the stub.
+column, and guessing at any of them would be worse than the stub. `STR-9` is now what that
+pass looks like when it happens — read the function, then reproduce what it does.
 
 ## CHR-9: Portable except the write
 

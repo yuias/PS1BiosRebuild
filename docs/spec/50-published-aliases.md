@@ -136,9 +136,9 @@ away from being two-way again.
 - **`docs/analysis/51`'s twenty-three reserved slots.** Unchanged (`HEAP-9`).
 - **The twenty-four null slots** — `A0(B5h)`-`A0(BFh)`, `B0(11h)`, `B0(24h)`-`B0(29h)`,
   `B0(2Ch)`-`B0(31h)`. Unchanged (`SYS-6`).
-- **`A0(0Bh)`, `A0(23h)`, `A0(32h)`** — `atof`, `strtok`, `strtod`. Deferred by choice:
-  `STR-9` for `strtok`, and [`05`](05-numeric-conversion.md)'s scope paragraph for the
-  other two. This group does not revisit either.
+- **`A0(0Bh)` and `A0(32h)`** — `atof` and `strtod`. Deferred by choice, for
+  [`05`](05-numeric-conversion.md)'s scope paragraph's reason; this group does not revisit
+  them. (`A0(23h)`, `strtok`, was on this list too until `STR-9` landed.)
 - **`C0(09h)`.** The reference points it at the kernel image's first instruction, which
   is the relocator's entry and not a function with a signature
   (`docs/analysis/65` §6). What a caller would be asking for is unestablished, so
