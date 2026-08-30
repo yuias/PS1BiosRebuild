@@ -28,10 +28,10 @@ indistinguishable from a machine that has died, and the person in front of it is
 being told apart. Recorded as an addition rather than a deviation: there is no reference
 behaviour here to be faithful or unfaithful to.
 
-### SCR-1a: Thirty-two columns, and why the text reads the way it does
+### SCR-1a: Twenty-one columns, and why the text reads the way it does
 
-`SCR-2`'s mode is 256 pixels wide and `SCR-6a`'s screen cell is 8, so a line is
-**thirty-two glyphs** and no more. The wording above is chosen to fit rather than to read
+`SCR-2`'s mode is 256 pixels wide and `SCR-6a`'s screen cell is 12, so a line is
+**twenty-one glyphs** and no more, with four pixels left over at the right edge. The wording above is chosen to fit rather than to read
 well, and a line that would overflow is truncated rather than wrapped — a boot screen that
 reflows is a layout engine, and this is three `printf`-less strings.
 
@@ -40,8 +40,8 @@ reflows is a layout engine, and this is three `printf`-less strings.
 `docs/analysis/64` §3 found that the reference's dead region holds **two** display inits
 that disagree, so "the reference's setup" is not a single thing to copy. Ours takes `56`
 §8's — 256x240, non-interlaced, 15-bit — for two reasons: the 640x240 alternative sets the
-interlace bit, which doubles the cost of being wrong about a field, and 256 wide divides
-evenly by the glyph cell — by `FONT-1`'s 16 and by `SCR-6a`'s 8 alike.
+interlace bit, which doubles the cost of being wrong about a field, and 256 wide fits
+`SCR-1a`'s line without a scroll.
 
 | Call | Value | What |
 | --- | --- | --- |
@@ -89,16 +89,16 @@ drawText(x, y, text):
         code    = wideCode(character)                # SCR-5
         address = B0(51h)(code)                      # through the vector
         if address < 0: skip the cell
-        expand the 30-byte 1bpp cell into 8x8 pixels     # SCR-6, SCR-6a
-        A0(46h)(x, y, 8, 8, pixels)                  # psxGpuWriteRect
-        x += 8
+        expand the ink box of the 30-byte cell into 12x13 pixels   # SCR-6, SCR-6a
+        A0(46h)(x, y, 12, 13, pixels)                # psxGpuWriteRect
+        x += 12
 ```
 
 - **`B0(51h)` is kernel-resident and the screen is ROM-resident**, so the lookup goes
   through the B0 vector like every other crossing (`SYS-11`, and `SELF-9a` for why the
   inline assembly is not hand-rolled again here).
 - **`A0(46h)`, not `A0(47h)`.** The DMA path's block count truncates (`GPU-6a`); the CPU
-  path moves all of it, and a cell is 128 bytes.
+  path moves all of it, and a cell is 312 bytes.
 - One cell per call. Batching whole lines into one rectangle would need a line-sized
   staging buffer, and `SCR-8`'s note on `.bss` is why there is not one.
 
@@ -127,14 +127,15 @@ skips the single character that says the image is not the commit beside it. Foun
 looking at the screen — the first build stamped `449729c+` and the screen said `449729C`.
 
 Uppercasing rather than mapping the lower-case block is a choice, not a limitation: mixed
-case is harder to read than capitals at either cell size, and `SCR-1`'s three lines have no
-reason to need it.
+case is harder to read than capitals at this size, and `SCR-1`'s three lines have no reason
+to need it.
 
-**A half-width font remains the better answer and is still not here.**
-`docs/analysis/60` §6's 1620 unread bytes after the kanji block look like one, and
-`tools/makefont.py` could generate ours from the same BDF. What it would buy is no longer
-the column count — `SCR-6a` has that — but stroke fidelity: glyphs drawn at 8 dots rather
-than reduced to them. Neither is needed to say what `SCR-1` says.
+**A half-width font is still not here, and its case is now narrower.**
+`docs/analysis/60` §6's 1620 unread bytes after the kanji block look like one, and reading
+them settles what the reference had. What one would buy this screen is columns — the M+
+package ships a 6x13 half-width set under the same licence — and `SCR-1a`'s twenty-one are
+enough for what `SCR-1` says. The strokes are no longer an argument for it: `SCR-6a` draws
+the glyphs at their own size.
 
 ## SCR-6: Bits become pixels, in RGB555
 
@@ -146,29 +147,23 @@ are packed two to a word, low half first, because that is the order `GP0(A0)` re
 The two colours are ours and are constants, not configuration. They are `0x7FFF` and a dark
 field; nothing reads them back and nothing else depends on them.
 
-### SCR-6a: Four source bits to one pixel, and the reduction is a union
+### SCR-6a: The screen draws the ink box, not the cell
 
-The **screen cell is 8 by 8**, half `FONT-1`'s in each direction. Each 2x2 block of source
-bits becomes one pixel, **ink if any of the four bits is set**. Row 14 has no partner row —
-fifteen is odd — so it pairs with nothing and still reaches the last output row.
+The **screen cell is `FONT-3a`'s ink box — 12 by 13** — read out of the 16x15 cell at
+column 2, row 1. The margin around it is blank in every glyph, so drawing it would only
+spend pixels: the text would sit in 16-wide columns with four dead ones between the letters.
 
-`FONT-1`'s cell is not negotiable: it is the format `B0(51h)` hands out, so the reduction
-happens on this side of the lookup and the font tables are untouched.
+**Nothing is scaled.** One bit is one pixel, as `SCR-6` says; the cell is smaller because
+the glyphs are, not because they were reduced. Three lines of 16-pixel capitals fill a
+256x240 field like a warning banner, and this is how the screen avoids that without
+touching a pixel of the font.
 
-**The union is the whole point, and the two obvious alternatives were tried first.** These
-are full-width Latin glyphs with one-dot strokes:
+`FONT-3a`'s box is published in `include/psx/font.hpp` for exactly this reader, and
+`tools/makefont.py` refuses a font that does not fit it — so a font swap cannot quietly
+move the box this crops to.
 
-- **Sampling every other row and column** deletes any stroke that falls on an odd column —
-  letters come out as disconnected fragments.
-- **A majority of the four bits** thins one-dot strokes to nothing, which is the same
-  failure with more arithmetic.
-
-Taking the union keeps every stroke. What it costs is weight: glyphs come out a shade bold,
-and a counter enclosed by one dot of background can close. Measured on the strings `SCR-1`
-actually draws, none do.
-
-**Why halve at all.** Three lines of 16-pixel capitals fill a 256x240 field like a warning
-banner; the same lines at 8 pixels read as text on a screen with room around it.
+**This is a property of the font, not of `B0(51h)`.** A caller that wants the whole cell
+gets it; the screen is the one that knows the margin is blank.
 
 ## SCR-7: The build stamp
 
@@ -194,7 +189,7 @@ knowing before anything is built on it. It is not a place to add fields to.
 The glyph staging buffer is **on the stack**, not in `.bss`. This file is ROM-resident but
 its `.bss` is not — it lands in the kernel's, below `0xE000` — and the link script asserts
 that boundary. A kilobyte of static pixel buffer breaks the build, which is how this was
-found; 128 bytes on the tail's own frame does not.
+found; 312 bytes on the tail's own frame does not.
 
 The parts that are pure — `SCR-5`'s map, `SCR-6`'s expansion, `SCR-1a`'s truncation — live
 in `src/boot/boot_screen_text.cpp` — **ROM-resident, and it has to be**, because
@@ -205,9 +200,9 @@ It is named in `tests/CMakeLists.txt` so the host builds it too, which is
 ## SCR-9: What verifies it
 
 - **`tests/`** covers `SCR-5`'s map for every branch including the unmapped one, `SCR-6`'s
-  expansion bit for bit against hand-written cells — the half-word packing order,
-  `SCR-6a`'s union of each 2x2 block, and the unpaired fifteenth row reaching the last
-  output row — and `SCR-1a`'s truncation at thirty-two.
+  expansion bit for bit against hand-written cells — the half-word packing order, the ink
+  box's last row reaching the last output row, and a cell with ink **only** in the margin
+  coming out empty — and `SCR-1a`'s truncation at twenty-one.
 - **`checkimage.py`** requires `psxBootScreen` to be ROM-resident and unpublished, as
   `SHELL-8` does for the shell, and requires the build-stamp string to be present and
   NUL-terminated in the image.
