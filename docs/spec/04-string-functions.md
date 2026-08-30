@@ -196,6 +196,13 @@ kernel and not the reference's**, so an input longer than 260 characters corrupt
 different here. That consequence is not reproduced and is not reproducible; a caller
 relying on it was already relying on a specific retail image's data layout.
 
+One consequence is worth naming because it looks like a second defect and is not: the
+saved position is stored **after** the tokenising, on top of bytes the copy has just
+written there. So an over-long token's tail is the bytes of a pointer, and how much of it
+reads as text depends on the machine. `docs/analysis/67` §3b measured exactly this on the
+reference — the pointer it read back was a *correct* saved position, because the function
+had rewritten what the copy destroyed.
+
 Nothing bounds the copy in ours either. A bound would be a correction, and `STR-8`'s
 argument applies: the defect is the contract.
 

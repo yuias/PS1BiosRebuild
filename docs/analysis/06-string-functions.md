@@ -194,6 +194,14 @@ with a wrong pointer instead of reporting failure.
 
 ## `strtok` — not fully characterised
 
+> **Outcome, 2026-08-30:** all three of the questions below are answered in
+> [`67`](67-strtok.md), which reads the function properly and then measures it on a retail
+> image rather than trusting the reading. The buffer is 256 bytes with the saved position
+> directly above it, the returned pointer aims into the copy, and the function is not a
+> variant of C's `strtok` but a broken one — it destroys the first character of every token
+> after the first when the delimiter set has one character. `STR-9` implements it, defects
+> and all. What follows is what was known before that pass and is left as written.
+
 `A0(23h)` is the largest function in the group and is **not** textbook `strtok`.
 At `0xBFC03794` it calls `strcpy` (`0xBFC033C8`) into a fixed buffer in kernel RAM,
 and its saved-position pointer lives at another kernel RAM global (accessed as
