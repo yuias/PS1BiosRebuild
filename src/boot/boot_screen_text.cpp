@@ -38,17 +38,6 @@ uint32_t rowBits(const uint8_t* cell, int32_t row) {
   return (static_cast<uint32_t>(cell[row * 2]) << 8) | static_cast<uint32_t>(cell[row * 2 + 1]);
 }
 
-// SCR-6a: one output row's 2x2 unions, as source bits -- each column's bit ORed with its
-// right-hand neighbour's, so a reader still takes column c from bit 15 - c.
-uint32_t foldedRow(const uint8_t* cell, int32_t row) {
-  const int32_t upper = row * 2;
-  const int32_t lower = upper + 1;
-  // Fifteen rows is odd, so the last pair is a single row rather than one off the end.
-  const uint32_t bits =
-      rowBits(cell, upper) | (lower < kPsxGlyphRows ? rowBits(cell, lower) : 0u);
-  return bits | (bits << 1);
-}
-
 }  // namespace
 
 extern "C" {
@@ -81,15 +70,16 @@ int32_t psxScreenWideCode(int32_t c) {
 void psxScreenExpandGlyph(const uint8_t* cell, uint32_t* out) {
   int32_t word = 0;
   for (int32_t row = 0; row < kPsxScreenCellHeight; ++row) {
-    const uint32_t bits = foldedRow(cell, row);
+    // SCR-6a: the ink box, not the cell -- the margin FONT-3a leaves is skipped rather
+    // than drawn, which is what makes the text read at the glyphs' own size.
+    const uint32_t bits = rowBits(cell, kPsxGlyphInkTop + row);
     for (int32_t x = 0; x < kPsxScreenCellWidth; x += 2) {
-      // The low half-word is the left pixel of the pair -- GP0(A0) takes them in that
-      // order (GPU-5). Source column 2x is bit 15 - 2x, and foldedRow has already pulled
-      // its right-hand neighbour into it.
-      const uint16_t left =
-          ((bits >> (15 - 2 * x)) & 1u) != 0 ? kPsxScreenInk : kPsxScreenPaper;
+      // Most significant bit leftmost (FONT-1), and the low half-word is the left pixel
+      // of the pair -- GP0(A0) takes them in that order (GPU-5).
+      const int32_t bit = 15 - kPsxGlyphInkLeft - x;
+      const uint16_t left = ((bits >> bit) & 1u) != 0 ? kPsxScreenInk : kPsxScreenPaper;
       const uint16_t right =
-          ((bits >> (15 - 2 * (x + 1))) & 1u) != 0 ? kPsxScreenInk : kPsxScreenPaper;
+          ((bits >> (bit - 1)) & 1u) != 0 ? kPsxScreenInk : kPsxScreenPaper;
       out[word] = (static_cast<uint32_t>(right) << 16) | static_cast<uint32_t>(left);
       ++word;
     }

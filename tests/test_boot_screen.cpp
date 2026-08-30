@@ -72,73 +72,64 @@ int32_t inkCount(const uint32_t* pixels) {
   return ink;
 }
 
-// Fifteen rows of two bytes, most significant bit leftmost (FONT-1). This one lights the
-// leftmost source pixel of row 0 and the rightmost of row 1 -- opposite corners of the
-// cell, which SCR-6a keeps at opposite ends of output row 0.
-const uint8_t kCell[30] = {
-    0x80, 0x00,
-    0x00, 0x01,
-};
+// Set one source pixel of a FONT-1 cell: fifteen rows of two bytes, MSB leftmost.
+void setBit(uint8_t* cell, int32_t column, int32_t row) {
+  cell[row * 2 + column / 8] |= static_cast<uint8_t>(0x80u >> (column % 8));
+}
 
 void testTheBitOrderAndThePacking() {
-  uint32_t pixels[kCellWords] = {};
-  psxScreenExpandGlyph(kCell, pixels);
-
-  // The low half-word is the LEFT pixel, which is the order GP0(A0) reads them -- swap it
-  // and every glyph draws one pixel over.
-  expectEq(pixelAt(pixels, 0, 0), kPsxScreenInk, "SCR-6: bit 7 of the first byte is pixel 0");
-  expectEq(pixelAt(pixels, 1, 0), kPsxScreenPaper, "SCR-6: and the next block is clear");
-
-  // Source column 15 is bit 0 of the second byte, and it belongs to the last block.
-  expectEq(pixelAt(pixels, kPsxScreenCellWidth - 1, 0), kPsxScreenInk,
-           "SCR-6a: source column 15 reaches the last output column");
-  expectEq(inkCount(pixels), 2, "SCR-6a: two bits in two blocks, two ink pixels out");
-}
-
-void testABlockIsTheUnionOfItsFourBits() {
-  // SCR-6a: any one of the four lights the pixel. Each cell here sets exactly one bit of
-  // the block at output (1, 1) -- source rows 2 and 3, columns 2 and 3.
-  const uint8_t kCorners[4][2] = {{0x20, 0}, {0x10, 0}, {0x20, 1}, {0x10, 1}};
-  for (const auto& corner : kCorners) {
-    uint8_t cell[30] = {};
-    cell[(2 + corner[1]) * 2] = corner[0];
-
-    uint32_t pixels[kCellWords] = {};
-    psxScreenExpandGlyph(cell, pixels);
-
-    expectEq(pixelAt(pixels, 1, 1), kPsxScreenInk, "SCR-6a: one corner lights the block");
-    expectEq(inkCount(pixels), 1, "SCR-6a: and lights nothing else");
-  }
-}
-
-void testAWholeBlockIsStillOnePixel() {
-  // The converse of the union, and the reason the count above is worth asserting: four
-  // bits are one pixel, so the cell really does come out half the size in each direction.
+  // The ink box's top-left, and the top-right of the row below it.
   uint8_t cell[30] = {};
-  cell[4] = 0x30;
-  cell[6] = 0x30;
+  setBit(cell, kPsxGlyphInkLeft, kPsxGlyphInkTop);
+  setBit(cell, kPsxGlyphInkLeft + kPsxScreenCellWidth - 1, kPsxGlyphInkTop + 1);
 
   uint32_t pixels[kCellWords] = {};
   psxScreenExpandGlyph(cell, pixels);
 
-  expectEq(pixelAt(pixels, 1, 1), kPsxScreenInk, "SCR-6a: a full block is ink");
-  expectEq(inkCount(pixels), 1, "SCR-6a: and it is one pixel, not four");
+  // The low half-word is the LEFT pixel, which is the order GP0(A0) reads them -- swap it
+  // and every glyph draws one pixel over.
+  expectEq(pixelAt(pixels, 0, 0), kPsxScreenInk, "SCR-6: the ink box's first column");
+  expectEq(pixelAt(pixels, 1, 0), kPsxScreenPaper, "SCR-6: and the pixel beside it");
+  expectEq(pixelAt(pixels, kPsxScreenCellWidth - 1, 1), kPsxScreenInk,
+           "SCR-6: the box's last column, on the next row");
+  expectEq(inkCount(pixels), 2, "SCR-6: two bits in, two ink pixels out");
 }
 
-void testTheFifteenthRowIsWritten() {
-  // FONT-3a squeezes a 16-row font into fifteen rows, so the last row is real data and
-  // not padding. SCR-6a makes it the odd one out: it has no partner row, and pairing it
-  // with a sixteenth would read off the end of the cell.
+void testTheMarginIsNotDrawn() {
+  // SCR-6a: FONT-3a leaves a blank margin around the glyph, and the screen skips it. A
+  // cell with ink ONLY in the margin must come out empty -- an expansion that read the
+  // whole cell would draw all of this.
   uint8_t cell[30] = {};
-  cell[28] = 0xFF;
-  cell[29] = 0xFF;
+  for (int32_t column = 0; column < kPsxGlyphColumns; ++column) {
+    setBit(cell, column, 0);
+    setBit(cell, column, kPsxGlyphRows - 1);
+  }
+  for (int32_t row = 0; row < kPsxGlyphRows; ++row) {
+    setBit(cell, kPsxGlyphInkLeft - 1, row);
+    setBit(cell, kPsxGlyphInkLeft + kPsxScreenCellWidth, row);
+  }
+
+  uint32_t pixels[kCellWords] = {};
+  psxScreenExpandGlyph(cell, pixels);
+
+  expectEq(inkCount(pixels), 0, "SCR-6a: nothing outside the ink box reaches the screen");
+}
+
+void testTheLastInkRowIsWritten() {
+  // The bottom row of the ink box is real data, and the row below it is FONT-3a's margin.
+  // An expansion that stopped one row early would leave the cell's last words holding
+  // whatever the stack had.
+  uint8_t cell[30] = {};
+  for (int32_t column = 0; column < kPsxScreenCellWidth; ++column) {
+    setBit(cell, kPsxGlyphInkLeft + column, kPsxGlyphInkTop + kPsxScreenCellHeight - 1);
+  }
 
   uint32_t pixels[kCellWords] = {};
   psxScreenExpandGlyph(cell, pixels);
 
   for (int32_t x = 0; x < kPsxScreenCellWidth; ++x) {
     expectEq(pixelAt(pixels, x, kPsxScreenCellHeight - 1), kPsxScreenInk,
-             "SCR-6a: the unpaired fifteenth row fills the last output row");
+             "SCR-6a: the ink box's last row reaches the last output row");
   }
   expectEq(inkCount(pixels), kPsxScreenCellWidth, "SCR-6a: and reaches no other row");
 }
@@ -149,11 +140,9 @@ void testTheLineTruncatesRatherThanWraps() {
   expectEq(psxScreenLineLength(""), 0, "SCR-1a: an empty line");
   expectEq(psxScreenLineLength("VER 0.1"), 7, "SCR-1a: a short line is its own length");
   expectEq(psxScreenLineLength("PS1BIOSREBUILD"), 14, "SCR-1a: and this one fits");
-  expectEq(psxScreenLineLength("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), 26,
-           "SCR-1a: a line the old cell would have truncated now fits");
-  expectEq(psxScreenLineLength("ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"), kPsxScreenColumns,
-           "SCR-1a: exactly thirty-two is not truncated");
-  expectEq(psxScreenLineLength("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), kPsxScreenColumns,
+  expectEq(psxScreenLineLength("ABCDEFGHIJKLMNOPQRSTU"), kPsxScreenColumns,
+           "SCR-1a: exactly twenty-one is not truncated");
+  expectEq(psxScreenLineLength("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), kPsxScreenColumns,
            "SCR-1a: and anything longer stops at the column count");
 }
 
@@ -164,9 +153,8 @@ int main() {
   testLowerCaseIsUppercased();
   testUnmappedCharactersHaveNoGlyph();
   testTheBitOrderAndThePacking();
-  testABlockIsTheUnionOfItsFourBits();
-  testAWholeBlockIsStillOnePixel();
-  testTheFifteenthRowIsWritten();
+  testTheMarginIsNotDrawn();
+  testTheLastInkRowIsWritten();
   testTheLineTruncatesRatherThanWraps();
 
   if (failures != 0) {

@@ -40,10 +40,10 @@ add_custom_command(
     OUTPUT "${PSX_FONT_BIN}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/makefont.py"
             --quiet
-            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/milkjf_k16.bdf"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/mplus_j12r.bdf"
             "${PSX_FONT_BIN}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/makefont.py"
-            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/milkjf_k16.bdf"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/mplus_j12r.bdf"
     COMMENT "Generating the Shift-JIS glyph blocks")
 add_custom_target(psx_font DEPENDS "${PSX_FONT_BIN}")
 

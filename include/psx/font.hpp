@@ -22,7 +22,18 @@ extern "C" {
 
 // FONT-1: fifteen rows of two bytes, most significant bit leftmost.
 inline constexpr int32_t kPsxGlyphRows = 15;
+inline constexpr int32_t kPsxGlyphColumns = 16;
 inline constexpr int32_t kPsxGlyphBytes = 30;
+
+// FONT-3a: where the ink is within that cell. The source glyphs are 12x13 and are placed
+// centred, so the margin is blank in every cell -- a property of the font this project
+// generates, NOT of B0(51h)'s contract, which is the whole 16x15 cell either way. The
+// boot screen draws this box rather than the cell (SCR-6a); tools/makefont.py holds the
+// same four numbers and refuses a font that does not fit them.
+inline constexpr int32_t kPsxGlyphInkWidth = 12;
+inline constexpr int32_t kPsxGlyphInkHeight = 13;
+inline constexpr int32_t kPsxGlyphInkLeft = (kPsxGlyphColumns - kPsxGlyphInkWidth) / 2;
+inline constexpr int32_t kPsxGlyphInkTop = (kPsxGlyphRows - kPsxGlyphInkHeight) / 2;
 
 // FONT-2: the codes each block covers, inclusive.
 inline constexpr int32_t kPsxSjisNonKanjiFirst = 0x8140;

@@ -951,17 +951,16 @@ written, and the trace was unchanged — which is also the recipe for the DMA ha
 **`FONT-6` is closed too**, for free — the glyph lookup goes through the `B0` vector on
 every boot, which is the wiring §5.3 called nearly free.
 
-The cell is **half `FONT-1`'s in each direction** (`SCR-6a`): three lines of 16-pixel
-capitals fill a 256x240 field like a warning banner. Each 2x2 block of source bits becomes
-one pixel, ink if any of the four is set — a union, because these are one-dot strokes and
-both decimating and majority-voting the block break letters apart. The font tables are
-untouched; `B0(51h)` hands out `FONT-1`'s cell and the reduction is on this side of it.
+**The screen draws `FONT-3a`'s ink box, not the whole cell** (`SCR-6a`): the glyphs are
+12x13 inside a 16x15 cell, the margin is blank in every one of them, and drawing it would
+put four dead pixels between every pair of letters. Nothing is scaled — a line is
+twenty-one glyphs because the glyphs are that size. Three lines of 16-pixel capitals filled
+the field like a warning banner, which is what this replaced.
 
 Two things it does not do, both recorded in `49`: there is **no half-width font**, so text
-is full-width capitals reduced rather than drawn at 8 dots (`docs/analysis/60` §6's unread
-1620 bytes are the obvious source for one, and `tools/makefont.py` could generate ours);
-and the screen is drawn once and never updated, so it says nothing about *what* it is
-waiting for.
+is full-width capitals (`docs/analysis/60` §6's unread 1620 bytes are the obvious source for
+one, and the M+ package ships a 6x13 set under the same licence); and the screen is drawn
+once and never updated, so it says nothing about *what* it is waiting for.
 
 ### 5.1d The published aliases and `A0(B4h)` — landed
 

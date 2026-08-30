@@ -9,8 +9,10 @@ equivalent table from a freely-licensed font instead; see licenses/README.md.
 
 Two things make it more than a format conversion:
 
-  * The cell is 16 wide by *15* tall (FONT-1), and every 16-dot Japanese bitmap
-    font is 16 tall. squeeze() does the reduction, and states what it costs.
+  * The source glyph is 12x13 and FONT-1's cell is 16x15, so place() centres it
+    and leaves the margin blank. Nothing is scaled and no row is merged: a
+    smaller glyph that fits is placed, where a 16-row font would have had to
+    lose a row to the cell.
   * The index order is the reference's, not the font's (FONT-2). It is a
     piecewise-linear map with two anchors per Shift-JIS row, and expanding the
     buckets the obvious way is wrong for 31 of every 94 kanji --
@@ -25,7 +27,17 @@ import sys
 
 # FONT-1: the cell. Fifteen rows of two bytes, most significant bit leftmost.
 GLYPH_ROWS = 15
+GLYPH_COLUMNS = 16
 GLYPH_BYTES = 30
+
+# FONT-3a: the source glyph and where it sits in the cell. The margin is split evenly,
+# which is what makes a run of cells read as evenly spaced text. These four numbers are
+# also in include/psx/font.hpp, because the boot screen draws the ink box rather than the
+# whole cell (SCR-6a) -- the check in buildBlock() is what keeps the two in step.
+INK_WIDTH = 12
+INK_HEIGHT = 13
+INK_LEFT = (GLYPH_COLUMNS - INK_WIDTH) // 2
+INK_TOP = (GLYPH_ROWS - INK_HEIGHT) // 2
 
 # FONT-2: the two blocks and the codes each covers, from B0(51h)'s range checks.
 NON_KANJI_FIRST, NON_KANJI_LAST = 0x8140, 0x84BE
@@ -80,7 +92,12 @@ def sjisToJis(code: int) -> int:
 
 
 def readBdf(path: pathlib.Path) -> dict[int, list[int]]:
-    """Return {JIS code: [row bitmaps]}. Only 16-wide glyphs are kept."""
+    """Return {JIS code: [row bitmaps]}, each row left-aligned in sixteen bits.
+
+    A BDF row is padded to whole bytes, so a 12-wide glyph arrives as four hex digits
+    with the leftmost pixel already in bit 15 -- the same convention FONT-1 wants. A
+    narrower font would arrive in two digits and is shifted up to match.
+    """
     glyphs: dict[int, list[int]] = {}
     encoding: int | None = None
     rows: list[int] = []
@@ -97,38 +114,29 @@ def readBdf(path: pathlib.Path) -> dict[int, list[int]]:
                 glyphs[encoding] = rows
             encoding = None
         elif inBitmap:
-            rows.append(int(line, 16))
+            rows.append(int(line, 16) << (16 - 4 * len(line)))
     return glyphs
 
 
-def squeeze(rows: list[int]) -> tuple[list[int], int]:
-    """FONT-3: sixteen rows into fifteen, and what it cost in pixels.
+def place(rows: list[int]) -> list[int]:
+    """FONT-3a: the source glyph, centred in FONT-1's cell.
 
-    Three cases, in order:
-
-      1. a blank row exists -- drop it, and nothing is lost;
-      2. two adjacent rows are identical -- merge them, and nothing is lost;
-      3. otherwise merge the adjacent pair whose union adds the fewest pixels.
-
-    Measured over the 3581 glyphs this project needs: 82.5% cost nothing, 94.3%
-    cost two pixels or fewer, and the worst is six.
+    Lossless by construction -- the glyph is smaller than the cell in both directions,
+    so this only shifts and pads. Anything that does not fit is a font this generator
+    was not written for, and fails the check in buildBlock() rather than being cropped
+    here.
     """
-    if len(rows) <= GLYPH_ROWS:
-        return rows + [0] * (GLYPH_ROWS - len(rows)), 0
+    placed = [0] * GLYPH_ROWS
     for i, row in enumerate(rows):
-        if row == 0:
-            return rows[:i] + rows[i + 1:], 0
-    best = min(range(len(rows) - 1),
-               key=lambda i: bin(rows[i] ^ rows[i + 1]).count("1"))
-    cost = bin(rows[best] ^ rows[best + 1]).count("1")
-    return rows[:best] + [rows[best] | rows[best + 1]] + rows[best + 2:], cost
+        placed[INK_TOP + i] = (row >> INK_LEFT) & 0xFFFF
+    return placed
 
 
 def buildBlock(glyphs: dict[int, list[int]], codes: list[tuple[int, int]],
                count: int) -> tuple[bytearray, dict[str, int]]:
     """One block: `count` cells of GLYPH_BYTES, in the reference's index order."""
     out = bytearray(count * GLYPH_BYTES)
-    stats = {"present": 0, "missing": 0, "lossless": 0, "worst": 0}
+    stats = {"present": 0, "missing": 0}
     for code, index in codes:
         rows = glyphs.get(sjisToJis(code))
         if rows is None:
@@ -136,13 +144,19 @@ def buildBlock(glyphs: dict[int, list[int]], codes: list[tuple[int, int]],
             # caller can draw rather than an address it cannot use.
             stats["missing"] += 1
             continue
-        squeezed, cost = squeeze(rows)
+        # FONT-3a: the ink box is a published number -- the boot screen crops to it --
+        # so a font that does not match it is refused rather than quietly cropped.
+        # A row arrives left-aligned in GLYPH_COLUMNS bits, so anything below the ink
+        # box's width is ink this generator would have to put in the margin.
+        spill = (1 << (GLYPH_COLUMNS - INK_WIDTH)) - 1
+        if len(rows) > INK_HEIGHT or any(row & spill for row in rows):
+            raise ValueError(
+                f"glyph {code:#06x} does not fit the {INK_WIDTH}x{INK_HEIGHT} ink box")
         stats["present"] += 1
-        stats["lossless"] += cost == 0
-        stats["worst"] = max(stats["worst"], cost)
+        placed = place(rows)
         for r in range(GLYPH_ROWS):
-            out[index * GLYPH_BYTES + r * 2] = (squeezed[r] >> 8) & 0xFF
-            out[index * GLYPH_BYTES + r * 2 + 1] = squeezed[r] & 0xFF
+            out[index * GLYPH_BYTES + r * 2] = (placed[r] >> 8) & 0xFF
+            out[index * GLYPH_BYTES + r * 2 + 1] = placed[r] & 0xFF
     return out, stats
 
 
@@ -180,8 +194,7 @@ def main() -> int:
         if not args.quiet:
             print(f"makefont: {name}: {len(mapped)} cells, "
                   f"{stats['present']} from the font, {stats['missing']} blank, "
-                  f"{stats['lossless']} squeezed losslessly, "
-                  f"worst {stats['worst']} px")
+                  f"placed {INK_WIDTH}x{INK_HEIGHT} at ({INK_LEFT}, {INK_TOP})")
 
     args.out.write_bytes(blocks[0] + blocks[1])
     if not args.quiet:

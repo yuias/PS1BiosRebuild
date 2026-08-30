@@ -7,8 +7,8 @@
  * reference puts its glyphs in ROM for the same reason.
  *
  * The data is NOT the reference's. tools/makefont.py builds it at build time from
- * third_party/fonts/milkjf_k16.bdf -- see licenses/README.md for why, and for the two
- * licences that apply.
+ * third_party/fonts/mplus_j12r.bdf -- see licenses/README.md for why, and for the licence
+ * that applies.
  *
  * The file is found on the assembler's include path, which CMake points at the build
  * directory -- the generator writes it there.

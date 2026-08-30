@@ -12,35 +12,39 @@ instead.
 
 | | |
 | --- | --- |
-| Vendored at | `third_party/fonts/milkjf_k16.bdf` |
-| Upstream | [yaft](https://github.com/uobikiemukot/yaft), `fonts/milkjf/milkjf_k16.bdf` |
-| Coverage | JIS X 0208:1990, 16×16, 6971 glyphs |
+| Vendored at | `third_party/fonts/mplus_j12r.bdf` |
+| Upstream | M+ BITMAP FONTS 2.2.4, `fonts_j/mplus_j12r.bdf` |
+| Coverage | JIS X 0208:1990, 12×13, 6963 glyphs |
 | Used by | `tools/makefont.py`, at build time |
 
-**Its provenance is a chain of two**, and both licences are reproduced here verbatim:
+**The provenance is a single link.** M+ BITMAP FONTS are COZ's own work — the README
+reproduced at `licenses/mplus/README_E` describes the foundry as one the author started
+and drew, including the kanji, rather than an assembly of other people's sets. Nothing
+else's licence reaches this font.
 
-1. **milkjf** — `licenses/milkjf/README.1ST`. The original was made by 日本農園 for the
-   X68000/X68030. 山内千里 converted it to BDF **with permission** and states the result
-   is public domain; the BDF itself carries `COPYRIGHT "Public Domain"`.
-2. **Shinonome (東雲フォント)** — `licenses/shinonome/LICENSE`. milkjf's README says the
-   parts the original did not have — **the kanji**, Greek and Cyrillic — were filled in
-   from Shinonome. This project needs almost nothing but kanji, so Shinonome's licence is
-   the load-bearing one of the two.
+Its terms, reproduced verbatim at `licenses/mplus/LICENSE_E` and `licenses/mplus/LICENSE_J`
+— the Japanese one is EUC-JP, as shipped, and is the same text:
 
-   Its terms: everything in the archive is offered as public domain; because Japanese law
-   does not permit abandoning copyright, the authors instead declare that they will not
-   exercise it. Modification, format conversion, embedding and redistribution are all
-   permitted, and all of it is entirely without warranty.
+> These fonts are free softwares. Unlimited permission is granted to use, copy, and
+> distribute it, with or without modification, either commercially and noncommercially.
+> THESE FONTS ARE PROVIDED "AS IS" WITHOUT WARRANTY.
 
-Both permit exactly what is done here — converting the format, modifying the glyphs
-(`tools/makefont.py` has to squeeze 16 rows into 15), embedding the result in a binary, and
-redistributing it.
+That covers exactly what is done here — converting the format, placing each 12×13 glyph in
+`FONT-1`'s 16×15 cell, embedding the result in a binary, and redistributing it.
+
+### What was here before
+
+The font was `milkjf_k16.bdf` until 2026-08-30, a 16×16 set whose kanji came from
+**Shinonome**, so the chain was two links and the load-bearing one was a declaration not to
+exercise copyright rather than a grant. M+ replaces it with a single unlimited grant, and
+the 12×13 glyph also removes the row merge the 16-row font needed to fit the cell
+(`FONT-3a`). The milkjf and Shinonome licence files are removed with the font they covered.
 
 ## Why it is vendored rather than fetched
 
 The build has to be reproducible from a checkout, and a generated font table that differs
 between two builds would make `tools/checkimage.py`'s image checks meaningless. One BDF is
-1.1 MB; a submodule of the whole of `yaft` for one file is worse.
+1.1 MB; a submodule of a whole font package for one file is worse.
 
 `.gitignore` used to exclude `licenses/`; that line was removed when this directory was
 created.
