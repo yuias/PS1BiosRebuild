@@ -462,7 +462,7 @@ PS1E=~/PS1e/target/release/ps1e python3 tools/runshell.py build-nost/bios.bin
 ```
 
 ```
-  no disc: waiting in ROM at 0xbfc067f8, still running
+  no disc: waiting in the BIOS at 0xbfc067f8, still running
   disc in:  booted, and its program is running at 0x80010014
 runshell: the image waits for a disc and boots the one it is given
 ```
@@ -499,9 +499,23 @@ Verified the same way §6's was — by running it against the commit before the 
 | `tools/runshell.py` | **fails**: the disc goes in and nothing happens |
 
 Note which half of `runshell.py` catches it. Its first phase — no disc, is the machine
-alive and still in ROM — **passes on the broken image**, because a hang in the file
-system's unbounded wait is executing instructions just as busily as a wait is. Only
+alive and still inside the BIOS — **passes on the broken image**, because a hang in the
+file system's unbounded wait is executing instructions just as busily as a wait is. Only
 inserting the disc tells them apart.
+
+### The first phase asks for the BIOS, not for ROM
+
+It asked for ROM until a change to the boot screen — which moved ROM code by twenty bytes
+and touched nothing else — failed it. Nothing was wrong with the image: **the shell's wait
+calls `TestEvent` through the `B0` vector on every iteration**, so a sample can land in the
+relocated kernel at a low RAM address, and which of the two it catches depends on nothing
+but where the cycle count falls. A lockstep emulator makes a run repeatable; it does not
+make the *phase* of a sample meaningful.
+
+`inBios()` therefore masks the pc to its physical address and accepts the kernel's low RAM
+as well as ROM — which is what the phase was always asking, since a loaded program runs
+from `0x80010000` up. The check that a program has not started is unweakened; the check
+that a *particular* BIOS routine is running was never there to lose.
 
 ## 7. What to do next
 

@@ -208,7 +208,8 @@ image — previously POST 7 was never visible for more than a few instructions �
   builds must reach what they reached before, on the same trace.
 - **`tools/runshell.py`** gates the new path against PS1e, and only PS1e can host it: an
   empty drive is unreachable under Redux. Two phases — boot with no disc and require the
-  image to be executing in ROM without having tried to load anything, then `disc close`
+  image to be executing inside the BIOS without having tried to load anything, then
+  `disc close`
   and require the boot to carry on to the disc's own program. **The second phase is the
   one that discriminates**: an image without the shell passes the first, because a hang in
   the file system's unbounded wait looks exactly like a wait from outside. Verified by

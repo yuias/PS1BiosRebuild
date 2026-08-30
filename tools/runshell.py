@@ -11,8 +11,8 @@ gate is about gets created. See docs/analysis/63-shell-disc-probe.md §2.
 
 What it checks, in two phases:
 
-    1. With no disc, the image must still be executing, still in ROM, and must NOT have
-       tried to load a program. This catches a boot that went on without a disc; it does
+    1. With no disc, the image must still be executing, still inside the BIOS -- ROM or
+       the kernel it relocated into RAM -- and must NOT have tried to load a program. This catches a boot that went on without a disc; it does
        NOT prove the machine is waiting rather than hung, because a hang in a polling
        loop is executing too.
     2. With a disc, the boot must carry on and load the disc's program. **This is the
@@ -122,6 +122,23 @@ def waitForEmulator(client: pathlib.Path, port: int, deadline: float) -> None:
     sys.exit("runshell: the emulator's control port never opened")
 
 
+def inBios(pc: int) -> bool:
+    """Is the pc still the BIOS's own -- ROM, or the kernel it relocated into RAM?
+
+    Not ROM alone. The shell's wait calls TestEvent through the B0 vector on every
+    iteration, so a sample legitimately lands in the relocated kernel at a low RAM
+    address; which of the two it catches depends on nothing more than how the cycle count
+    falls. Requiring ROM made this gate fail on a change that only moved ROM code by
+    twenty bytes.
+
+    What phase 1 is actually asking is whether a *program* is running, and a program runs
+    from 0x80010000 up. Masking to the physical address covers kseg0, kseg1 and kuseg at
+    once.
+    """
+    phys = pc & 0x1FFFFFFF
+    return phys < 0x10000 or 0x1FC00000 <= phys < 0x1FC80000
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -162,13 +179,12 @@ def main() -> int:
 
                 if cycles_again <= cycles:
                     return fail("the machine is not running at all")
-                inRom = (lambda v: 0xBFC00000 <= v < 0xBFC80000)
-                if not (inRom(pc) and inRom(pc_again)):
-                    return fail(f"with no disc the pc left ROM ({pc:#010x}, "
+                if not (inBios(pc) and inBios(pc_again)):
+                    return fail(f"with no disc the pc left the BIOS ({pc:#010x}, "
                                 f"{pc_again:#010x}) -- the boot went on without one")
                 if "boot file" in tty:
                     return fail("the boot tried to load a program from an empty drive")
-                print(f"  no disc: waiting in ROM at {pc_again:#010x}, still running")
+                print(f"  no disc: waiting in the BIOS at {pc_again:#010x}, still running")
 
                 # -- Phase 2: put one in ------------------------------------------
                 control("disc", "close", hostPath(emulator, disc.resolve()))
