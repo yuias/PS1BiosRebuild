@@ -37,6 +37,9 @@ void syscallUnimplemented();
 void syscallNoOp();
 }
 
+// SELF-10: the GPU step, which is ROM-resident and so has no header either.
+extern "C" int32_t psxSelfTestGpu(uint32_t* scratch);
+
 namespace psx {
 namespace {
 
@@ -362,6 +365,14 @@ int32_t fileUnused(PsxFileControlBlock*) { return -1; }
 
 // The second device, on the direct path. At file scope for the same reason g_device is.
 PsxDevice g_directDevice;
+
+// SELF-10: how the call reaches it. SYS-11b's two routes into ROM are a syscall vector
+// and a kernel copy, and this step has neither -- publishing a diagnostic in a table
+// software reads would be worse than the problem, and a copy is what there is no room
+// for. So the crossing is a register call, which is the instruction the vectors' own
+// trampolines use and the one thing SYS-11 does not forbid. `volatile` is what stops the
+// compiler folding it back into the `jal` SYS-11c would then reject.
+int32_t (*const volatile g_gpuStep)(uint32_t*) = &psxSelfTestGpu;
 
 [[noreturn]] void fail() {
   postCode(PSX_POST_SELFTEST_FAILED);
@@ -1061,34 +1072,16 @@ void runSelfTest() {
       }
       postCode(PSX_POST_SELFTEST_PAD);
 
-      // 20. GPU-10. Three of the nine, and deliberately only three: A0(48h) writes GP1
-      // without waiting for anything (GPU-8), A0(4Dh) reads GPUSTAT back, and A0(4Eh)
-      // takes its first path -- which is the whole of the group that can fail rather
-      // than hang.
+      // 20. GPU-10. Six of the nine: A0(48h), A0(49h) and A0(4Dh)'s register accesses,
+      // both of A0(4Eh)'s shapes, and both transfer paths. A0(46h) and A0(4Ah) run on
+      // every boot from the boot screen (SCR-4), which leaves A0(4Ch)'s abort.
       //
-      // GPU-3 is why neither transfer path is here. Both end in a wait with no bound, so
-      // a wrong guess about what the emulator's GPUSTAT does would be a hang and not a
-      // failing step. That belongs to a step of its own, with a real GPU to guess about.
-      {
-        // GP1(00): reset. It is the one command that needs no functioning GPU state.
-        callA0OneArg(0x48, 0x00000000);
-        const uint32_t stat = static_cast<uint32_t>(callA0NoArgs(0x4D));
-        // After a reset the part is ready for a command and no DMA direction is selected,
-        // which is exactly the case A0(4Eh)'s first path is written for.
-        if ((stat & kPsxGpuStatReadyCommand) == 0) {
-          fail();
-        }
-        if ((stat & kPsxGpuStatDmaDirection) != 0) {
-          fail();
-        }
-        if (callA0NoArgs(0x4E) != 0) {
-          fail();
-        }
-        // GPU-8a: A0(49h) leaks the sync's result, so a 0 here is both "the command went
-        // out" and "the sync agreed" -- and GP0(E3) sets a drawing area, which is inert.
-        if (callA0OneArg(0x49, 0xE3000000) != 0) {
-          fail();
-        }
+      // The step itself is in src/boot/gpu_self_test.cpp (SELF-10), which is why this is
+      // one call: it is ROM-resident, so it has room the relocated kernel does not. The
+      // buffer it borrows is step 17's sector, finished with since, because the DMA needs
+      // a source in RAM and this file has no spare .bss to be one.
+      if (g_gpuStep(reinterpret_cast<uint32_t*>(const_cast<uint8_t*>(g_cdSector))) != 0) {
+        fail();
       }
       postCode(PSX_POST_SELFTEST_GPU);
 

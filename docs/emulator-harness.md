@@ -402,6 +402,36 @@ find out:
 So the CD-ROM is the first device in this project whose register sequence can be checked
 against something other than `tests/`' own fake, and the memory card may be the second.
 
+### 5c. DMA channel 2 runs, and `MADR` is what says so
+
+The GPU's two DMA paths (`GPU-10`) ran nowhere but `tests/` for a long time on the grounds
+that `psxGpuSync`'s wait for `GPUSTAT` bit `0x04000000` has no bound, so a wrong guess
+about the emulator's status register would be a hang instead of a failing step. It is not:
+a block transfer of sixteen words through `A0(47h)` and a one-node list through `A0(4Bh)`
+both complete here, and the `A0(4Eh)` after each answers `0`.
+
+**A returning call is not evidence of a transfer, and this is where that was learnt.**
+Neither path reports a result, neither waits for the channel, and the nine A-functions
+publish no VRAM read — so a step built only out of them passes against a driver whose
+`CHCR` never sets the start bit. What discriminates is channel 2's `MADR`, read back after
+the sync:
+
+| After | `MADR` reads |
+| --- | --- |
+| a block transfer of one 16-word block from `src` | `src + 64` |
+| a linked list ending in `0x00FFFFFF` | `0x00FFFFFF` |
+| a channel that was never started | the address it was given |
+
+`BCR` reads back with its block *count* consumed and its block *size* intact (`0x00000010`
+for one block of sixteen). `CHCR`'s start bit reads clear once the transfer is done — and
+reads clear just the same if it was never set, which is why `CHCR` is not the register to
+ask.
+
+One trap on the way in: `psxGpuSendDma` computes `BCR`'s count by dividing the word count
+by sixteen, so a rectangle smaller than sixteen words asks for **zero** blocks, which a DMA
+channel reads as its maximum rather than as nothing. A probe rectangle has to be an exact
+multiple of a block or it measures that arithmetic instead of the path.
+
 ## 6. The gate
 
 `tools/runimage.py` boots the image and checks the whole POST trace, including the

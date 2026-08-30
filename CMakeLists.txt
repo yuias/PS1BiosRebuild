@@ -87,6 +87,7 @@ add_executable(bios.elf
     src/boot/warm_boot.S
     src/boot/gpu.cpp
     src/boot/gpu_rom_shim.cpp
+    src/boot/gpu_self_test.cpp
     src/boot/cdrom_irq.cpp
     src/boot/cdrom_cmd.cpp
     src/boot/cdrom_rom_shim.cpp

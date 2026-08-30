@@ -790,13 +790,13 @@ Five layers, none of which is complete:
   and at "not yet after eight minutes". The tools for the step exist —
   `tools/makeiso.py` builds a disc and `tools/runimage.py` mounts it — so what is missing
   is a way past the loop, not a way to test.
-- **The GPU's DMA transfer paths** (`GPU-10`), and only those now. `A0(46h)`'s CPU
-  transfer and `A0(4Ah)`'s word loop run on every boot since the boot screen (`SCR-9`),
-  along with the sync path the self-test already reached. **`A0(47h)` and `A0(4Bh)` still
-  run nowhere but `tests/`**: both end in `GPU-3`'s unbounded wait, so a wrong guess about
-  the emulator's `GPUSTAT` is a hang and not a failing step. The screen shows how to find
-  out cheaply, though — a throwaway build through `runimage.py` costs one build and fails
-  as a short trace rather than a lost afternoon.
+- ~~**The GPU's DMA transfer paths** (`GPU-10`).~~ Closed. `A0(47h)` and `A0(4Bh)` run in
+  the self-test's step 20 now, and `GPU-3`'s unbounded wait turned out not to be the risk
+  the entry assumed: on Redux both complete and both following syncs answer `0`. What the
+  step nearly failed to prove is the transfer — the calls report nothing, wait for nothing,
+  and the nine cannot read VRAM back, so it passed with channel 2's start bit cleared until
+  `GPU-10a` made it read `MADR`. Of the nine, only `A0(4Ch)`'s abort now runs nowhere but
+  `tests/`.
 - **The published aliases are checked as table entries, not as calls** (`ALIAS-6`).
   Step 22 requires `A0(5Bh)`-`A0(6Fh)` to hold something that is neither stub after the
   install, and `checkimage` pins which function each one is; what no layer does is call
@@ -948,6 +948,8 @@ CPU one and `A0(4Ah)`'s word loop now run on every boot, and only the two DMA pa
 left. `GPU-3`'s unbounded wait made this "risky", and the risk was measured away rather
 than argued away: a throwaway build was put through Redux before the specification was
 written, and the trace was unchanged — which is also the recipe for the DMA half.
+
+(The DMA half landed on 2026-08-30 — see §5.1e.)
 **`FONT-6` is closed too**, for free — the glyph lookup goes through the `B0` vector on
 every boot, which is the wiring §5.3 called nearly free.
 
@@ -993,6 +995,36 @@ Three things fell out worth carrying forward:
 Left open by both: `A0(6Fh)`'s owner, `A0(B4h)`'s eleven constants, `C0(09h)`'s contract
 and `0xBFC0C1F4`. All four are in Open questions.
 
+### 5.1e The GPU's DMA transfer paths — landed
+
+`A0(47h)` and `A0(4Bh)`, the last two of the nine that had never run on a CPU, are the
+self-test's step 20 now. Nothing about the driver changed; what landed is the step, and
+three things worth carrying forward came out of writing it.
+
+**The measurement was cheap and the risk was not where the note said.** `GPU-3`'s two waits
+have no bound, so the entry that deferred this called it "risky" — a wrong guess about the
+emulator's `GPUSTAT` would hang rather than fail. A throwaway build through `runimage.py`
+settled it in one build: both transfers complete and both following syncs answer `0`.
+
+**A call that returns proves nothing about a transfer that ran** (`GPU-10a`). Neither path
+reports its result, neither waits for the channel, and the nine publish no way to read VRAM
+back — so the step passed with `psxGpuSendDma`'s start bit cleared, which is a driver that
+moves nothing. It reads channel 2's `MADR` instead: past the block for a block transfer,
+`0x00FFFFFF` for a list, and unmoved for a channel that never started. The negative test
+exists because the first version of the step failed it.
+
+**The step lives in ROM** (`SELF-10`). The gated build's `__persist_end` was four bytes
+below `TAIL-9`'s heap, so there was no room in the kernel for a step of any size; moving
+the whole of step 20 into `src/boot/gpu_self_test.cpp` freed 160 bytes rather than spending
+any. That needed a third way across the ROM boundary — `jalr` through a `volatile` pointer,
+`SELF-10a` — which is deliberately narrow: `-DPSX_SELF_TEST=OFF` compiles the file, the
+pointer and the crossing away.
+
+**`GPU-7b`'s DICR zeroing is survivable, measured.** The list path clears every channel's
+DMA interrupt enable on its way past, the CD-ROM's included. The boot tail still reaches
+`0xAA` after the step, because `CDC-13`'s `psxCdStartDma` sets the enable again on every
+transfer. Nothing in the boot depends on one surviving a GPU list.
+
 ### 5.2 `strtok` — the last small function group
 
 `A0(23h)`, deferred since the string library because the reference **copies its input into
@@ -1014,10 +1046,11 @@ The layers are in §4, and two of its gaps are cheap now:
   closed itself: the boot tail carves the kernel tables through `C0(08h)` and `B0(00h)` on
   every boot, so the allocator's vector wiring now runs.)
 - ~~**The GPU's two transfer paths** (`GPU-10`) are the interesting one and the risky
-  one.~~ Half closed, and the risk turned out to be smaller than this entry assumed: the
-  boot screen drives `A0(46h)`'s CPU path and `A0(4Ah)`'s word loop on every boot, and a
-  throwaway build proved both harmless under Redux before anything was specified. The DMA
-  path (`A0(47h)`, `A0(4Bh)`) is still unexercised.
+  one.~~ Closed, in two halves and by the same recipe both times: a throwaway build put
+  through `runimage.py` before anything was specified. The boot screen took `A0(46h)`'s CPU
+  path and `A0(4Ah)`'s word loop; step 20 took `A0(47h)` and `A0(4Bh)`. The risk this entry
+  named — `GPU-3`'s unbounded wait — never materialised. The one that did was quieter:
+  a DMA call that returns proves nothing about a DMA that ran (`GPU-10a`).
 
 **`SIO-13a` is still blocked** and will stay blocked: the emulator maps the DUART's window
 as plain memory, so the serial console's data paths cannot run anywhere but `tests/`.
