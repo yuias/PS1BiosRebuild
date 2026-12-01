@@ -197,3 +197,15 @@ add_custom_command(TARGET bios.elf POST_BUILD
     BYPRODUCTS "${CMAKE_BINARY_DIR}/bios.bin"
     COMMENT "Producing bios.bin (${PSX_ROM_SIZE} bytes)"
     VERBATIM)
+
+# Not part of ALL: the archive is named after the commit, so building it on every
+# incremental build would leave one zip per commit in the build directory.
+add_custom_target(dist
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/makedist.py"
+            "${CMAKE_BINARY_DIR}/bios.bin"
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${PROJECT_VERSION}"
+            "${CMAKE_BINARY_DIR}"
+    DEPENDS bios.elf
+    COMMENT "Packing bios.bin and its licences"
+    VERBATIM)

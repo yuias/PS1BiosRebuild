@@ -81,6 +81,11 @@ cmake --build build
 
 Produces `build/bios.bin`, exactly 524288 bytes.
 
+`cmake --build build --target dist` packs that image with `LICENSE` and everything under
+`licenses/` into `build/ps1bios-rebuild-<version>-<githash>.zip`. The hash is the one the
+boot screen shows, with a trailing `+` when the tree is dirty. For a release, run it in
+the `PSX_SELF_TEST=OFF` build described under "Booting a disc".
+
 The build enforces the specifications, so a change that breaks one fails the
 build rather than producing a subtly wrong ROM:
 
